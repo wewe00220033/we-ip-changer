@@ -25,7 +25,7 @@ from we_ip_changer.service import Service
 
 BIND = "0.0.0.0"
 MAX_WRONG, LOCK_SECONDS = 5, 60
-MAX_BODY = 1024
+MAX_BODY, MAX_DISCARDED = 1024, 65536
 HISTORY_SHOWN = 8
 COOKIE = "weip"
 PAGE_TEXTS = (
@@ -199,6 +199,7 @@ class _Server(ThreadingTCPServer):
 class _Handler(BaseHTTPRequestHandler):
     timeout = 10
     server_version, sys_version = "we-ip", ""
+    _body_read = False
 
     def log_message(self, *args):
         pass
@@ -216,6 +217,7 @@ class _Handler(BaseHTTPRequestHandler):
                 raise Refused(403)
             handle()
         except Refused as e:
+            self._discard_body()
             self._send(e.status, {})
 
     def _own_host(self):
@@ -250,11 +252,18 @@ class _Handler(BaseHTTPRequestHandler):
             raise Refused(409)
         self._send(202, {})
 
+    def _discard_body(self):
+        """Closing with unread data resets the connection, and the reply would be lost."""
+        size = self.headers.get("Content-Length", "")
+        if not self._body_read and size.isdecimal():
+            self.rfile.read(min(int(size), MAX_DISCARDED))
+
     def _body(self):
         try:
             size = int(self.headers.get("Content-Length") or 0)
             if not 0 <= size <= MAX_BODY:
                 raise Refused(413)
+            self._body_read = True
             body = json.loads(self.rfile.read(size) or b"{}")
         except ValueError:
             raise Refused(400) from None

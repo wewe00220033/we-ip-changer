@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+- Tried for the first time on a real Huawei HG630 V2 and WE line: the IP changed at the first attempt, in 28 seconds, without a reboot.
+- Bigger text everywhere, with A+ and A- buttons and a `text_size` setting.
+- Copy and paste work with an Arabic keyboard too. Every field has a right-click menu, and the password has a Paste button. Spaces at the ends, line breaks and invisible characters are left out of what is pasted.
+- An icon for the program, on the desktop and in the Start menu: a button in the window, or `we-ip shortcut on`.
+- The window shows that the router is linked and the password is saved.
+- The window explains what the watcher does with your settings, and which options interrupt the internet.
+- `status` and **Check** show the active connection first and only count the inactive ones. `we-ip status --all` lists them all.
+- Fixed: an Arabic log line got mixed up when the pointer was over it, and the full stop of a long text was on the wrong side.
+- Fixed: the window could open partly below the screen.
+
 ## 0.3.0
 
 - Control from a phone: a page on the home network, protected by a code. Off by default.

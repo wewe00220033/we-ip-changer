@@ -9,7 +9,8 @@ import sys
 import time
 
 from we_ip_changer import (
-    __version__, autostart, config, credentials, doctor, history, paths, phone, routers, watcher,
+    __version__, autostart, config, credentials, doctor, history, paths, phone, routers, shortcuts,
+    watcher,
 )  # fmt: skip
 from we_ip_changer.errors import AppError
 from we_ip_changer.i18n import set_language, text
@@ -70,8 +71,10 @@ def status(args):
     found = Service(say).status()
     rows = [
         f"{'*' if c is found.active else ' '} {c.name:30} {c.status:14} {c.ipv4 or '-':16} {c.kind}"
-        for c in found.connections
+        for c in (found.connections if args.all else found.shown)
     ]
+    if found.hidden and not args.all:
+        rows.append(f"  {text('connections_hidden', count=found.hidden)}")
     if found.public.warp:
         rows.append(text("warp_on"))
     rows.append(text("ip_now", ip=found.public.ip) if found.public.ip else text("ip_unconfirmed"))
@@ -135,6 +138,16 @@ def autostart_(args):
     if args.action != "status":
         {"on": autostart.enable, "off": autostart.disable}[args.action]()
     print(text(f"autostart_{autostart.state()}"))
+    return EXIT_OK
+
+
+def shortcut(args):
+    if args.action == "on":
+        shortcuts.create()
+        print(text("shortcut_made"))
+    else:
+        shortcuts.remove()
+        print(text("shortcut_removed"))
     return EXIT_OK
 
 
@@ -209,7 +222,7 @@ COMMANDS = {
         ("--model", {"choices": lambda: tuple(routers.available()), "default": routers.DEFAULT}),
         ("--forget", {"action": "store_true"}),
     )),
-    "status": (status, (_JSON,)),
+    "status": (status, (("--all", {"action": "store_true"}), _JSON)),
     "change-ip": (change_ip, (
         ("--attempts", {"type": lambda v: config.parse("attempts", v)}), ("--wan", {}),
         ("--dry-run", {"action": "store_true"}), _YES, _JSON,
@@ -217,6 +230,7 @@ COMMANDS = {
     "reboot": (reboot, (_YES,)),
     "watch": (watch, (("--stop", {"action": "store_true"}),)),
     "autostart": (autostart_, (("action", {"choices": ("on", "off", "status")}),)),
+    "shortcut": (shortcut, (("action", {"choices": ("on", "off")}),)),
     "phone": (phone_, (
         ("action", {"nargs": "?", "choices": ("on", "off", "show", "new-code"), "default": "show"}),
     )),

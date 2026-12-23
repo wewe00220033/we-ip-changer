@@ -6,7 +6,7 @@ Changes the public IP of a WE (Telecom Egypt) line through a **Huawei HG630 V2**
 
 ![The window](docs/window-en.png)
 
-> **Status:** fully tested against a simulated router. Logging in and changing the IP on a real line have not been tested yet.
+> **Status:** tried on a real Huawei HG630 V2 and WE line: the IP changed at the first attempt, in 28 seconds, without a reboot. That was one run, and yours may take longer or shorter.
 
 ## Start
 
@@ -16,7 +16,9 @@ You need [Python](https://www.python.org/downloads/) 3.10 or newer. There are no
 2. Choose **Link router** and type the password of the router's web page. If you are not sure of it, don't guess: three mistakes lock the router for a few minutes.
 3. Choose **Change IP**. The internet drops briefly for the whole home; Wi-Fi stays up.
 
-To have it run by itself, tick **Start the watcher with Windows**.
+- **Icon:** choose **Desktop icon** to get `WE IP Changer` on the desktop and in the Start menu. If you move the project folder, make it again from the new place.
+- **Text size:** use **A+** and **A-** at the top, or the settings.
+- **With Windows:** turn on **Start the watcher with Windows**.
 
 ## From a phone
 
@@ -33,19 +35,20 @@ The commands, the watcher and the phone page also run on Linux: `python3 we-ip.p
 
 ## The watcher
 
-- Tries to bring the internet back when it goes down.
+- Checks the internet every two minutes. After three failures in a row it reconnects, and it waits 10 minutes between attempts. It leaves a working connection alone.
 - Records every change of the public IP.
-- Changes the IP on a schedule, if you set `rotate_minutes`. This is off by default.
+- Changes the IP on a schedule or when it starts, if you turn that on in the settings. The internet then drops briefly. Both are off by default.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `we-ip setup` | save the router password, encrypted |
-| `we-ip status` | show the connection, the IP and whether you are behind CGNAT |
+| `we-ip status` | show the active connection, the IP and whether you are behind CGNAT; `--all` adds the inactive connections |
 | `we-ip change-ip` | change the IP |
 | `we-ip doctor` | check that everything is in order |
 | `we-ip autostart on` | start the watcher with Windows |
+| `we-ip shortcut on` | put the program's icon on the desktop and in the Start menu |
 | `we-ip phone on` | allow control from a phone, and show the address and code |
 | `we-ip watch` | run the watcher now |
 | `we-ip config` | show or change settings |

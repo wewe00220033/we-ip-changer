@@ -38,6 +38,18 @@ class Status:
     def active(self):
         return next((c for c in self.connections if c.online and c.carries_internet), None)
 
+    @property
+    def shown(self):
+        """What matters to the user, the active connection first. Everything when none is active."""
+        if not self.active:
+            return self.connections
+        others = [c for c in self.connections if c.online and c is not self.active]
+        return [self.active, *others]
+
+    @property
+    def hidden(self):
+        return len(self.connections) - len(self.shown)
+
     def to_dict(self):
         return {"public_ip": self.public.ip, "warp": self.public.warp,
                 "connections": [c.to_dict() for c in self.connections]}  # fmt: skip

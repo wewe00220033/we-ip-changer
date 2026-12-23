@@ -35,6 +35,10 @@ def is_rtl():
     return catalog(_current)["_direction"] == "rtl"
 
 
+def has(key):
+    return key in catalog(FALLBACK)
+
+
 def text(key, **params):
     return translate(_current, key, **params)
 

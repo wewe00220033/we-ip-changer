@@ -6,7 +6,7 @@ Each part has one job, and each kind of addition has one place.
 |---|---|
 | A router model | Subclass `Router` (`routers/base.py`) in a new file in `routers/`, then list it in `routers/__init__.py`. A separate package can register one through the entry point group `we_ip_changer.routers`. |
 | A way to reconnect | Write a function in `reconnect.py`, add it to `METHODS`, and name it with a `choice_<method>` text. |
-| A setting | Add one line to `Settings` in `config.py`, and a `setting_<name>` text. The command line, the settings dialog and validation pick it up. |
+| A setting | Add one line to `Settings` in `config.py`, and a `setting_<name>` text. An optional `hint_<name>` text explains it in the dialog. The command line, the settings dialog and validation pick it up. |
 | A self-check | Write a function in `doctor.py` and add it to `CHECKS`. |
 | A language | Add `locales/<language>.json`. |
 | A button on the phone | Write a function in `phone.py`, add it to `ACTIONS`, and call it with `press` in `web/phone.html`. |

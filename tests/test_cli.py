@@ -4,7 +4,7 @@ import json
 import pytest
 from fake_router import PASSWORD
 
-from we_ip_changer import cli, config, credentials
+from we_ip_changer import cli, config, credentials, i18n
 
 RESET = ("/api/ntwk/wan", "pppreset")
 
@@ -54,6 +54,20 @@ def test_status_hides_secrets(fake, linked, capsys):
         shown = "".join(capsys.readouterr())
         assert "5.6.7.8" in shown
         assert "SECRET" not in shown and PASSWORD not in shown
+
+
+def test_status_is_short_unless_everything_is_asked_for(fake, linked, capsys):
+    closed = {"ConnectionType": "PPP_Routed", "ConnectionStatus": "PendingDisconnect", "IPv4Addr": ""}
+    fake.extra_wans = [{"ID": f"x{i}", "Name": f"SPARE_{i}", **closed} for i in range(5)]
+    cli.main(["status"])
+    shown = capsys.readouterr().out
+    assert shown.splitlines()[0].startswith("* INTERNET") and "SPARE" not in shown
+    assert i18n.text("connections_hidden", count=5) in shown
+    cli.main(["status", "--all"])
+    assert capsys.readouterr().out.count("SPARE") == 5
+    fake.stay_down = True
+    cli.main(["status"])
+    assert capsys.readouterr().out.count("SPARE") == 5  # nothing is active: everything matters
 
 
 def test_config_commands(home, capsys):

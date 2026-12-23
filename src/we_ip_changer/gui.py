@@ -8,13 +8,15 @@ import sys
 import threading
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import messagebox
 
 from we_ip_changer import (
-    autostart, config, credentials, doctor, history, paths, phone, routers, watcher,
+    autostart, config, credentials, doctor, editing, history, paths, phone, routers, shortcuts,
+    vault, watcher,
 )  # fmt: skip
 from we_ip_changer.errors import AppError, Cancelled
-from we_ip_changer.i18n import is_rtl, language_name, languages, set_language
+from we_ip_changer.i18n import has, is_rtl, language_name, languages, set_language
 from we_ip_changer.i18n import text as plain_text
 from we_ip_changer.pace import Pace
 from we_ip_changer.service import Service
@@ -26,9 +28,14 @@ COLORS = {
     "off": "#161f33", "off_text": "#7886a3",
 }  # fmt: skip
 FONT = "Segoe UI"
+SMALL, BODY, VALUE, TITLE, BIG = 12, 13, 14, 20, 24  # points, at 100% text size
+TEXT_STEP = 10  # per cent
+HELD = 0x100  # Tk's sign that the left mouse button is down
 EMPTY = "—"
 IP_WIDTH = 14  # characters; enough room for 255.255.255.255
-LEVELS = {doctor.OK: ("✓", "good"), doctor.WARN: ("!", "warn"), doctor.FAIL: ("✗", "bad")}
+# Only signs that the font itself has: a sign from another font splits the line, and the
+# parts of an Arabic line then come out in the wrong order.
+LEVELS = {doctor.OK: ("√", "good"), doctor.WARN: ("!", "warn"), doctor.FAIL: ("×", "bad")}
 POLL_MS = 100
 RTL_START, RTL_END = "\u202b", "\u202c"  # Unicode's right-to-left embedding
 
@@ -43,6 +50,25 @@ def text(key, **params):
     return directed(plain_text(key, **params))
 
 
+class Paragraph(tk.Label):
+    """Text over several lines. Tk's own wrapping forgets the direction after the first line,
+    which moves the full stop to the wrong side, so the lines are divided here."""
+
+    def __init__(self, parent, width, font, justify, color):
+        super().__init__(parent, bg=parent["bg"], fg=COLORS[color], font=font, justify=justify)
+        self.width, self.measure = width, tkfont.Font(parent, font).measure
+
+    def say(self, value):
+        lines = [""]
+        for word in str(value).split():
+            longer = f"{lines[-1]} {word}".strip()
+            if lines[-1] and self.measure(longer) > self.width:
+                lines.append(word)
+            else:
+                lines[-1] = longer
+        self.configure(text="\n".join(map(directed, lines)))
+
+
 class Window:
     def __init__(self, root):
         self.root = root
@@ -55,12 +81,14 @@ class Window:
         set_language(self.settings.window_language)
         root.configure(bg=COLORS["back"])
         self.scale = root.winfo_fpixels("1i") / 96  # 1.0 at 100% display scaling
-        width = min(self.px(900), root.winfo_screenwidth() - self.px(40))
-        height = min(self.px(640), root.winfo_screenheight() - self.px(100))
-        root.geometry(f"{width}x{height}")
+        # Room for the edges and the taskbar.
+        self.space = root.winfo_screenwidth() - self.px(40), root.winfo_screenheight() - self.px(100)
         root.protocol("WM_DELETE_WINDOW", self.close)
         _dress(root)
+        editing.install(root, text, self._menu_look)
         self._build()
+        self._widen(min(self.px(1040), self.space[0]), min(self.px(780), self.space[1]))
+        self.root.update_idletasks()
         self.write(plain_text("ui_hint_ready" if credentials.exist() else "ui_hint_link"), "dim")
         self._poll()
         self.refresh_ip()
@@ -79,6 +107,21 @@ class Window:
     # --- layout --------------------------------------------------------------------
 
     def _build(self):
+        """Draw the window, with smaller text than asked if it would not fit on the screen."""
+        self.text_size = self.settings.text_size
+        smallest = config.FIELDS["text_size"].metadata["low"]
+        while not self._draw() and self.text_size > smallest:
+            self.text_size = max(self.text_size - TEXT_STEP, smallest)
+
+    def _widen(self, width, height):
+        """Use this size, or more when the texts need it, without leaving the screen."""
+        least = self.root.minsize()
+        width, height = max(width, least[0]), max(height, least[1])
+        x = min(self.root.winfo_x(), self.root.winfo_screenwidth() - width - self.px(20))
+        y = min(self.root.winfo_y(), self.space[1] - height)
+        self.root.geometry(f"{width}x{height}+{max(x, 0)}+{max(y, 0)}")
+
+    def _draw(self):
         """Create every widget in the current language. Called again when it changes."""
         for child in self.root.winfo_children():
             child.destroy()
@@ -90,24 +133,29 @@ class Window:
         page.pack(fill="both", expand=True)
         head = tk.Frame(page, bg=COLORS["back"])
         head.pack(fill="x")
-        self._label(head, text("app_title"), 18, "title", bold=True).pack(side=self.start)
-        self.model = self._label(head, "", 9, "dim")
-        self.model.pack(side=self.start, padx=self.px(12), pady=(self.px(8), 0))
+        self._label(head, text("app_title"), TITLE, "title", bold=True).pack(side=self.start)
+        self.linked = self._label(head, "", SMALL, "good")
+        self.linked.pack(side=self.start, padx=self._before(12), pady=(self.px(8), 0))
+        self.model = self._label(head, "", SMALL, "dim")
+        self.model.pack(side=self.start, pady=(self.px(8), 0))
         for language in reversed([c for c in languages() if c != self.language]):
             switch = self._button(head, language_name(language), "plain", lambda c=language: self.speak(c))
             switch.pack(side=self.end)
+        for label, step in (("A+", TEXT_STEP), ("A-", -TEXT_STEP)):
+            resize = self._button(head, label, "plain", lambda step=step: self.resize_text(step))
+            resize.pack(side=self.end, padx=self._after(6))
 
         top = self._row(page)
-        self.ip = self._card(top, "ui_current_ip", 20, IP_WIDTH)
-        self.new_ip = self._card(top, "ui_new_ip", 20, IP_WIDTH)
-        self.old_ip = self._card(top, "ui_previous_ip", 20, IP_WIDTH)
+        self.ip = self._card(top, "ui_current_ip", BIG, IP_WIDTH)
+        self.new_ip = self._card(top, "ui_new_ip", BIG, IP_WIDTH)
+        self.old_ip = self._card(top, "ui_previous_ip", BIG, IP_WIDTH)
         for card in (self.ip, self.new_ip, self.old_ip):
             self._show_ip(card, EMPTY)
         bottom = self._row(page)
-        self.online = self._card(bottom, "ui_connection", 11)
-        self.result = self._card(bottom, "ui_result", 11)
-        self.watching = self._card(bottom, "ui_watcher", 11)
-        self.timer = self._card(bottom, "ui_timer", 11)
+        self.online = self._card(bottom, "ui_connection", VALUE)
+        self.result = self._card(bottom, "ui_result", VALUE)
+        self.watching = self._card(bottom, "ui_watcher", VALUE)
+        self.timer = self._card(bottom, "ui_timer", VALUE)
 
         self.bar = tk.Canvas(page, height=self.px(3), bg=COLORS["back"], highlightthickness=0)
         self.bar.pack(fill="x", pady=self.px(8))
@@ -131,27 +179,57 @@ class Window:
         self.autostart = tk.BooleanVar(value=self._autostart_state() == autostart.ON)
         extras = tk.Frame(page, bg=COLORS["back"])
         extras.pack(side="bottom", fill="x", pady=(self.px(8), 0))
-        if self._autostart_state() != autostart.UNSUPPORTED:
-            switch = self._check(extras, "ui_autostart", self.autostart, self.toggle_autostart)
-            switch.pack(side=self.start)
         self._button(extras, text("ui_phone"), "plain", self.open_phone).pack(side=self.end)
+        self.shortcut = self._button(extras, text("ui_shortcut"), "plain", self.make_shortcut)
+        if shortcuts.supported() and not shortcuts.exist():
+            self.shortcut.pack(side=self.end, padx=self._after(8))
+        guard = tk.Frame(extras, bg=COLORS["back"])
+        guard.pack(side=self.start)
+        if self._autostart_state() != autostart.UNSUPPORTED:
+            switch = self._check(guard, "ui_autostart", self.autostart, self.toggle_autostart)
+            switch.pack(anchor=self.anchor)
+        self.about_watcher = self._paragraph(guard, 520)
+        self.about_watcher.pack(anchor=self.anchor)
 
         self.log = tk.Text(
-            page, bg=COLORS["card"], fg=COLORS["text"], font=(FONT, 10), relief="flat",
+            page, bg=COLORS["card"], fg=COLORS["text"], font=self.font(BODY), relief="flat",
             padx=self.px(12), pady=self.px(8), height=4, wrap="word", state="disabled",
             spacing1=self.px(2),
         )  # fmt: skip
         self.log.pack(fill="both", expand=True)
         # Without this a smaller window would hide the newest line, often an error.
         self.log.bind("<Configure>", lambda _: self.log.see("end"))
+        self.log.bindtags((*self.log.bindtags(), "WholeLines"))  # after Tk's own reactions
+        for event in ("<Enter>", "<Motion>", "<ButtonPress>", "<ButtonRelease>", "<KeyRelease>"):
+            self.root.bind_class("WholeLines", event, self._whole_lines)
         for color in ("text", "dim", "good", "warn", "bad"):
             self.log.tag_configure(color + "_left", foreground=COLORS[color], justify="left")
             self.log.tag_configure(color + "_right", foreground=COLORS[color], justify="right")
         for line in self.log_lines:
             self._draw_line(*line)
+        self.page = page
+        self._show_facts()
         self._show_idle()
-        self.root.update_idletasks()  # so that no button can end up outside the window
-        self.root.minsize(page.winfo_reqwidth(), page.winfo_reqheight())
+        return self.root.minsize()[0] <= self.space[0] and self.root.minsize()[1] <= self.space[1]
+
+    def _keep_room(self):
+        """No button may end up outside the window, however small it is made."""
+        self.root.update_idletasks()
+        self.root.minsize(self.page.winfo_reqwidth(), self.page.winfo_reqheight())
+
+    def font(self, size, style="normal"):
+        return FONT, round(size * self.text_size / 100), style
+
+    def _before(self, size):
+        """Space on the side where reading starts; `_after` is the other side."""
+        return (0, self.px(size)) if is_rtl() else (self.px(size), 0)
+
+    def _after(self, size):
+        return self._before(size)[::-1]
+
+    def em(self, size):
+        """A length that grows with the text."""
+        return self.px(size * self.text_size / 100)
 
     @property
     def language(self):
@@ -159,7 +237,7 @@ class Window:
 
     def _label(self, parent, value, size, color, bold=False):
         return tk.Label(parent, text=value, bg=parent["bg"], fg=COLORS[color],
-                        font=(FONT, size, "bold" if bold else "normal"))  # fmt: skip
+                        font=self.font(size, "bold" if bold else "normal"))  # fmt: skip
 
     def _row(self, parent):
         row = tk.Frame(parent, bg=COLORS["back"])
@@ -179,7 +257,7 @@ class Window:
         card = tk.Frame(row, bg=COLORS["card"], padx=self.px(14), pady=self.px(8),
                         highlightthickness=1, highlightbackground=COLORS["line"])  # fmt: skip
         self._cell(card, 0, len(row.grid_slaves()), 3 if width else 4)
-        self._label(card, text(key), 9, "dim").pack(anchor=self.anchor)
+        self._label(card, text(key), SMALL, "dim").pack(anchor=self.anchor)
         value = self._label(card, EMPTY, size, "dim", bold=True)
         value.configure(width=width, anchor=self.anchor)
         value.pack(anchor=self.anchor)
@@ -194,11 +272,11 @@ class Window:
             parent, text=label, command=action, bg=COLORS[color], fg="white", relief="flat",
             activebackground=COLORS["line"], activeforeground="white", bd=0,
             padx=self.px(12), pady=self.px(6), disabledforeground=COLORS["off_text"],
-            font=(FONT, 9, "bold"), cursor="hand2",
+            font=self.font(SMALL, "bold"), cursor="hand2",
         )  # fmt: skip
         button.bind("<Return>", lambda _: button.invoke())
-        button.bind("<FocusIn>", lambda _: button.configure(font=(FONT, 9, "bold underline")))
-        button.bind("<FocusOut>", lambda _: button.configure(font=(FONT, 9, "bold")))
+        button.bind("<FocusIn>", lambda _: button.configure(font=self.font(SMALL, "bold underline")))
+        button.bind("<FocusOut>", lambda _: button.configure(font=self.font(SMALL, "bold")))
         return button
 
     def _enable(self, key, on, color="plain"):
@@ -215,7 +293,7 @@ class Window:
         button = tk.Checkbutton(
             parent, text=label, variable=variable, command=action,
             bg=parent["bg"], fg=COLORS["text"], selectcolor=parent["bg"], indicatoron=False,
-            activebackground=parent["bg"], activeforeground=COLORS["title"], font=(FONT, 9),
+            activebackground=parent["bg"], activeforeground=COLORS["title"], font=self.font(SMALL),
             image=off, selectimage=on, compound=self.start, padx=0, bd=0, relief="flat",
             offrelief="flat", overrelief="flat", cursor="hand2", highlightthickness=1,
             highlightbackground=parent["bg"], highlightcolor=COLORS["title"],
@@ -224,7 +302,7 @@ class Window:
         return button
 
     def _switch(self, on):
-        width, height, edge = self.px(30), self.px(16), self.px(3)
+        width, height, edge = self.em(36), self.em(20), self.em(4)
         knob = height - 2 * edge
         x = edge if on == is_rtl() else width - edge - knob
         image = tk.PhotoImage(master=self.root, width=width, height=height)
@@ -234,13 +312,25 @@ class Window:
 
     def _entry(self, parent, value="", **options):
         entry = tk.Entry(parent, bg=COLORS["back"], fg=COLORS["text"], relief="flat",
-                         bd=self.px(4), insertbackground=COLORS["text"], font=(FONT, 10),
+                         bd=self.px(4), insertbackground=COLORS["text"], font=self.font(BODY),
                          highlightthickness=1, highlightbackground=COLORS["line"],
                          highlightcolor=COLORS["title"], **options)  # fmt: skip
         entry.insert(0, value)
         return entry
 
     # --- messages from workers -----------------------------------------------------
+
+    def _whole_lines(self, event):
+        """Tk keeps marks under the pointer, and draws the two sides of a mark separately.
+        That puts the end of an Arabic line at its beginning, so marks go to the line's end
+        and whole lines are selected."""
+        log = self.log
+        for mark in log.mark_names():
+            log.mark_set(mark, f"{mark} lineend")
+        if log.tag_ranges("sel"):
+            log.tag_add("sel", "sel.first linestart", "sel.last lineend")
+        if event.type == tk.EventType.ButtonRelease or not event.state & HELD:
+            log.event_generate("<Leave>")  # or Tk moves its mark back when it draws again
 
     def write(self, line, color="text"):
         entry = directed(f"[{time.strftime('%H:%M:%S')}]  {line}"), color, self.start
@@ -332,14 +422,41 @@ class Window:
         running = watcher.is_running()
         self.watching.configure(text=text("ui_running" if running else "ui_stopped"),
                                 fg=COLORS["good" if running else "dim"])  # fmt: skip
-        self.model.configure(text=self._model_title())
+        self._show_facts()
         self._draw_bar()
 
-    def _model_title(self):
+    def _saved_login(self):
         try:
-            return routers.get(credentials.load().model).title
+            return credentials.load()
         except AppError:
-            return routers.get(routers.DEFAULT).title
+            return None
+
+    def _model(self, saved):
+        models = routers.available()
+        return models.get(saved.model if saved else None) or models[routers.DEFAULT]
+
+    def _show_facts(self):
+        """Is the router linked, and what does the watcher do? Without this it is not clear
+        that the password need not be typed again, or whether something interrupts the internet."""
+        self.about_watcher.say(" ".join(self._watcher_facts()))
+        saved = self._saved_login()
+        title = self._model(saved).title
+        key = ("ui_linked" if vault.encrypts() else "ui_linked_plain") if saved else "ui_unlinked"
+        self.linked.configure(text="✓" if saved else "")
+        self.model.configure(text=text(key, title=title), fg=COLORS["good" if saved else "warn"])
+        self.buttons["ui_setup"].configure(text=text("ui_relink" if saved else "ui_setup"))
+        self._keep_room()
+
+    def _watcher_facts(self):
+        """What the watcher does with the present settings, and whether it interrupts anything."""
+        s = self.settings
+        yield plain_text("ui_watcher_heals" if s.heal else "ui_watcher_looks", seconds=s.watch_seconds)
+        if s.rotate_minutes:
+            yield plain_text("ui_watcher_rotates", minutes=s.rotate_minutes)
+        if s.change_on_start:
+            yield plain_text("ui_watcher_on_start")
+        if not (s.rotate_minutes or s.change_on_start):
+            yield plain_text("ui_watcher_safe")
 
     # --- actions -------------------------------------------------------------------
 
@@ -357,9 +474,12 @@ class Window:
     def check(self):
         def done(status):
             self._show_public(status.public)
-            for c in status.connections:
-                line = text("target", name=c.name, ip=c.ipv4 or c.status)
-                self.write(line, "dim")
+            for c in status.shown:
+                active = c is status.active
+                line = text("active_connection" if active else "target", name=c.name, ip=c.ipv4 or c.status)
+                self.write(line, "good" if active else "dim")
+            if status.hidden:
+                self.write(text("connections_hidden", count=status.hidden), "dim")
             if status.active:
                 self.write(text(f"kind_{status.active.kind}"))
 
@@ -423,9 +543,36 @@ class Window:
             self.settings = config.update({"window_language": language})
         except AppError as e:
             return self.write(e, "bad")
-        set_language(language)
+        self._rebuild()
+
+    def resize_text(self, step):
+        """Bigger or smaller text, as far as the screen allows. Kept for the next start."""
+        rules = config.FIELDS["text_size"].metadata
+        wanted = min(max(self.text_size + step, rules["low"]), rules["high"])
+        try:
+            self.settings = config.update({"text_size": wanted})
+            self._rebuild()
+            if self.text_size < wanted:
+                self.settings = config.update({"text_size": self.text_size})
+                self.write(text("ui_text_biggest"), "warn")
+        except AppError as e:
+            self.write(e, "bad")
+
+    def make_shortcut(self):
+        def done(_):
+            self.shortcut.pack_forget()
+            self.write(text("shortcut_made"), "good")
+
+        self.run(lambda service: shortcuts.create(), done)
+
+    def _rebuild(self):
+        """Draw everything again after the language or the text size changed."""
+        set_language(self.language)
         shown = [card["text"] for card in (self.ip, self.new_ip, self.old_ip)]
+        size = self.root.winfo_width(), self.root.winfo_height()
         self._build()
+        if self.root.state() != "zoomed":
+            self._widen(*size)
         for card, value in zip((self.ip, self.new_ip, self.old_ip), shown, strict=True):
             self._show_ip(card, value)
         if not self.worker:
@@ -449,23 +596,36 @@ class Window:
         box.resizable(False, False)
         _dress(box)
         box.bind("<Escape>", lambda _: box.destroy())
-        problem = tk.Label(box, bg=COLORS["card"], fg=COLORS["bad"], font=(FONT, 9),
-                           wraplength=self.px(460))  # fmt: skip
-        return box, problem
+        return box, self._paragraph(box, 460, "bad")
 
     def _place(self, box):
         """Centre a dialog over the window and make it the only active one."""
         box.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - box.winfo_reqwidth()) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - box.winfo_reqheight()) // 2
+        # A tall dialog must not reach below the screen, where its buttons would be lost.
+        y = min(y, self.space[1] - box.winfo_reqheight())
         box.geometry(f"+{max(x, 0)}+{max(y, 0)}")
         with contextlib.suppress(tk.TclError):  # the window may be minimised
             box.grab_set()
 
-    def _grid(self, box, row, label, widget):
+    def _menu_look(self):
+        return {"bg": COLORS["back"], "fg": COLORS["text"], "font": self.font(SMALL),
+                "activebackground": COLORS["line"], "activeforeground": "white"}  # fmt: skip
+
+    def _paragraph(self, parent, width, color="dim", size=SMALL):
+        return Paragraph(parent, self.em(width), self.font(size), self.start, color)
+
+    def _grid(self, box, row, label, widget, hint=None):
         """One label and one field, mirrored for right-to-left languages."""
         name, value = (1, 0) if is_rtl() else (0, 1)
-        self._label(box, label, 9, "text").grid(row=row, column=name, sticky=self.anchor, padx=self.px(6))
+        words = tk.Frame(box, bg=COLORS["card"])
+        words.grid(row=row, column=name, sticky=self.anchor, padx=self.px(6))
+        self._label(words, label, SMALL, "text").pack(anchor=self.anchor)
+        if hint:
+            about = self._paragraph(words, 430, size=SMALL - 1)
+            about.say(hint)
+            about.pack(anchor=self.anchor)
         stretch = self.anchor if isinstance(widget, tk.Checkbutton) else "ew"
         widget.grid(row=row, column=value, sticky=stretch, padx=self.px(6), pady=self.px(4))
 
@@ -478,12 +638,22 @@ class Window:
     def open_setup(self):
         box, problem = self._dialog("ui_setup")
         models = {cls.title: cls for cls in routers.available().values()}
-        first = routers.get(routers.DEFAULT)
+        saved = self._saved_login()
+        first = self._model(saved)
         chosen = tk.StringVar(box, first.title)
-        host = self._entry(box, routers.address(first), width=30)
-        user = self._entry(box, first.default_user)
-        password = self._entry(box, show="•")
-        rows = [("ui_host", host), ("ui_user", user), ("ui_password", password)]
+        host = self._entry(box, saved.host if saved else routers.address(first), width=30)
+        user = self._entry(box, saved.user if saved else first.default_user)
+        secret = tk.Frame(box, bg=COLORS["card"])
+        password = self._entry(secret, show="•")
+
+        def paste():
+            pasted = editing.replace(password)
+            problem.say("" if pasted else plain_text("ui_nothing_to_paste"))
+            password.focus_set()
+
+        self._button(secret, text("edit_paste"), "plain", paste).pack(side=self.end, padx=self._before(8))
+        password.pack(side=self.start, fill="x", expand=True)
+        rows = [("ui_host", host), ("ui_user", user), ("ui_password", secret)]
         if len(models) > 1:
 
             def use_defaults(title):
@@ -499,8 +669,8 @@ class Window:
         self._check(box, "ui_show_password", shown,
                     lambda: password.configure(show="" if shown.get() else "•")).grid(
             row=after, column=0 if is_rtl() else 1, sticky=self.anchor, padx=self.px(6))  # fmt: skip
-        note = self._label(box, text("ui_password_note"), 9, "warn")
-        note.configure(wraplength=self.px(380), justify=self.start)
+        note = self._paragraph(box, 420, "good" if saved else "warn")
+        note.say(plain_text("ui_relink_note" if saved else "ui_password_note"))
         note.grid(row=after + 1, column=0, columnspan=2, sticky=self.anchor,
                   padx=self.px(6), pady=(self.px(8), 0))  # fmt: skip
         problem.grid(row=after + 2, column=0, columnspan=2, sticky=self.anchor, padx=self.px(6))
@@ -509,7 +679,7 @@ class Window:
             model = models[chosen.get()].model
             values = host.get().strip(), user.get().strip(), password.get(), model
             if not values[2]:
-                return problem.configure(text=text("password_empty"))
+                return problem.say(plain_text("password_empty"))
             box.destroy()
             self.run(lambda service: service.setup(*values), lambda _: self.check())
 
@@ -523,10 +693,10 @@ class Window:
         box, problem = self._dialog("ui_phone")
         on = tk.BooleanVar(box, self._load_settings().phone)
         details = tk.Frame(box, bg=COLORS["card"])
-        address = self._label(details, "", 14, "good", bold=True)
-        code = self._label(details, "", 20, "text", bold=True)
+        address = self._label(details, "", VALUE + 3, "good", bold=True)
+        code = self._label(details, "", BIG, "text", bold=True)
         for key, value in (("phone_open_label", address), ("phone_code_label", code)):
-            label = self._label(details, text(key), 9, "dim")
+            label = self._label(details, text(key), SMALL, "dim")
             label.pack(anchor=self.anchor, pady=(self.px(10), 0))
             value.pack(anchor=self.anchor)
 
@@ -551,15 +721,15 @@ class Window:
                     self.root.after(1500, self._show_idle)
             except (AppError, OSError) as e:
                 on.set(not on.get())
-                problem.configure(text=directed(e))
+                problem.say(e)
             show()
 
         self._check(box, "setting_phone", on, switch).grid(row=0, column=0, sticky=self.anchor)
         self._button(details, text("phone_new_code"), "plain", renew).pack(
             anchor=self.anchor, pady=(self.px(10), 0)
         )
-        note = self._label(box, text("phone_note"), 9, "dim")
-        note.configure(wraplength=self.px(380), justify=self.start)
+        note = self._paragraph(box, 420)
+        note.say(plain_text("phone_note"))
         note.grid(row=2, column=0, sticky=self.anchor, pady=(self.px(12), 0))
         problem.grid(row=3, column=0, sticky=self.anchor)
         close = self._button(box, text("ui_close"), "plain", box.destroy)
@@ -569,8 +739,7 @@ class Window:
 
     def _menu(self, parent, variable, names, action=None):
         menu = tk.OptionMenu(parent, variable, *names, command=action)
-        look = {"bg": COLORS["back"], "fg": COLORS["text"], "font": (FONT, 9),
-                "activebackground": COLORS["line"], "activeforeground": "white"}  # fmt: skip
+        look = self._menu_look()
         menu.configure(relief="flat", bd=0, pady=self.px(5), indicatoron=False, cursor="hand2",
                        highlightthickness=1, highlightbackground=COLORS["line"],
                        highlightcolor=COLORS["title"], **look)  # fmt: skip
@@ -606,11 +775,12 @@ class Window:
         for row, (name, f) in enumerate(config.FIELDS.items()):
             page = pages[f.metadata["group"]]
             widget, readers[name] = self._field(page, f, getattr(self.settings, name))
-            self._grid(page, row, text("setting_" + name), widget)
+            hint = "hint_" + name
+            self._grid(page, row, text("setting_" + name), widget, plain_text(hint) if has(hint) else None)
         problem.grid(row=2, column=0, sticky=self.anchor, padx=self.px(6))
 
         def save():
-            language = self.language
+            drawn = self.language, self.text_size
             try:
                 self.settings = config.update({name: read() for name, read in readers.items()})
             except AppError as e:
@@ -618,10 +788,11 @@ class Window:
                 if name in config.FIELDS:  # show the setting by its label, on its own page
                     show(config.FIELDS[name].metadata["group"])
                     e = AppError(e.code, **e.params | {"name": plain_text("setting_" + name)})
-                return problem.configure(text=directed(e))
+                return problem.say(e)
             box.destroy()
-            if self.language != language:
-                self.speak(self.language)
+            if drawn != (self.language, self.settings.text_size):
+                self._rebuild()
+            self._show_idle()  # the line about the watcher may have changed
             self.write(plain_text("ui_saved"), "good")
 
         show(config.GROUPS[0])
@@ -646,24 +817,18 @@ class Window:
 
 def _dress(window):
     """Our own icon instead of Tk's feather, and a dark title bar where Windows has one."""
-    size = 32
-    icon = tk.PhotoImage(master=window, width=size, height=size)
-    icon.put(COLORS["main"], to=(0, 0, size, size))
-    # Two opposite arrows; the lower one is the upper one turned by half a circle.
-    upper = [(5, 9, 20, 12)] + [(19 + i, 4 + i, 20 + i, 17 - i) for i in range(7)]
-    for left, top, right, bottom in upper:
-        icon.put("#ffffff", to=(left, top, right, bottom))
-        icon.put("#ffffff", to=(size - right, size - bottom, size - left, size - top))
-    window.iconphoto(False, icon)
-    window.icon = icon
-    if sys.platform == "win32":
-        import ctypes
+    if sys.platform != "win32":
+        window.icon = tk.PhotoImage(master=window, file=shortcuts.ICON.with_suffix(".png"))
+        window.iconphoto(False, window.icon)
+        return
+    window.iconbitmap(shortcuts.ICON)
+    import ctypes
 
-        window.update_idletasks()
-        dark = ctypes.c_int(1)
-        with contextlib.suppress(OSError, AttributeError):
-            handle = ctypes.windll.user32.GetParent(window.winfo_id())
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(handle, 20, ctypes.byref(dark), 4)
+    window.update_idletasks()
+    dark = ctypes.c_int(1)
+    with contextlib.suppress(OSError, AttributeError):
+        handle = ctypes.windll.user32.GetParent(window.winfo_id())
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(handle, 20, ctypes.byref(dark), 4)
 
 
 def _sharp_text():

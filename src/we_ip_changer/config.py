@@ -49,6 +49,7 @@ class Settings:
     phone: bool = _setting(False, "phone")
     phone_port: int = _setting(8765, "phone", low=1024, high=65535)
 
+    text_size: int = _setting(100, "interface", low=70, high=200)
     window_language: str = _setting("ar", "interface", options=languages)
     terminal_language: str = _setting("en", "interface", options=languages)
     history_limit: int = _setting(1000, "interface", low=10, high=100000)

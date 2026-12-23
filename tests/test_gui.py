@@ -1,10 +1,14 @@
+import sys
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 
 import pytest
 from fake_router import PASSWORD, USER
 
-from we_ip_changer import autostart, config, gui, i18n, network, phone, routers
+from we_ip_changer import (
+    autostart, config, credentials, editing, gui, i18n, network, phone, routers, shortcuts,
+)  # fmt: skip
 from we_ip_changer.service import Service
 
 NEW = "9.8.7.6"
@@ -16,6 +20,8 @@ def window(monkeypatch, pace):
                         or Service(emit, pace))  # fmt: skip
     monkeypatch.setattr(gui.messagebox, "askyesno", lambda *a, **k: True)
     monkeypatch.setattr(autostart, "state", lambda: autostart.OFF)
+    monkeypatch.setattr(shortcuts, "supported", lambda: True)
+    monkeypatch.setattr(shortcuts, "exist", lambda: False)
     root = gui.new_root()
     root.withdraw()
     errors = []
@@ -153,8 +159,10 @@ def press(parent, key):
     button.invoke()
 
 
+@pytest.mark.parametrize("size", [100, 150])
 @pytest.mark.parametrize("language", i18n.languages())
-def test_nothing_is_cut_off_in_the_smallest_window(window, language):
+def test_nothing_is_cut_off_in_the_smallest_window(window, language, size):
+    config.update({"text_size": size})
     window.speak(language)
     window.settle()
     window.root.deiconify()
@@ -265,3 +273,296 @@ def test_phone_dialog(window, monkeypatch):
     switch.invoke()
     window.settle()
     assert not config.load().phone and "192.168.1.7" not in shown()
+
+
+def one_line(label):
+    lines = label["text"].split("\n")
+    if label["text"] and i18n.is_rtl():
+        assert all(line.startswith(gui.RTL_START) and line.endswith(gui.RTL_END) for line in lines)
+    return " ".join(line.strip(gui.RTL_START + gui.RTL_END) for line in lines)
+
+
+def paragraphs(box):
+    return [one_line(c) for c in walk(box) if isinstance(c, gui.Paragraph)]
+
+
+@pytest.mark.parametrize("language", i18n.languages())
+def test_every_line_of_a_long_text_has_its_direction(window, language):
+    window.speak(language)
+    window.open_phone()
+    box = dialog(window)
+    assert i18n.text("phone_note") in paragraphs(box)
+    notes = [c for c in walk(box) if isinstance(c, gui.Paragraph)]
+    assert any("\n" in c["text"] for c in notes)
+    assert all(c.measure(line) <= c.width for c in notes for line in c["text"].split("\n"))
+
+
+# --- size of the text ---
+
+
+def size_of(widget):
+    return tkfont.Font(widget.master, widget["font"]).actual("size")
+
+
+def test_text_is_readable_and_can_grow(window):
+    assert size_of(window.log) >= 13 and size_of(window.buttons["ui_change"]) >= 12
+    before = size_of(window.log)
+    window.space = 9999, 9999  # whatever screen the tests run on
+    window.root.geometry("%dx%d" % window.root.minsize())
+    window.write("kept")
+    bigger = next(b for b in walk(window.root) if isinstance(b, tk.Button) and b["text"] == "A+")
+    bigger.invoke()
+    window.settle()
+    assert size_of(window.log) > before
+    assert config.load().text_size == window.text_size == 110
+    assert "kept" in window.log.get("1.0", "end")
+
+
+def test_text_never_grows_beyond_the_screen(window):
+    window.space = tuple(length + 5 for length in window.root.minsize())
+    window.resize_text(50)
+    window.settle()
+    assert window.root.minsize()[0] <= window.space[0] and window.root.minsize()[1] <= window.space[1]
+    assert config.load().text_size == window.text_size < 150
+    assert i18n.text("ui_text_biggest") in window.log_lines[-1][0]
+    window.resize_text(-1000)
+    window.settle()
+    assert config.load().text_size == config.FIELDS["text_size"].metadata["low"]
+
+
+def test_text_size_from_the_settings_dialog(window):
+    window.space = 9999, 9999
+    window.open_settings()
+    box = dialog(window)
+    entry = next(c for c in walk(box) if isinstance(c, tk.Entry) and c.get() == "100")
+    entry.delete(0, "end")
+    entry.insert(0, "120")
+    press(box, "ui_save")
+    window.settle()
+    assert window.text_size == 120
+
+
+def test_window_stays_on_the_screen_when_it_grows(window):
+    window.root.geometry("+%d+%d" % (window.space[0] - 300, window.space[1] - 300))
+    window.root.deiconify()
+    window.root.update()
+    window.resize_text(20)
+    window.settle()
+    window.root.update()
+    root = window.root
+    assert root.winfo_x() + root.winfo_width() <= root.winfo_screenwidth()
+    assert root.winfo_y() + root.winfo_height() <= root.winfo_screenheight()
+
+
+# --- the pointer must not scramble the log ---
+
+
+def split_lines(log):
+    """Marks inside a line: what is on their two sides is drawn separately."""
+    edges = ("linestart", "lineend")
+    return [m for m in log.mark_names() if all(log.compare(m, "!=", f"{m} {e}") for e in edges)]
+
+
+def test_pointer_does_not_split_a_line(window):
+    window.speak("ar")
+    window.root.deiconify()
+    for _ in range(4):
+        window.write("الاتصال INTERNET_TR069_R_PTM2، عنوان الراوتر 5.6.7.8")
+    window.root.update()
+    log = window.log
+    line = log.index("end-3l").split(".")[0]
+    left, top, _, height = log.bbox(f"{line}.end-3c")
+    where = {"x": left + 1, "y": top + height // 2}
+    log.event_generate("<Enter>", **where)
+    log.event_generate("<Motion>", **where)
+    window.write("another line, drawn while the pointer rests")
+    window.root.update()
+    assert split_lines(log) == []
+    log.event_generate("<ButtonPress-1>", **where)
+    log.event_generate("<Motion>", x=left + 60, y=where["y"], state=0x100)
+    log.event_generate("<ButtonRelease-1>", x=left + 60, y=where["y"], state=0x100)
+    window.root.update()
+    assert split_lines(log) == []
+    chosen = log.get("sel.first", "sel.last")
+    assert chosen == log.get(f"{line}.0", f"{line}.end")  # whole, so it can be copied
+
+
+# --- copy and paste ---
+
+
+def copied(window, value):
+    window.root.clipboard_clear()
+    window.root.clipboard_append(value)
+
+
+def labels(menu, state):
+    places = range(menu.index("end") + 1)
+    return [menu.entrycget(i, "label") for i in places if menu.entrycget(i, "state") == state]
+
+
+@pytest.mark.parametrize("value", ["  abc-1  ", "\u202babc-1\u202c", "\r\nabc-1\r\nmore", "abc-1\u200f"])
+def test_pasted_password_has_nothing_invisible_in_it(window, value):
+    copied(window, value)
+    window.open_setup()
+    box = dialog(window)
+    password = [c for c in walk(box) if isinstance(c, tk.Entry)][-1]
+    password.insert(0, "old")
+    press(box, "edit_paste")
+    assert password.get() == "abc-1"
+
+
+def test_paste_button_without_anything_copied(window, monkeypatch):
+    monkeypatch.setattr(editing, "clipboard", lambda widget: "")
+    window.open_setup()
+    box = dialog(window)
+    press(box, "edit_paste")
+    assert i18n.text("ui_nothing_to_paste") in paragraphs(box)
+
+
+def test_right_click_menu(window):
+    copied(window, "12")
+    entry = tk.Entry(window.root)
+    entry.insert(0, "ab")
+    entry.pack()
+    window.root.deiconify()
+    window.root.update()
+    menu = editing.menu_for(entry, i18n.text, {})
+    assert labels(menu, "disabled") == [i18n.text("edit_cut"), i18n.text("edit_copy")]
+    menu.invoke(0)
+    assert entry.get() == "ab12"
+    entry.select_range(0, "end")
+    entry.configure(show="•")
+    assert i18n.text("edit_copy") in labels(editing.menu_for(entry, i18n.text, {}), "disabled")
+    entry.configure(show="")
+    editing.menu_for(entry, i18n.text, {}).invoke(1)
+    assert entry.get() == "" and window.root.clipboard_get() == "ab12"
+    assert len(labels(editing.menu_for(window.log, i18n.text, {}), "normal")) == 1
+
+
+def test_only_the_known_keys_do_something(window, monkeypatch):
+    monkeypatch.setattr(editing.sys, "platform", "win32")
+    bound = {}
+    monkeypatch.setattr(window.root, "bind_class", lambda kind, *rest: bound.setdefault(*rest))
+    editing.install(window.root, i18n.text, dict)
+
+    class Field:
+        events = []
+        event_generate = events.append
+
+    def press_key(code, state=0x4):
+        event = type("Event", (), {"keycode": code, "state": state, "widget": Field})
+        bound["<Control-KeyPress>"](event)
+
+    for key in "VCXA":
+        press_key(ord(key))
+    assert Field.events == ["<<Paste>>", "<<Copy>>", "<<Cut>>", "<<SelectAll>>"]
+    press_key(ord("B"))
+    press_key(ord("V"), 0x4 | editing.ALT)  # AltGr types a character
+    assert len(Field.events) == 4
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the numbers of the keys are Windows' own")
+def test_keys_work_with_an_arabic_keyboard(window):
+    import ctypes
+
+    user = ctypes.windll.user32
+    user.ActivateKeyboardLayout.restype = ctypes.c_void_p
+    user.ActivateKeyboardLayout.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    installed = (ctypes.c_void_p * user.GetKeyboardLayoutList(0, None))()
+    user.GetKeyboardLayoutList(len(installed), installed)
+    # Only one that is there already: loading another would add it to the user's own list.
+    arabic = next((k for k in installed if (k or 0) & 0x3FF == 0x01), None)
+    if not arabic:
+        pytest.skip("no Arabic keyboard is installed")
+    before = user.ActivateKeyboardLayout(arabic, 0)
+    entry = tk.Entry(window.root)
+    entry.pack()
+    window.root.deiconify()
+    entry.focus_force()
+    window.root.update()
+    seen = []
+    entry.bind("<Control-KeyPress>", lambda e: seen.append(e.keysym))
+
+    def press_with_ctrl(key):
+        pressed = (ctypes.c_ubyte * 256)()
+        pressed[0x11] = 0x80
+        user.SetKeyboardState(pressed)
+        user.PostMessageW(entry.winfo_id(), 0x100, key, 1)
+        for _ in range(20):
+            window.root.update()
+            time.sleep(0.005)
+        user.SetKeyboardState((ctypes.c_ubyte * 256)())
+
+    try:
+        copied(window, "word")
+        press_with_ctrl(ord("V"))
+        if not seen:
+            pytest.skip("this machine does not deliver keys to the test window")
+        assert entry.get() == "word"
+        press_with_ctrl(ord("A"))
+        press_with_ctrl(ord("X"))
+        assert entry.get() == ""
+        press_with_ctrl(ord("V"))
+        press_with_ctrl(ord("V"))
+        assert entry.get() == "wordword"
+    finally:
+        user.ActivateKeyboardLayout(before, 0)
+    assert seen[0].lower() != "v", "the keyboard was not Arabic, so nothing was proven"
+
+
+# --- what is linked, what the watcher does, and the icon ---
+
+
+def test_saved_password_is_obvious(linked, window):
+    assert window.linked["text"] == "✓" and window.model["fg"] == gui.COLORS["good"]
+    assert window.buttons["ui_setup"]["text"] == gui.text("ui_relink")
+    window.open_setup()
+    box = dialog(window)
+    entries = [c.get() for c in walk(box) if isinstance(c, tk.Entry)]
+    assert entries == [linked.host, linked.user, ""]
+    assert i18n.text("ui_relink_note") in paragraphs(box)
+    credentials.forget()
+    window._show_idle()
+    assert window.linked["text"] == ""
+    assert window.buttons["ui_setup"]["text"] == gui.text("ui_setup")
+
+
+def test_window_says_whether_the_watcher_interrupts_the_internet(window):
+    def said(**changes):
+        window.settings = config.update(changes)
+        window._show_idle()
+        return one_line(window.about_watcher)
+
+    safe = i18n.text("ui_watcher_safe")
+    assert safe in said()
+    assert safe not in said(rotate_minutes=45) and "45" in said()
+    assert safe not in said(rotate_minutes=0, change_on_start=True)
+    assert i18n.text("ui_watcher_looks", seconds=0) in said(change_on_start=False, heal=False)
+
+
+def test_every_watcher_setting_is_explained(window):
+    names = [n for n, f in config.FIELDS.items() if f.metadata["group"] == "watcher"]
+    window.open_settings()
+    shown = paragraphs(dialog(window))
+    assert all(i18n.text("hint_" + name) in shown for name in names)
+
+
+def test_check_shows_the_active_connection_first(fake, linked, window):
+    closed = {"ConnectionType": "PPP_Routed", "ConnectionStatus": "PendingDisconnect", "IPv4Addr": ""}
+    fake.extra_wans = [{"ID": f"x{i}", "Name": f"SPARE_{i}", **closed} for i in range(5)]
+    before = len(window.log_lines)
+    window.check()
+    window.settle()
+    lines = [line for line, *_ in window.log_lines[before:]]
+    assert "INTERNET_TR069_R_PTM2" in lines[0] and window.log_lines[before][1] == "good"
+    assert i18n.text("connections_hidden", count=5) in lines[1]
+    assert not any("SPARE" in line or "PendingDisconnect" in line for line in lines)
+
+
+def test_icon_button_disappears_once_the_icon_exists(window, monkeypatch):
+    made = []
+    monkeypatch.setattr(shortcuts, "create", lambda: made.append(1))
+    assert window.shortcut.winfo_manager()
+    window.shortcut.invoke()
+    window.settle()
+    assert made and not window.shortcut.winfo_manager()

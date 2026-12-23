@@ -32,7 +32,7 @@ version = { attr = "we_ip_changer.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-we_ip_changer = ["locales/*.json", "web/*"]
+we_ip_changer = ["locales/*.json", "web/*", "assets/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "tests"]

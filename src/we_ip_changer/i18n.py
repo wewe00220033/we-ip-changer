@@ -22,6 +22,10 @@ def catalog(language):
     return json.loads(source.read_text(encoding="utf-8"))
 
 
+def language_name(language):
+    return catalog(language)["_name"]
+
+
 def set_language(language):
     global _current
     _current = language if language in languages() else FALLBACK

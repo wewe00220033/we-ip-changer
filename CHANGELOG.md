@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Window: one highlighted next step, unusable buttons look unusable, nothing is cut off in a small window, and the newest log line always stays visible.
+- Settings are split into pages, and a mistake opens the page it is on.
+- The password can be shown while typing it.
+- Dark title bar and an icon.
+
 ## 0.2.0
 
 - Window in Arabic and English.

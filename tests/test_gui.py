@@ -132,4 +132,84 @@ def test_damaged_settings_do_not_stop_the_window(home, window):
     window.open_settings()
     window.refresh_ip()
     window.settle()
-    assert any(color == "bad" for _, color in window.log_lines)
+    assert any(line[1] == "bad" for line in window.log_lines)
+
+
+# --- how it looks ---
+
+
+def walk(widget):
+    yield widget
+    for child in widget.winfo_children():
+        yield from walk(child)
+
+
+def dialog(window):
+    return next(c for c in window.root.winfo_children() if isinstance(c, tk.Toplevel))
+
+
+def press(parent, key):
+    button = next(c for c in walk(parent) if isinstance(c, tk.Button) and i18n.text(key) in c["text"])
+    button.invoke()
+
+
+@pytest.mark.parametrize("language", i18n.languages())
+def test_nothing_is_cut_off_in_the_smallest_window(window, language):
+    window.speak(language)
+    window.settle()
+    window.root.deiconify()
+    window.root.geometry("%dx%d" % window.root.minsize())
+    for card in (window.ip, window.new_ip, window.old_ip):
+        card.configure(text="255.255.255.255")
+    for status in ("ui_failed", "ui_not_linked", "ui_working", "ui_not_changed"):
+        window.result.configure(text=gui.text(status))
+        window.root.update()
+        for w in walk(window.root):
+            if isinstance(w, tk.Label | tk.Button | tk.Checkbutton):
+                assert w.winfo_width() >= w.winfo_reqwidth(), w["text"]
+                assert w.winfo_height() >= w.winfo_reqheight(), w["text"]
+
+
+def test_only_usable_buttons_look_usable(window):
+    colors = {key: b["bg"] for key, b in window.buttons.items()}
+    for key, button in window.buttons.items():
+        assert (colors[key] == gui.COLORS["off"]) == (button["state"] == "disabled"), key
+    assert [k for k, c in colors.items() if c == gui.COLORS["main"]] == ["ui_setup"]
+
+
+def test_newest_line_stays_visible_when_the_window_shrinks(window):
+    window.root.deiconify()
+    window.root.update()  # drawn at its full size first
+    for i in range(60):
+        window.write(f"line {i}")
+    window.root.update()
+    window.root.geometry("%dx%d" % window.root.minsize())
+    window.root.update()
+    assert window.log.yview()[1] == 1.0
+
+
+def test_settings_dialog_saves_every_page_and_points_at_mistakes(window):
+    config.update({"reconnect_timeout": 123})  # a value that no other setting has
+    window.open_settings()
+    box = dialog(window)
+    timeout = next(c for c in walk(box) if isinstance(c, tk.Entry) and c.get() == "123")
+    timeout.insert("end", "999")
+    press(box, "ui_save")
+    shown = " ".join(c["text"] for c in walk(box) if isinstance(c, tk.Label))
+    assert i18n.text("setting_reconnect_timeout") in shown and "30-900" in shown
+    chosen = [c["text"] for c in walk(box) if isinstance(c, tk.Button) and c["fg"] == gui.COLORS["title"]]
+    assert chosen == [gui.text("group_limits")]
+    timeout.delete(0, "end")
+    timeout.insert(0, "200")
+    press(box, "ui_save")
+    window.settle()
+    assert config.load() == config.replace(config.Settings(), reconnect_timeout=200)
+
+
+def test_password_is_hidden_until_asked(window):
+    window.open_setup()
+    box = dialog(window)
+    password = [c for c in walk(box) if isinstance(c, tk.Entry)][-1]
+    assert password["show"] == "•"
+    next(c for c in walk(box) if isinstance(c, tk.Checkbutton)).invoke()
+    assert password["show"] == ""

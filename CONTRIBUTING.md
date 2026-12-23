@@ -5,8 +5,8 @@ Each part has one job, and each kind of addition has one place.
 | To add | Do this |
 |---|---|
 | A router model | Subclass `Router` (`routers/base.py`) in a new file in `routers/`, then list it in `routers/__init__.py`. A separate package can register one through the entry point group `we_ip_changer.routers`. |
-| A way to reconnect | Write a function in `reconnect.py` and add it to `METHODS`. |
-| A setting | Add one line to `Settings` in `config.py`. The command line, the settings dialog and validation pick it up. |
+| A way to reconnect | Write a function in `reconnect.py`, add it to `METHODS`, and name it with a `choice_<method>` text. |
+| A setting | Add one line to `Settings` in `config.py`, and a `setting_<name>` text. The command line, the settings dialog and validation pick it up. |
 | A self-check | Write a function in `doctor.py` and add it to `CHECKS`. |
 | A language | Add `locales/<language>.json`. |
 | A command | Write a function in `cli.py` and add it to `COMMANDS`. |

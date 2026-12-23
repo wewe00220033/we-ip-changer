@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from we_ip_changer import autostart, cli, config, history, i18n
+from we_ip_changer.reconnect import METHODS
 from we_ip_changer.routers.huawei_hg630 import LOGIN_ERRORS
 
 SOURCE = Path(i18n.__file__).parent
@@ -25,6 +26,8 @@ def computed_keys():
     states = autostart.ON, autostart.OFF, autostart.STALE, autostart.BLOCKED
     yield from ("autostart_" + state for state in states)
     yield from ("kind_public", "kind_cgnat", "kind_private", "router_busy", "watcher_busy")
+    yield from ("group_" + group for group in config.GROUPS)
+    yield from ("choice_" + method for method in METHODS)
     yield from LOGIN_ERRORS.values()
 
 

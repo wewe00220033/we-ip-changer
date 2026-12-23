@@ -10,48 +10,49 @@ from we_ip_changer.i18n import languages
 from we_ip_changer.reconnect import METHODS
 
 
-def _number(default, low, high):
-    return field(default=default, metadata={"low": low, "high": high})
-
-
-def _choice(default, options):
-    return field(default=default, metadata={"options": options})
+def _setting(default, group, **rules):
+    """One setting: its default, its page in the settings dialog, and the limits
+    (`low` and `high`) or `options` that apply to it."""
+    return field(default=default, metadata={"group": group, **rules})
 
 
 @dataclass(frozen=True)
 class Settings:
-    # Changing the IP
-    method: str = _choice("ppp_reset", lambda: tuple(METHODS))
-    attempts: int = _number(3, 1, 10)
-    attempt_pause: int = _number(10, 0, 600)
-    offline_seconds: int = _number(10, 0, 300)
-    # Time limits, in seconds
-    request_timeout: int = _number(10, 3, 60)
-    drop_timeout: int = _number(30, 5, 300)
-    reconnect_timeout: int = _number(120, 30, 900)
-    confirm_timeout: int = _number(45, 5, 300)
-    # Public IP
-    ip_votes: int = _number(2, 2, 10)
-    ip_sources: tuple = (
-        "https://api.ipify.org",
-        "https://checkip.amazonaws.com",
-        "https://ifconfig.me/ip",
-        "https://www.cloudflare.com/cdn-cgi/trace",
+    method: str = _setting("ppp_reset", "change", options=lambda: tuple(METHODS))
+    attempts: int = _setting(3, "change", low=1, high=10)
+    attempt_pause: int = _setting(10, "change", low=0, high=600)
+    offline_seconds: int = _setting(10, "change", low=0, high=300)
+
+    heal: bool = _setting(True, "watcher")
+    heal_after: int = _setting(3, "watcher", low=1, high=60)
+    heal_cooldown_minutes: int = _setting(10, "watcher", low=1, high=1440)
+    watch_seconds: int = _setting(120, "watcher", low=30, high=3600)
+    rotate_minutes: int = _setting(0, "watcher", low=0, high=10080)
+    change_on_start: bool = _setting(False, "watcher")
+
+    ip_votes: int = _setting(2, "address", low=2, high=10)
+    ip_sources: tuple = _setting(
+        (
+            "https://api.ipify.org",
+            "https://checkip.amazonaws.com",
+            "https://ifconfig.me/ip",
+            "https://www.cloudflare.com/cdn-cgi/trace",
+        ),
+        "address",
     )
-    # Background watcher
-    watch_seconds: int = _number(120, 30, 3600)
-    heal: bool = True
-    heal_after: int = _number(3, 1, 60)
-    heal_cooldown_minutes: int = _number(10, 1, 1440)
-    rotate_minutes: int = _number(0, 0, 10080)
-    change_on_start: bool = False
-    # Interface
-    window_language: str = _choice("ar", languages)
-    terminal_language: str = _choice("en", languages)
-    history_limit: int = _number(1000, 10, 100000)
+
+    request_timeout: int = _setting(10, "limits", low=3, high=60)
+    drop_timeout: int = _setting(30, "limits", low=5, high=300)
+    reconnect_timeout: int = _setting(120, "limits", low=30, high=900)
+    confirm_timeout: int = _setting(45, "limits", low=5, high=300)
+
+    window_language: str = _setting("ar", "interface", options=languages)
+    terminal_language: str = _setting("en", "interface", options=languages)
+    history_limit: int = _setting(1000, "interface", low=10, high=100000)
 
 
 FIELDS = {f.name: f for f in fields(Settings)}
+GROUPS = tuple(dict.fromkeys(f.metadata["group"] for f in FIELDS.values()))
 TRUE, FALSE = ("true", "on", "yes", "1"), ("false", "off", "no", "0")
 
 

@@ -152,7 +152,7 @@ class Service:
         self.emit("ip_now", ip=before)
         with self.session(settings) as session:
             target = pick(session.do(lambda r: r.connections()), wan)
-            self.emit("target", name=target.name, ip=target.ipv4, kind=target.kind)
+            self.emit("target", name=target.name, ip=target.ipv4)
             if not approve(target):
                 return None
             outcome = self._change(session, settings, target, before, attempts)

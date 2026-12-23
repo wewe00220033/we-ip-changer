@@ -1,0 +1,57 @@
+"""Every text used in the code exists in every language, and no text is left over."""
+
+import re
+import string
+from pathlib import Path
+
+import pytest
+
+from we_ip_changer import autostart, cli, config, history, i18n
+from we_ip_changer.routers.huawei_hg630 import LOGIN_ERRORS
+
+SOURCE = Path(i18n.__file__).parent
+CODE = "\n".join(p.read_text(encoding="utf-8") for p in SOURCE.rglob("*.py"))
+KEYS = set(i18n.catalog("en"))
+
+
+def computed_keys():
+    """Keys that the code puts together from parts."""
+    yield from ("setting_" + name for name in config.FIELDS)
+    yield from ("command_" + name for name in cli.COMMANDS)
+    for _, options in cli.COMMANDS.values():
+        yield from ("option_" + flag.strip("-") for flag, _ in options)
+    events = history.CHANGED, history.UNCHANGED, history.SEEN, history.HEALED
+    yield from ("event_" + event for event in events)
+    states = autostart.ON, autostart.OFF, autostart.STALE, autostart.BLOCKED
+    yield from ("autostart_" + state for state in states)
+    yield from ("kind_public", "kind_cgnat", "kind_private", "router_busy", "watcher_busy")
+    yield from LOGIN_ERRORS.values()
+
+
+def test_no_missing_and_no_unused_texts():
+    literal = {key for key in KEYS if re.search(rf'"{re.escape(key)}"', CODE)}
+    used = literal | set(computed_keys())
+    assert used - KEYS == set()
+    assert KEYS - used == {"_name"} - used
+    calls = r'(?:text|emit|say|AppError|SessionExpired|_ask|_card)\(\s*(?:\w+, )?"(\w+)"'
+    asked = {key for key in re.findall(calls, CODE) if not key.endswith("_")}
+    assert asked - KEYS == set()
+
+
+@pytest.mark.parametrize("language", i18n.languages())
+def test_languages_match(language):
+    def holes(template):
+        return {name for _, name, _, _ in string.Formatter().parse(template) if name}
+
+    texts = i18n.catalog(language)
+    assert set(texts) == KEYS
+    for key, template in texts.items():
+        assert template.strip()
+        assert holes(template) == holes(i18n.catalog("en")[key]), key
+        assert "%" not in template, key  # argparse would try to fill it in
+
+
+def test_unknown_language_and_key_fall_back():
+    i18n.set_language("xx")
+    assert i18n.text("cancelled") == "cancelled"
+    assert i18n.text("no_such_key") == "no_such_key"

@@ -1,0 +1,10 @@
+data/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+
+# Private work notes
+سجل_الشغل/

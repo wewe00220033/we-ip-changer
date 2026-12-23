@@ -1,0 +1,179 @@
+"""An HTTPS server that behaves like the HG630 V2 pages this tool uses.
+
+The rules (hash, single-use tokens, 404 without a session, one admin, lock after three
+wrong passwords, `while(1);` guard) follow the router's own scripts and hg630_cli's notes.
+"""
+
+import base64
+import functools
+import hashlib
+import json
+import secrets
+import shutil
+import ssl
+import subprocess
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+GIT_OPENSSL = r"C:\Program Files\Git\usr\bin\openssl.exe"
+WAN_ID = "InternetGatewayDevice.WANDevice.2.WANConnectionDevice.1.WANPPPConnection.1."
+USER, PASSWORD = "admin", "pässword-1"
+
+
+@functools.cache
+def certificate():
+    """A throwaway self-signed certificate, so that no private key is stored in the project."""
+    openssl = shutil.which("openssl") or GIT_OPENSSL
+    folder = Path(tempfile.mkdtemp())
+    cert, key, conf = folder / "cert.pem", folder / "key.pem", folder / "openssl.cnf"
+    conf.write_text("[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=fake-router\n")
+    subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+                    "-config", conf, "-keyout", key, "-out", cert],
+                   check=True, capture_output=True)  # fmt: skip
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    shutil.rmtree(folder, ignore_errors=True)
+    return context
+
+
+class FakeRouter:
+    def __init__(self):
+        self.csrf = ("p0", "t0")
+        self.session = None
+        self.other_admin = False
+        self.failures = 0
+        self.log = []  # (method, path, action)
+        self.ip = "5.6.7.8"
+        self.next_ips = []  # address after each reset; empty keeps the same one
+        self.down_polls = 0
+        self.polls_when_down = 2
+        self.stay_down = False
+        self.reject_tokens = 0  # answer this many POSTs with a token error
+        self.expire_after_reset = False
+        self.drop_reset_reply = False
+        self.extra_wans = []
+        self.link = "Up"
+        self.triggers = []
+        self.refuse_connects = 0
+        handler = type("H", (_Handler,), {"router": self})
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.server.socket = certificate().wrap_socket(self.server.socket, server_side=True)
+        self.host = f"127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def rotate(self):
+        self.csrf = (secrets.token_hex(8), secrets.token_hex(8))
+        return {"csrf_param": self.csrf[0], "csrf_token": self.csrf[1]}
+
+    def count(self, path, action=None):
+        return sum(1 for m, p, a in self.log if m == "POST" and p == path and a == action)
+
+    def wans(self):
+        up = not self.stay_down and self.down_polls <= 0
+        self.down_polls -= 1
+        return [
+            {"ID": WAN_ID, "Name": "INTERNET_TR069_R_PTM2", "AccessStatus": self.link,
+             "ConnectionType": "PPP_Routed", "ConnectionStatus": "Connected" if up else "Connecting",
+             "IPv4Addr": self.ip if up else "", "ServiceList": "INTERNET_TR069", "IsDefault": 1,
+             "Username": "SECRET-USER@tedata", "Password": "SECRET-PPP"},
+            *self.extra_wans,
+        ]  # fmt: skip
+
+
+class _Handler(BaseHTTPRequestHandler):
+    router = None
+
+    def log_message(self, *args):
+        pass
+
+    def send(self, body, status=200, cookie=None):
+        body = body.encode()
+        self.send_response(status)
+        if cookie:
+            self.send_header("Set-Cookie", f"SessionID={cookie}; path=/")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_json(self, obj, **kw):
+        self.send(f"while(1); /*{json.dumps(obj)}*/", **kw)
+
+    def authed(self):
+        r = self.router
+        return bool(r.session) and f"SessionID={r.session}" in (self.headers.get("Cookie") or "")
+
+    def do_GET(self):
+        r = self.router
+        r.log.append(("GET", self.path, None))
+        if self.path in ("/", "/html/advance.html"):
+            r.rotate()
+            self.send(f'<meta name="csrf_param" content="{r.csrf[0]}"/>\n'
+                      f'<meta name="csrf_token" content="{r.csrf[1]}"/>')  # fmt: skip
+        elif self.path == "/api/ntwk/wan" and self.authed():
+            self.send_json(r.wans())
+        else:
+            self.send("", status=404)
+
+    def do_POST(self):
+        r = self.router
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        action = body.get("action")
+        r.log.append(("POST", self.path, action))
+        sent = (body["csrf"]["csrf_param"], body["csrf"]["csrf_token"])
+        if self.path != "/api/system/user_login" and not self.authed():
+            return self.send("", status=404)
+        if r.reject_tokens > 0 or sent != r.csrf:
+            r.reject_tokens -= 1
+            return self.send_json({"errcode": 1, "csrf": "Menu.csrf_err", **r.rotate()})
+        if self.path == "/api/system/user_login":
+            return self.login(body["data"], sent)
+        fresh = r.rotate()
+        if self.path == "/api/system/user_logout":
+            r.session = None
+        elif self.path == "/api/ntwk/wan" and action == "pppreset":
+            if body["data"] != {"ID": WAN_ID}:
+                return self.send_json({"errcode": 9003, **fresh})
+            r.down_polls = r.polls_when_down
+            if r.next_ips:
+                r.ip = r.next_ips.pop(0)
+            if r.expire_after_reset:
+                r.session, r.expire_after_reset = None, False
+            if r.drop_reset_reply:
+                self.close_connection = True
+                return self.connection.close()
+        elif self.path == "/api/ntwk/wan" and action == "trigger":
+            if body["data"]["Path"] != WAN_ID:
+                return self.send_json({"errcode": 9003, **fresh})
+            connect = body["data"]["Trigger"] == 2
+            if connect and r.refuse_connects > 0:
+                r.refuse_connects -= 1
+                return self.send_json({"errcode": 1234, **fresh})
+            r.triggers.append(body["data"]["Trigger"])
+            r.stay_down = not connect
+            if connect and r.next_ips:
+                r.ip = r.next_ips.pop(0)
+        elif self.path != "/api/service/reboot.cgi":
+            return self.send("", status=404)
+        self.send_json({"errcode": 0, **fresh})
+
+    def login(self, data, sent):
+        r = self.router
+        fresh = r.rotate()
+        inner = base64.b64encode(hashlib.sha256(PASSWORD.encode()).hexdigest().encode()).decode()
+        good = hashlib.sha256((USER + inner + "".join(sent)).encode()).hexdigest()
+        if r.failures >= 3:
+            return self.send_json({"errorCategory": "Three_time_err", "count": 3, **fresh})
+        if data != {"UserName": USER, "Password": good}:
+            r.failures += 1
+            return self.send_json({"errorCategory": "user_pass_err", "count": r.failures, **fresh})
+        if r.other_admin or r.session:
+            return self.send_json({"errorCategory": "Duplicate_login", "count": 0, **fresh})
+        r.session = secrets.token_hex(8)
+        self.send_json({"errorCategory": "ok", "level": 2, "IsFirst": False, **fresh},
+                       cookie=r.session)  # fmt: skip

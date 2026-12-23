@@ -1,0 +1,43 @@
+# Extending the program
+
+Each part has one job, and each kind of addition has one place.
+
+| To add | Do this |
+|---|---|
+| A router model | Subclass `Router` (`routers/base.py`) in a new file in `routers/`, then list it in `routers/__init__.py`. A separate package can register one through the entry point group `we_ip_changer.routers`. |
+| A way to reconnect | Write a function in `reconnect.py` and add it to `METHODS`. |
+| A setting | Add one line to `Settings` in `config.py`. The command line, the settings dialog and validation pick it up. |
+| A self-check | Write a function in `doctor.py` and add it to `CHECKS`. |
+| A language | Add `locales/<language>.json`. |
+| A command | Write a function in `cli.py` and add it to `COMMANDS`. |
+
+Every sentence shown to the user is a key in `locales/*.json`. A test fails if a key is missing, unused, or has different placeholders between languages.
+
+## How the parts fit
+
+```
+cli.py   gui.py   watcher.py      three ways to use it
+        \   |   /
+       service.py                 what the program does
+      /     |     \
+routers/ reconnect.py publicip.py   the router, the method, the proof
+```
+
+`config`, `credentials`, `history`, `locks` and `paths` handle files; `pace` handles waiting and cancelling.
+
+## Rules that protect the user
+
+- Never send a wrong password twice: the router locks after three.
+- Never repeat a reconnect command whose outcome is unknown (`NoReply`).
+- Always log out: the router accepts one admin.
+- Never call a change successful unless several sources agree on a different IP.
+- Never store or print the PPPoE user name and password that the router reports.
+
+## Tests
+
+```powershell
+python -m pip install -e ".[dev]"
+python -m pytest
+```
+
+The tests run against `tests/fake_router.py`, a local HTTPS server that follows the real router's rules. They never touch a real router or the internet. They need OpenSSL, which comes with Git for Windows.

@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "we-ip-changer"
+dynamic = ["version"]
+description = "Change the public IP of a WE (Telecom Egypt) line through a Huawei HG630 V2 router, without a reboot, and prove that it changed"
+readme = "README.en.md"
+license = "MIT"
+license-files = ["LICENSE", "licenses/*"]
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["we", "telecom-egypt", "huawei", "hg630", "pppoe", "public-ip", "router"]
+classifiers = [
+    "Operating System :: Microsoft :: Windows",
+    "Natural Language :: Arabic",
+    "Natural Language :: English",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+we-ip = "we_ip_changer.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "we_ip_changer.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+we_ip_changer = ["locales/*.json"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "tests"]
+testpaths = ["tests"]

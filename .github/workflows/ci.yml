@@ -6,16 +6,23 @@ permissions:
 
 jobs:
   test:
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [windows-latest]
         python: ["3.10", "3.12", "3.14"]
+        include:
+          - {os: ubuntu-latest, python: "3.12"}
+          - {os: macos-latest, python: "3.12"}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install ".[dev]"
-      - run: python -m pytest -q
+      - if: runner.os != 'Linux'
+        run: python -m pytest -q
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a python -m pytest -q
       - run: we-ip --version

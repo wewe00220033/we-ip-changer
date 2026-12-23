@@ -3,7 +3,9 @@
 A check returns (level, text key, parameters). An AppError it raises counts as a failure.
 """
 
-from we_ip_changer import autostart, config, credentials, history, paths, routers, watcher
+from we_ip_changer import (
+    autostart, config, credentials, history, paths, phone, routers, watcher,
+)  # fmt: skip
 from we_ip_changer.errors import AppError
 
 OK, WARN, FAIL = "ok", "warn", "fail"
@@ -37,7 +39,7 @@ def _router(service):
         router = routers.get(saved.model)(saved.host, saved.fingerprint, timeout)
     else:
         model = routers.get(routers.DEFAULT)
-        router = model(model.default_host, None, timeout)
+        router = model(routers.address(model), None, timeout)
     router.probe()
     return OK, "check_router_ok", {"title": router.title}
 
@@ -54,7 +56,8 @@ def _public_ip(service):
 
 def _autostart(service):
     state = autostart.state()
-    return (OK if state in (autostart.ON, autostart.OFF) else WARN), f"autostart_{state}", {}
+    fine = state in (autostart.ON, autostart.OFF, autostart.UNSUPPORTED)
+    return (OK if fine else WARN), f"autostart_{state}", {}
 
 
 def _watcher(service):
@@ -63,11 +66,20 @@ def _watcher(service):
     return (WARN if autostart.state() == autostart.ON else OK), "check_watcher_off", {}
 
 
+def _phone(service):
+    settings = config.load()
+    if not settings.phone:
+        return OK, "phone_off", {}
+    if not phone.is_up(settings):
+        return WARN, "phone_starting", {}
+    return OK, "phone_on", {"url": phone.url(settings) or "-"}
+
+
 def _history(service):
     return OK, "check_history", {"count": len(history.read())}
 
 
-CHECKS = (_folder, _settings, _login, _router, _public_ip, _autostart, _watcher, _history)
+CHECKS = (_folder, _settings, _login, _router, _public_ip, _autostart, _watcher, _phone, _history)
 
 
 def run(service):

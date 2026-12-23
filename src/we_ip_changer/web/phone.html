@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="{{language}}" dir="{{direction}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1020">
+<title>{{title}}</title>
+<link rel="icon" href="/icon.svg">
+<style nonce="{{nonce}}">
+:root {
+  --back: #0b1020; --card: #141c30; --line: #24304d; --text: #e8edf7; --dim: #93a0ba;
+  --title: #2dd4ee; --good: #34d399; --warn: #fbbf24; --bad: #f87171;
+  --main: #047857; --stop: #b91c1c; --plain: #2b3a55;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+body {
+  background: var(--back); color: var(--text);
+  font: 1rem/1.6 system-ui, "Segoe UI", Roboto, sans-serif;
+  padding: max(1.25rem, env(safe-area-inset-top)) 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+}
+main, form { max-width: 28rem; margin-inline: auto; display: grid; gap: 1rem; }
+h1 { font-size: 1.25rem; color: var(--title); }
+h2 { font-size: 1rem; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.dim { color: var(--dim); }
+.good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.ip { direction: ltr; unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
+[dir=rtl] .ip { text-align: right; }
+#now { background: var(--card); border: 1px solid var(--line); padding: 1.25rem; }
+#ip { display: block; font-size: clamp(1.75rem, 10vw, 2.75rem); font-weight: 700; line-height: 1.3; }
+button, input { font: inherit; width: 100%; min-height: 3.25rem; border: 0; }
+button { background: var(--plain); color: #fff; font-weight: 600; cursor: pointer; padding: .5rem 1rem; }
+button:active { filter: brightness(1.2); }
+button:disabled { background: var(--card); color: #7886a3; cursor: default; }
+button.main { background: var(--main); } button.stop { background: var(--stop); }
+:focus-visible { outline: 3px solid var(--title); outline-offset: 2px; }
+input {
+  background: var(--card); color: var(--text); border: 1px solid var(--line);
+  text-align: center; font-size: 1.75rem; letter-spacing: .15em; direction: ltr;
+}
+#message { min-height: 1.6em; overflow-wrap: anywhere; }
+#bar { height: 3px; overflow: hidden; background: var(--line); }
+#bar::before { content: ""; display: block; height: 100%; width: 25%; background: var(--title); animation: slide 1.6s linear infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(400%); } }
+@media (prefers-reduced-motion: reduce) { #bar::before { animation: none; width: 100%; } }
+summary { cursor: pointer; padding-block: .75rem; }
+ol { list-style: none; padding: 0; }
+li { padding-block: .5rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+li small { display: block; color: var(--dim); }
+dialog {
+  margin: auto; width: min(24rem, calc(100% - 2.5rem)); background: var(--card); color: var(--text);
+  border: 1px solid var(--line); padding: 1.25rem;
+}
+dialog::backdrop { background: #000a; }
+dialog div { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin-top: 1.25rem; }
+</style>
+</head>
+<body>
+<form id="pair" hidden>
+  <h1 data-text="app_title"></h1>
+  <h2><label for="code" data-text="phone_pair_title"></label></h2>
+  <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required>
+  <p class="dim" data-text="phone_pair_note"></p>
+  <button class="main" data-text="phone_enter"></button>
+  <p id="problem" class="bad" role="alert"></p>
+</form>
+
+<main id="home" hidden>
+  <header><h1 data-text="app_title"></h1><span id="online" class="dim"></span></header>
+  <section id="now"><span class="dim" data-text="ui_current_ip"></span><strong id="ip" class="ip">—</strong></section>
+  <div id="bar" hidden></div>
+  <p id="message" role="status"></p>
+  <button id="change" class="main" data-text="ui_change"></button>
+  <button id="stop" class="stop" data-text="ui_stop" hidden></button>
+  <button id="check" data-text="ui_check"></button>
+  <details id="steps" hidden><summary data-text="phone_steps"></summary><ol id="lines"></ol></details>
+  <section><h2 data-text="ui_history"></h2><p id="empty" class="dim" data-text="history_empty"></p><ol id="history"></ol></section>
+</main>
+
+<dialog id="ask" aria-labelledby="question">
+  <p id="question" data-text="ask_change"></p>
+  <div><button id="yes" class="main" data-text="phone_yes"></button><button id="no" data-text="phone_no"></button></div>
+</dialog>
+
+<script nonce="{{nonce}}">
+const T = {{texts}};
+const $ = id => document.getElementById(id);
+for (const e of document.querySelectorAll("[data-text]")) e.textContent = T[e.dataset.text];
+let timer, seen = false;
+
+async function ask(method, path, body) {
+  const options = { method, headers: { "X-WE-IP": "1" }, signal: AbortSignal.timeout(8000) };
+  if (method === "POST") options.body = JSON.stringify(body || {});
+  const reply = await fetch(path, options);
+  return { status: reply.status, body: await reply.json() };
+}
+
+function show(name) { $("pair").hidden = name !== "pair"; $("home").hidden = name !== "home"; }
+
+function say(text, level = "dim") { $("message").textContent = text; $("message").className = level; }
+
+function item(text, note) {
+  const li = document.createElement("li"), small = document.createElement("small");
+  small.textContent = note; small.className = "ip"; li.append(text, small);
+  return li;
+}
+
+function draw(s) {
+  show("home");
+  $("ip").textContent = s.ip || "—";
+  $("online").textContent = s.online === null ? "" : T[s.online ? "ui_online" : "ui_offline"];
+  $("online").className = s.online ? "good" : "bad";
+  const working = s.busy && s.busy !== "look";
+  $("bar").hidden = !working;
+  $("change").hidden = working; $("stop").hidden = !working;
+  $("change").disabled = $("check").disabled = !!s.busy || !s.linked;
+  const last = s.lines[s.lines.length - 1];
+  if (working) say(`${last ? last.text : T.ui_working} (${s.seconds})`, "");
+  else if (s.result) say(s.result.text, s.result.level);
+  else say(s.linked ? T.ui_ready : T.phone_link_first, s.linked ? "dim" : "warn");
+  $("steps").hidden = !s.lines.length;
+  $("lines").replaceChildren(...s.lines.map(l => item(l.text, l.time)));
+  $("empty").hidden = s.history.length > 0;
+  $("history").replaceChildren(...s.history.reverse().map(e =>
+    item(e.text, `${[e.before, e.after].filter(Boolean).join(" → ") || "—"}  ·  ${e.time}`)));
+}
+
+async function refresh() {
+  clearTimeout(timer);
+  let wait = 5000;
+  try {
+    const { status, body } = await ask("GET", "/api/state");
+    if (status === 401) return show("pair");
+    draw(body);
+    if (body.busy) wait = 1000;
+    if (!seen && !body.busy) { seen = true; await ask("POST", "/api/look"); wait = 500; }
+  } catch {
+    show("home"); say(T.phone_unreachable, "bad");
+    $("bar").hidden = true; $("change").disabled = $("check").disabled = true;
+  }
+  if (!document.hidden) timer = setTimeout(refresh, wait);
+}
+
+async function press(name) {
+  say(T.ui_working, "");
+  try { await ask("POST", "/api/" + name); } catch { /* refresh reports it */ }
+  refresh();
+}
+
+$("pair").addEventListener("submit", async event => {
+  event.preventDefault();
+  $("problem").textContent = "";
+  try {
+    const { status } = await ask("POST", "/api/pair", { code: $("code").value });
+    if (status === 200) { $("code").value = ""; return refresh(); }
+    $("problem").textContent = status === 429 ? T.phone_locked : T.phone_wrong_code;
+  } catch { $("problem").textContent = T.phone_unreachable; }
+});
+$("change").addEventListener("click", () => $("ask").showModal());
+$("no").addEventListener("click", () => $("ask").close());
+$("yes").addEventListener("click", () => { $("ask").close(); press("change"); });
+$("check").addEventListener("click", () => press("check"));
+$("stop").addEventListener("click", () => press("stop"));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+refresh();
+</script>
+</body>
+</html>

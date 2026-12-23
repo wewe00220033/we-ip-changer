@@ -23,7 +23,7 @@ def computed_keys():
         yield from ("option_" + flag.strip("-") for flag, _ in options)
     events = history.CHANGED, history.UNCHANGED, history.SEEN, history.HEALED
     yield from ("event_" + event for event in events)
-    states = autostart.ON, autostart.OFF, autostart.STALE, autostart.BLOCKED
+    states = autostart.ON, autostart.OFF, autostart.STALE, autostart.BLOCKED, autostart.UNSUPPORTED
     yield from ("autostart_" + state for state in states)
     yield from ("kind_public", "kind_cgnat", "kind_private", "router_busy", "watcher_busy")
     yield from ("group_" + group for group in config.GROUPS)

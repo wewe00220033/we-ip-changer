@@ -3,7 +3,7 @@
 import logging
 import time
 
-from we_ip_changer import config, history, locks, paths
+from we_ip_changer import config, history, locks, paths, phone
 from we_ip_changer.errors import AppError, Cancelled
 
 STOP_CHECK_SECONDS = 2
@@ -47,6 +47,8 @@ class Watcher:
         self.last_heal = None
         self.last_rotate = self.pace.now()
         self.start_change_done = False
+        self.phone = phone.Host(emit=emit)
+        self._phone_stamp = object()  # differs from every real one, so the first look counts
 
     def run(self):
         with locks.hold(locks.WATCHER):
@@ -58,6 +60,7 @@ class Watcher:
             except Cancelled:
                 pass
             finally:
+                self.phone.close()
                 _stop_file().unlink(missing_ok=True)
                 self.emit("watch_stopped")
 
@@ -67,8 +70,18 @@ class Watcher:
         while self.pace.now() < until:
             if _stop_file().exists():
                 return False
+            self._follow_phone_setting()
             self.pace.sleep(STOP_CHECK_SECONDS)
         return True
+
+    def _follow_phone_setting(self):
+        """The switch in the window should not have to wait for the next round."""
+        if (stamp := config.stamp()) != self._phone_stamp:
+            self._phone_stamp = stamp
+            try:
+                self.phone.sync(config.load())
+            except AppError as e:
+                self.emit("watch_problem", problem=e)
 
     def step(self):
         """One round. Nothing that goes wrong in it may end the watcher."""

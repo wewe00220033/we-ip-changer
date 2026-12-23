@@ -4,7 +4,7 @@ import tkinter as tk
 import pytest
 from fake_router import PASSWORD, USER
 
-from we_ip_changer import autostart, config, gui, i18n
+from we_ip_changer import autostart, config, gui, i18n, network, phone, routers
 from we_ip_changer.service import Service
 
 NEW = "9.8.7.6"
@@ -213,3 +213,52 @@ def test_password_is_hidden_until_asked(window):
     assert password["show"] == "•"
     next(c for c in walk(box) if isinstance(c, tk.Checkbutton)).invoke()
     assert password["show"] == ""
+
+
+# --- other routers, and the phone ---
+
+
+def test_another_router_model_can_be_chosen(window, monkeypatch):
+    class Other(routers.available()[routers.DEFAULT]):
+        model, title, default_user = "other", "Other Router", "root"
+
+    models = {**routers.available(), "other": Other}
+    monkeypatch.setattr(routers, "available", lambda: models)
+    seen = []
+    monkeypatch.setattr(Service, "setup", lambda self, *a: seen.append(a))
+    monkeypatch.setattr(window, "check", lambda: None)
+    window.open_setup()
+    box = dialog(window)
+    menu = next(c for c in walk(box) if isinstance(c, tk.Menubutton))
+    menu.nametowidget(menu["menu"]).invoke(1)
+    user, password = [c for c in walk(box) if isinstance(c, tk.Entry)][-2:]
+    assert user.get() == "root"
+    password.insert(0, "x")
+    press(box, "ui_setup")
+    window.settle()
+    assert seen[0][3] == "other"
+
+
+def test_phone_dialog(window, monkeypatch):
+    started = []
+    monkeypatch.setattr(autostart, "start_now", lambda: started.append(1) or True)
+    monkeypatch.setattr(network, "own_address", lambda: "192.168.1.7")
+    window.open_phone()
+    box = dialog(window)
+
+    def shown():
+        window.root.update()
+        return " ".join(c["text"] for c in walk(box) if isinstance(c, tk.Label) and c.winfo_ismapped())
+
+    assert "192.168.1.7" not in shown()
+    switch = next(c for c in walk(box) if isinstance(c, tk.Checkbutton))
+    switch.invoke()
+    window.settle()
+    code = phone.access().code
+    assert "http://192.168.1.7:8765" in shown() and f"{code[:4]} {code[4:]}" in shown()
+    assert started and config.load().phone
+    press(box, "phone_new_code")
+    assert phone.access().code != code and f"{code[:4]} {code[4:]}" not in shown()
+    switch.invoke()
+    window.settle()
+    assert not config.load().phone and "192.168.1.7" not in shown()

@@ -10,7 +10,9 @@ import time
 import tkinter as tk
 from tkinter import messagebox
 
-from we_ip_changer import autostart, config, credentials, doctor, history, paths, routers, watcher
+from we_ip_changer import (
+    autostart, config, credentials, doctor, history, paths, phone, routers, watcher,
+)  # fmt: skip
 from we_ip_changer.errors import AppError, Cancelled
 from we_ip_changer.i18n import is_rtl, language_name, languages, set_language
 from we_ip_changer.i18n import text as plain_text
@@ -127,9 +129,12 @@ class Window:
             self._cell(self.buttons[key], index // 4, index % 4, 4, pady=(self.px(8), 0))
 
         self.autostart = tk.BooleanVar(value=self._autostart_state() == autostart.ON)
-        self._check(page, "ui_autostart", self.autostart, self.toggle_autostart).pack(
-            side="bottom", anchor=self.anchor, pady=(self.px(8), 0)
-        )
+        extras = tk.Frame(page, bg=COLORS["back"])
+        extras.pack(side="bottom", fill="x", pady=(self.px(8), 0))
+        if self._autostart_state() != autostart.UNSUPPORTED:
+            switch = self._check(extras, "ui_autostart", self.autostart, self.toggle_autostart)
+            switch.pack(side=self.start)
+        self._button(extras, text("ui_phone"), "plain", self.open_phone).pack(side=self.end)
 
         self.log = tk.Text(
             page, bg=COLORS["card"], fg=COLORS["text"], font=(FONT, 10), relief="flat",
@@ -472,35 +477,110 @@ class Window:
 
     def open_setup(self):
         box, problem = self._dialog("ui_setup")
-        model = routers.get(routers.DEFAULT)
-        host = self._entry(box, model.default_host, width=30)
-        user = self._entry(box, model.default_user)
+        models = {cls.title: cls for cls in routers.available().values()}
+        first = routers.get(routers.DEFAULT)
+        chosen = tk.StringVar(box, first.title)
+        host = self._entry(box, routers.address(first), width=30)
+        user = self._entry(box, first.default_user)
         password = self._entry(box, show="•")
-        for row, (key, entry) in enumerate(
-            (("ui_host", host), ("ui_user", user), ("ui_password", password))
-        ):
-            self._grid(box, row, text(key), entry)
+        rows = [("ui_host", host), ("ui_user", user), ("ui_password", password)]
+        if len(models) > 1:
+
+            def use_defaults(title):
+                user.delete(0, "end")
+                user.insert(0, models[title].default_user)
+
+            rows.insert(0, ("ui_model", self._menu(box, chosen, models, use_defaults)))
+        for row, (key, widget) in enumerate(rows):
+            self._grid(box, row, text(key), widget)
+        after = len(rows)
         # Typing it blind is risky: three mistakes lock the router.
         shown = tk.BooleanVar(box, False)
         self._check(box, "ui_show_password", shown,
                     lambda: password.configure(show="" if shown.get() else "•")).grid(
-            row=3, column=0 if is_rtl() else 1, sticky=self.anchor, padx=self.px(6))  # fmt: skip
+            row=after, column=0 if is_rtl() else 1, sticky=self.anchor, padx=self.px(6))  # fmt: skip
         note = self._label(box, text("ui_password_note"), 9, "warn")
         note.configure(wraplength=self.px(380), justify=self.start)
-        note.grid(row=4, column=0, columnspan=2, sticky=self.anchor, padx=self.px(6), pady=(self.px(8), 0))
-        problem.grid(row=5, column=0, columnspan=2, sticky=self.anchor, padx=self.px(6))
+        note.grid(row=after + 1, column=0, columnspan=2, sticky=self.anchor,
+                  padx=self.px(6), pady=(self.px(8), 0))  # fmt: skip
+        problem.grid(row=after + 2, column=0, columnspan=2, sticky=self.anchor, padx=self.px(6))
 
         def save(_=None):
-            values = host.get().strip(), user.get().strip(), password.get()
+            model = models[chosen.get()].model
+            values = host.get().strip(), user.get().strip(), password.get(), model
             if not values[2]:
                 return problem.configure(text=text("password_empty"))
             box.destroy()
             self.run(lambda service: service.setup(*values), lambda _: self.check())
 
         password.bind("<Return>", save)
-        self._dialog_buttons(box, 6, save, "ui_setup")
+        self._dialog_buttons(box, after + 3, save, "ui_setup")
         self._place(box)
         password.focus_set()
+
+    def open_phone(self):
+        """The switch, and what to type on the phone. The watcher runs the page."""
+        box, problem = self._dialog("ui_phone")
+        on = tk.BooleanVar(box, self._load_settings().phone)
+        details = tk.Frame(box, bg=COLORS["card"])
+        address = self._label(details, "", 14, "good", bold=True)
+        code = self._label(details, "", 20, "text", bold=True)
+        for key, value in (("phone_open_label", address), ("phone_code_label", code)):
+            label = self._label(details, text(key), 9, "dim")
+            label.pack(anchor=self.anchor, pady=(self.px(10), 0))
+            value.pack(anchor=self.anchor)
+
+        def renew():
+            phone.renew()
+            show()
+
+        def show():
+            settings = self._load_settings()
+            if settings.phone:
+                address.configure(text=phone.url(settings) or text("phone_no_network"))
+                code.configure(text=phone.access().shown_code)
+                details.grid(row=1, column=0, sticky=self.anchor)
+            else:
+                details.grid_remove()
+
+        def switch():
+            try:
+                self.settings = config.update({"phone": on.get()})
+                if on.get() and not watcher.is_running():
+                    autostart.start_now()
+                    self.root.after(1500, self._show_idle)
+            except (AppError, OSError) as e:
+                on.set(not on.get())
+                problem.configure(text=directed(e))
+            show()
+
+        self._check(box, "setting_phone", on, switch).grid(row=0, column=0, sticky=self.anchor)
+        self._button(details, text("phone_new_code"), "plain", renew).pack(
+            anchor=self.anchor, pady=(self.px(10), 0)
+        )
+        note = self._label(box, text("phone_note"), 9, "dim")
+        note.configure(wraplength=self.px(380), justify=self.start)
+        note.grid(row=2, column=0, sticky=self.anchor, pady=(self.px(12), 0))
+        problem.grid(row=3, column=0, sticky=self.anchor)
+        close = self._button(box, text("ui_close"), "plain", box.destroy)
+        close.grid(row=4, column=0, pady=(self.px(12), 0))
+        show()
+        self._place(box)
+
+    def _menu(self, parent, variable, names, action=None):
+        menu = tk.OptionMenu(parent, variable, *names, command=action)
+        look = {"bg": COLORS["back"], "fg": COLORS["text"], "font": (FONT, 9),
+                "activebackground": COLORS["line"], "activeforeground": "white"}  # fmt: skip
+        menu.configure(relief="flat", bd=0, pady=self.px(5), indicatoron=False, cursor="hand2",
+                       highlightthickness=1, highlightbackground=COLORS["line"],
+                       highlightcolor=COLORS["title"], **look)  # fmt: skip
+        arrow = tk.PhotoImage(master=parent, width=self.px(20), height=self.px(5))
+        for y in range(self.px(5)):
+            arrow.put(COLORS["dim"], to=(self.px(5) + y, y, self.px(15) - y, y + 1))
+        menu.configure(image=arrow, compound=self.end)
+        menu.arrow = arrow
+        menu["menu"].configure(bd=0, **look)
+        return menu
 
     def open_settings(self):
         """Built from the declarations in config.py, so a new setting appears by itself."""
@@ -558,19 +638,7 @@ class Window:
             named = {language_name(o) if o in languages() else text("choice_" + o): o for o in options}
             label = next(name for name, option in named.items() if option == value)
             variable = tk.StringVar(page, label)
-            menu = tk.OptionMenu(page, variable, *named)
-            look = {"bg": COLORS["back"], "fg": COLORS["text"], "font": (FONT, 9),
-                    "activebackground": COLORS["line"], "activeforeground": "white"}  # fmt: skip
-            menu.configure(relief="flat", bd=0, pady=self.px(5), indicatoron=False, cursor="hand2",
-                           highlightthickness=1, highlightbackground=COLORS["line"],
-                           highlightcolor=COLORS["title"], **look)  # fmt: skip
-            arrow = tk.PhotoImage(master=page, width=self.px(20), height=self.px(5))
-            for y in range(self.px(5)):
-                arrow.put(COLORS["dim"], to=(self.px(5) + y, y, self.px(15) - y, y + 1))
-            menu.configure(image=arrow, compound=self.end)
-            menu.arrow = arrow
-            menu["menu"].configure(bd=0, **look)
-            return menu, lambda: named[variable.get()]
+            return self._menu(page, variable, named), lambda: named[variable.get()]
         shown = ", ".join(value) if isinstance(value, tuple) else value
         entry = self._entry(page, shown, width=34)
         return entry, entry.get

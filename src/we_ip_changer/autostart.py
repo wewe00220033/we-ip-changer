@@ -10,7 +10,7 @@ from we_ip_changer.errors import AppError
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APPROVED = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 
-ON, OFF, STALE, BLOCKED = "on", "off", "stale", "blocked"
+ON, OFF, STALE, BLOCKED, UNSUPPORTED = "on", "off", "stale", "blocked", "unsupported"
 
 
 def command():
@@ -19,7 +19,7 @@ def command():
 
 def _registry():
     if sys.platform != "win32":
-        raise AppError("needs_windows")
+        raise AppError("autostart_unsupported")
     import winreg
 
     return winreg
@@ -35,7 +35,10 @@ def _read(key_path, name):
 
 
 def state():
-    """ON, OFF, STALE (points to a moved program) or BLOCKED (turned off in Task Manager)."""
+    """ON, OFF, STALE (points to a moved program), BLOCKED (turned off in Task Manager)
+    or UNSUPPORTED (not Windows)."""
+    if sys.platform != "win32":
+        return UNSUPPORTED
     saved = _read(RUN, paths.APP)
     if saved is None:
         return OFF
@@ -71,6 +74,11 @@ def start_now():
     if not watcher.finish_stopping():
         return False
     paths.data_dir().mkdir(parents=True, exist_ok=True)
-    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-    subprocess.Popen(command(), creationflags=flags, close_fds=True, cwd=paths.data_dir())
+    if sys.platform == "win32":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        detached = {"creationflags": flags}
+    else:
+        detached = {"start_new_session": True}
+    quiet = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.DEVNULL)
+    subprocess.Popen(command(), close_fds=True, cwd=paths.data_dir(), **quiet, **detached)
     return True

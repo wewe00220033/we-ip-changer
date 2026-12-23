@@ -10,13 +10,26 @@ Changes the public IP of a WE (Telecom Egypt) line through a **Huawei HG630 V2**
 
 ## Start
 
-You need Windows and [Python](https://www.python.org/downloads/) 3.10 or newer. There are no other dependencies.
+You need [Python](https://www.python.org/downloads/) 3.10 or newer. There are no other dependencies.
 
 1. Download the project and double-click `we-ip.pyw`.
 2. Choose **Link router** and type the password of the router's web page. If you are not sure of it, don't guess: three mistakes lock the router for a few minutes.
 3. Choose **Change IP**. The internet drops briefly for the whole home; Wi-Fi stays up.
 
 To have it run by itself, tick **Start the watcher with Windows**.
+
+## From a phone
+
+<img src="docs/phone-en.jpg" width="240" alt="The page on a phone">
+
+1. In the program, choose **Control from a phone** and turn it on. If Windows asks about the firewall, choose **Allow**.
+2. Open the address it shows in the phone's browser and type the code once.
+
+The phone must be on the same Wi-Fi and the computer must be on. To have the page back after a restart, start the watcher with Windows.
+
+## Other systems
+
+The commands, the watcher and the phone page also run on Linux and macOS: `python3 we-ip.pyw setup`. The window needs `tkinter`. The password is not encrypted there; it is kept in a file that only your account can read. Starting with the system works on Windows only. It may run on Android inside Termux, but that has not been tried.
 
 ## The watcher
 
@@ -33,6 +46,7 @@ To have it run by itself, tick **Start the watcher with Windows**.
 | `we-ip change-ip` | change the IP |
 | `we-ip doctor` | check that everything is in order |
 | `we-ip autostart on` | start the watcher with Windows |
+| `we-ip phone on` | allow control from a phone, and show the address and code |
 | `we-ip watch` | run the watcher now |
 | `we-ip config` | show or change settings |
 | `we-ip history` | show past IP changes |
@@ -53,10 +67,11 @@ WE may hand back the same IP. Wait a few minutes and try again, or use the secon
 
 ## Security
 
-- The password is encrypted with Windows DPAPI and can only be read by your Windows account. If encryption fails, it is not saved at all.
+- On Windows the password is encrypted with DPAPI and can only be read by your Windows account. If encryption fails, it is not saved at all.
 - The router receives a hash, as its own web page sends, never the password. It is only ever sent to an address on your home network.
 - The router's certificate is remembered during setup. If another device answers in its place, nothing is sent.
 - A saved password that the router rejects is deleted at once, so it cannot lock you out.
+- The phone page is off by default, answers the home network only, and locks for a minute after five wrong codes. It never shows or asks for the router password. It is plain HTTP, so use it on a network you trust.
 - To learn your public IP, the program asks four public services such as `ipify`. You can change them in the settings. Nothing else leaves your computer.
 
 ## Known limits

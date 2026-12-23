@@ -1,0 +1,286 @@
+"""The page for phones: it works, and nobody else can use it."""
+
+import http.client
+import json
+import re
+import socket
+import time
+
+import pytest
+from fake_router import PASSWORD
+
+from we_ip_changer import cli, config, history, i18n, network, phone, watcher
+from we_ip_changer.service import Service
+
+NEW = "9.8.7.6"
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Phone:
+    """A browser on a phone, as far as the server can tell."""
+
+    def __init__(self, port):
+        self.port, self.cookie = port, None
+
+    def ask(self, method, path, body=None, **headers):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        headers = {k.replace("_", "-"): v for k, v in headers.items()}
+        if self.cookie:
+            headers.setdefault("Cookie", self.cookie)
+        if method == "POST":
+            headers.setdefault("X-WE-IP", "1")
+            body = json.dumps(body or {})
+        c.request(method, path, body, headers)
+        reply = c.getresponse()
+        data = reply.read().decode()
+        c.close()
+        if "json" in reply.headers.get("Content-Type", ""):
+            data = json.loads(data)
+        return reply.status, data, reply.headers
+
+    def pair(self, code=None):
+        status, _, headers = self.ask("POST", "/api/pair", {"code": code or phone.access().code})
+        if status == 200:
+            self.cookie = headers["Set-Cookie"].partition(";")[0]
+        return status
+
+    def state(self):
+        return self.ask("GET", "/api/state")[1]
+
+    def wait(self):
+        deadline = time.time() + 15
+        while (found := self.state())["busy"]:
+            assert time.time() < deadline
+            time.sleep(0.02)
+        return found
+
+
+@pytest.fixture
+def host(monkeypatch, pace):
+    monkeypatch.setattr(phone, "BIND", "127.0.0.1")
+
+    def service(emit, real):
+        pace.cancel = real.cancel
+        return Service(emit, pace)
+
+    settings = config.update({"phone": True, "phone_port": free_port()})
+    host = phone.Host(service)
+    host.sync(settings)
+    yield host
+    host.close()
+
+
+@pytest.fixture
+def browser(host):
+    return Phone(config.load().phone_port)
+
+
+@pytest.fixture
+def paired(browser):
+    assert browser.pair() == 200
+    return browser
+
+
+# --- it works ---
+
+
+def test_change_from_the_phone(fake, linked, paired):
+    fake.next_ips = [NEW]
+    assert paired.ask("POST", "/api/change")[0] == 202
+    found = paired.wait()
+    assert found["ip"] == NEW and found["online"]
+    assert found["result"]["level"] == "good" and NEW in found["result"]["text"]
+    assert found["lines"] and found["history"][-1]["after"] == NEW
+    assert fake.session is None
+
+
+def test_check_and_errors_reach_the_phone(fake, linked, paired):
+    paired.ask("POST", "/api/check")
+    assert paired.wait()["ip"] == fake.ip
+    fake.other_admin = True
+    paired.ask("POST", "/api/check")
+    found = paired.wait()
+    assert found["result"] == {"level": "bad", "text": i18n.translate("ar", "login_duplicate")}
+
+
+def test_page_speaks_the_language_of_the_window_not_of_the_terminal(browser):
+    page = browser.ask("GET", "/")[1]
+    assert '<html lang="ar" dir="rtl">' in page
+    config.update({"window_language": "en"})
+    page = browser.ask("GET", "/")[1]
+    assert '<html lang="en" dir="ltr">' in page
+    assert "{{" not in page
+
+
+def test_one_job_at_a_time_and_stop(fake, linked, paired, monkeypatch):
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+
+    def slow(self, *a, **k):
+        started.set()
+        release.wait(10)
+        self.pace.sleep(1)
+
+    monkeypatch.setattr(Service, "change", slow)
+    assert paired.ask("POST", "/api/change")[0] == 202
+    started.wait(10)
+    assert paired.ask("POST", "/api/change")[0] == 409
+    assert paired.ask("POST", "/api/stop")[0] == 202
+    release.set()
+    assert paired.wait()["result"]["level"] == "warn"
+
+
+def test_not_linked_yet(paired):
+    assert paired.state()["linked"] is False
+
+
+# --- nobody else gets in ---
+
+
+@pytest.mark.parametrize("method, path", [
+    ("GET", "/api/state"), ("POST", "/api/change"), ("POST", "/api/check"), ("POST", "/api/look"),
+    ("POST", "/api/stop"),
+])  # fmt: skip
+def test_nothing_works_before_pairing(fake, linked, browser, method, path):
+    assert browser.ask(method, path)[0] == 401
+    browser.cookie = "weip=guess"
+    assert browser.ask(method, path)[0] == 401
+    assert fake.log == []
+
+
+def test_codes_cannot_be_guessed(browser):
+    right = phone.access().code
+    wrong = "00000000" if right != "00000000" else "11111111"
+    assert [browser.pair(wrong) for _ in range(phone.MAX_WRONG)] == [403] * phone.MAX_WRONG
+    assert browser.pair(right) == 429
+
+
+def test_code_can_be_typed_the_way_people_type(browser):
+    code = phone.access().code
+    arabic = code.translate({ord(str(i)): chr(0x660 + i) for i in range(10)})
+    assert browser.pair(f" {arabic[:4]} {arabic[4:]} ") == 200
+
+
+def test_other_websites_cannot_press_the_buttons(fake, linked, paired):
+    assert paired.ask("POST", "/api/change", X_WE_IP="")[0] == 403
+    assert paired.ask("POST", "/api/change", Host="evil.example")[0] == 403
+    assert paired.ask("GET", "/", Host="evil.example")[0] == 403
+    assert paired.ask("POST", "/api/change", Origin="http://evil.example")[0] == 403
+    assert fake.log == []
+
+
+def test_strangers_from_the_internet_are_refused(browser, monkeypatch):
+    # Only the caller is a stranger; the name it asked for looks fine.
+    monkeypatch.setattr(network, "is_home", lambda host: host != "127.0.0.1")
+    assert browser.ask("GET", "/")[0] == 403
+
+
+def test_new_code_signs_every_phone_out(paired):
+    old = phone.access().code
+    phone.renew()
+    assert paired.ask("GET", "/api/state")[0] == 401
+    assert phone.access().code != old
+
+
+def test_replies_reveal_nothing(fake, linked, paired):
+    paired.ask("POST", "/api/check")
+    paired.wait()
+    status, page, headers = paired.ask("GET", "/")
+    everything = page + json.dumps(paired.state())
+    for secret in (PASSWORD, "SECRET", phone.access().code, phone.access().key):
+        assert secret not in everything
+    assert "default-src 'none'" in headers["Content-Security-Policy"]
+    assert headers["Cache-Control"] == "no-store"
+    assert "Python" not in headers.get("Server", "")
+    cookie = paired.ask("POST", "/api/pair", {"code": phone.access().code})[2]["Set-Cookie"]
+    assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
+
+
+@pytest.mark.parametrize("body, status", [
+    (b"{", 400), (b"[]", 400), (b'{"code": 5}', 403), (b"x" * 5000, 413), (b"\xff", 400),
+])  # fmt: skip
+def test_bad_requests_do_not_break_it(browser, body, status):
+    c = http.client.HTTPConnection("127.0.0.1", browser.port, timeout=10)
+    c.request("POST", "/api/pair", body, {"X-WE-IP": "1"})
+    assert c.getresponse().status == status
+    c.close()
+    assert browser.ask("GET", "/nothing")[0] == 404
+    assert browser.pair() == 200
+
+
+# --- turning it on and off ---
+
+
+def test_follows_the_settings(host, browser):
+    host.sync(config.update({"phone_port": free_port()}))
+    with pytest.raises(OSError):
+        browser.ask("GET", "/")
+    moved = Phone(config.load().phone_port)
+    assert moved.ask("GET", "/")[0] == 200
+    host.sync(config.update({"phone": False}))
+    with pytest.raises(OSError):
+        moved.ask("GET", "/")
+
+
+def test_busy_port_is_reported_and_harmless(host, emitted):
+    second = phone.Host(emit=emitted)
+    second.sync(config.load())
+    second.sync(config.load())
+    assert emitted.keys == ["phone_port_busy"]
+    second.close()
+
+
+def test_off_by_default():
+    assert config.Settings().phone is False
+
+
+def test_the_watcher_hosts_it_and_notices_the_switch(emitted, pace, monkeypatch):
+    monkeypatch.setattr(phone, "BIND", "127.0.0.1")
+    port, seen = free_port(), []
+    config.update({"phone_port": port})
+    pace.at(10, lambda: config.update({"phone": True}))
+    pace.at(16, lambda: seen.append(Phone(port).ask("GET", "/")[0]))
+    pace.at(20, pace.cancel.set)
+    watcher.Watcher(Service(emitted, pace), emitted).run()
+    assert seen == [200]
+    with pytest.raises(OSError):
+        Phone(port).ask("GET", "/")
+
+
+def test_command_line(monkeypatch, capsys):
+    started = []
+    monkeypatch.setattr(cli.autostart, "start_now", lambda: started.append(1) or True)
+    monkeypatch.setattr(network, "own_address", lambda: "192.168.1.7")
+    assert cli.main(["phone"]) == cli.EXIT_OK
+    assert "http" not in capsys.readouterr().out
+    assert cli.main(["phone", "on"]) == cli.EXIT_OK
+    shown = capsys.readouterr().out
+    assert "http://192.168.1.7:8765" in shown and started
+    assert phone.access().code in re.sub(r"\D", "", shown)
+    old = phone.access().code
+    assert cli.main(["phone", "new-code"]) == cli.EXIT_OK
+    assert phone.access().code != old
+    assert cli.main(["phone", "off"]) == cli.EXIT_OK
+    assert config.load().phone is False
+
+
+def test_history_on_the_phone_is_short(paired):
+    for i in range(30):
+        history.add(history.CHANGED, "1.1.1.1", f"2.2.2.{i}", 100)
+    assert len(paired.state()["history"]) <= 10
+
+
+def test_two_quick_changes_are_both_noticed(monkeypatch):
+    import os
+
+    config.update({"phone": False})
+    before, times = config.stamp(), config._path().stat()
+    config.update({"phone": True})
+    os.utime(config._path(), ns=(times.st_atime_ns, times.st_mtime_ns))
+    assert config.stamp() != before

@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from we_ip_changer import config, credentials, history, locks, paths, publicip
+from we_ip_changer import config, credentials, history, locks, paths, publicip, vault
 from we_ip_changer.errors import AppError
 from we_ip_changer.wan import Connection, address_kind, clean_ipv4, pick
 
@@ -129,7 +129,7 @@ def test_failed_encryption_saves_nothing(home, monkeypatch):
     def broken(*_):
         raise AppError("encryption_failed", number=5)
 
-    monkeypatch.setattr(credentials, "_dpapi", broken)
+    monkeypatch.setattr(vault, "seal", broken)
     with pytest.raises(AppError):
         credentials.save(credentials.Credentials("m", "h", "u", "p", "f"))
     assert not home.exists()

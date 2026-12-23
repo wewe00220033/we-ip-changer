@@ -7,6 +7,7 @@ or publish a package with an entry point in the group `we_ip_changer.routers`.
 import functools
 from importlib.metadata import entry_points
 
+from we_ip_changer import network
 from we_ip_changer.errors import AppError
 from we_ip_changer.routers.huawei_hg630 import HuaweiHG630
 
@@ -24,6 +25,11 @@ def available():
         except Exception:  # a broken add-on must not take the program down
             continue
     return found
+
+
+def address(cls):
+    """Where to look for the router: what the system says, else the usual address."""
+    return network.gateway() or cls.default_host
 
 
 def get(model):

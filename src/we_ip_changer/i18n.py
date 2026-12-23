@@ -36,6 +36,16 @@ def is_rtl():
 
 
 def text(key, **params):
-    # Events may carry an error as a parameter; it becomes text in the same language.
-    template = catalog(_current).get(key) or catalog(FALLBACK).get(key) or key
-    return template.format(**{k: str(v) for k, v in params.items()})
+    return translate(_current, key, **params)
+
+
+def translate(language, key, **params):
+    template = catalog(language).get(key) or catalog(FALLBACK).get(key) or key
+    return template.format(**{k: _shown(language, v) for k, v in params.items()})
+
+
+def _shown(language, value):
+    """Events may carry an AppError; it becomes text in the same language."""
+    if hasattr(value, "code") and hasattr(value, "params"):
+        return translate(language, value.code, **value.params)
+    return str(value)

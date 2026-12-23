@@ -4,10 +4,11 @@ The command line, the window and the watcher all call this class, so they behave
 """
 
 import contextlib
-import ipaddress
 from dataclasses import asdict, dataclass
 
-from we_ip_changer import config, credentials, history, locks, publicip, routers
+from we_ip_changer import (
+    config, credentials, history, locks, network, publicip, routers, vault,
+)  # fmt: skip
 from we_ip_changer.errors import AppError, LoginRefused, NoReply, SessionExpired
 from we_ip_changer.pace import Pace
 from we_ip_changer.reconnect import METHODS
@@ -40,14 +41,6 @@ class Status:
     def to_dict(self):
         return {"public_ip": self.public.ip, "warp": self.public.warp,
                 "connections": [c.to_dict() for c in self.connections]}  # fmt: skip
-
-
-def is_local(host):
-    """The login may only ever be sent to a device on the home network."""
-    try:
-        return ipaddress.IPv4Address(host.partition(":")[0]).is_private
-    except ValueError:
-        return False
 
 
 class Session:
@@ -127,7 +120,7 @@ class Service:
         """Try the login once and save it only if it works."""
         if not password:
             raise AppError("password_empty")
-        if not is_local(host):
+        if not network.is_home(host):  # the login must never leave the house
             raise AppError("host_not_local", host=host)
         router = routers.get(model)(host, None, config.load().request_timeout)
         with locks.hold(locks.ROUTER):
@@ -136,7 +129,7 @@ class Service:
             finally:
                 router.logout()
         credentials.save(credentials.Credentials(model, host, user, password, router.fingerprint))
-        self.emit("setup_done")
+        self.emit("setup_done" if vault.encrypts() else "setup_done_plain")
 
     # --- changing ------------------------------------------------------------------
 

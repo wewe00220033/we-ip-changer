@@ -14,6 +14,7 @@ dependencies = []
 keywords = ["we", "telecom-egypt", "huawei", "hg630", "pppoe", "public-ip", "router"]
 classifiers = [
     "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX",
     "Natural Language :: Arabic",
     "Natural Language :: English",
 ]
@@ -31,7 +32,7 @@ version = { attr = "we_ip_changer.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-we_ip_changer = ["locales/*.json"]
+we_ip_changer = ["locales/*.json", "web/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "tests"]

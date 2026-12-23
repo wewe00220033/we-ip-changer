@@ -9,6 +9,7 @@ Each part has one job, and each kind of addition has one place.
 | A setting | Add one line to `Settings` in `config.py`, and a `setting_<name>` text. The command line, the settings dialog and validation pick it up. |
 | A self-check | Write a function in `doctor.py` and add it to `CHECKS`. |
 | A language | Add `locales/<language>.json`. |
+| A button on the phone | Write a function in `phone.py`, add it to `ACTIONS`, and call it with `press` in `web/phone.html`. |
 | A command | Write a function in `cli.py` and add it to `COMMANDS`. |
 
 Every sentence shown to the user is a key in `locales/*.json`. A test fails if a key is missing, unused, or has different placeholders between languages.
@@ -16,14 +17,14 @@ Every sentence shown to the user is a key in `locales/*.json`. A test fails if a
 ## How the parts fit
 
 ```
-cli.py   gui.py   watcher.py      three ways to use it
-        \   |   /
+cli.py   gui.py   phone.py   watcher.py      four ways to use it
+        \    |      |     /
        service.py                 what the program does
       /     |     \
 routers/ reconnect.py publicip.py   the router, the method, the proof
 ```
 
-`config`, `credentials`, `history`, `locks` and `paths` handle files; `pace` handles waiting and cancelling.
+The watcher hosts the page for phones (`phone.py`, `web/phone.html`). `network` knows the home network and `vault` protects saved secrets. `config`, `credentials`, `history`, `locks` and `paths` handle files; `pace` handles waiting and cancelling.
 
 ## Rules that protect the user
 
@@ -31,6 +32,7 @@ routers/ reconnect.py publicip.py   the router, the method, the proof
 - Never repeat a reconnect command whose outcome is unknown (`NoReply`).
 - Always log out: the router accepts one admin.
 - Never call a change successful unless several sources agree on a different IP.
+- Never let the page for phones show or ask for the router password, and never answer an address outside the home network.
 - Never store or print the PPPoE user name and password that the router reports.
 
 ## Tests

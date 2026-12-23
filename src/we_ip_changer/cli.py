@@ -9,7 +9,7 @@ import sys
 import time
 
 from we_ip_changer import (
-    __version__, autostart, config, credentials, doctor, history, paths, routers, watcher,
+    __version__, autostart, config, credentials, doctor, history, paths, phone, routers, watcher,
 )  # fmt: skip
 from we_ip_changer.errors import AppError
 from we_ip_changer.i18n import set_language, text
@@ -60,7 +60,7 @@ def setup(args):
     if not interactive():
         raise AppError("needs_terminal")
     model = routers.get(args.model)
-    host, user = args.host or model.default_host, args.user or model.default_user
+    host, user = args.host or routers.address(model), args.user or model.default_user
     print(text("setup_intro", title=model.title, host=host, user=user))
     Service(say).setup(host, user, getpass.getpass(text("password_prompt")), args.model)
     return EXIT_OK
@@ -138,6 +138,23 @@ def autostart_(args):
     return EXIT_OK
 
 
+def phone_(args):
+    if args.action in ("on", "off"):
+        config.update({"phone": args.action == "on"})
+    if args.action == "new-code":
+        phone.renew()
+    settings = config.load()
+    if args.action == "on" and not watcher.is_running():
+        autostart.start_now()
+    if not settings.phone:
+        print(text("phone_off"))
+        return EXIT_OK
+    print(text("phone_open", url=phone.url(settings) or text("phone_no_network")))
+    print(text("phone_code", code=phone.access().shown_code))
+    print(text("phone_note"))
+    return EXIT_OK
+
+
 def config_(args):
     if args.reset:
         settings = config.reset()
@@ -200,6 +217,9 @@ COMMANDS = {
     "reboot": (reboot, (_YES,)),
     "watch": (watch, (("--stop", {"action": "store_true"}),)),
     "autostart": (autostart_, (("action", {"choices": ("on", "off", "status")}),)),
+    "phone": (phone_, (
+        ("action", {"nargs": "?", "choices": ("on", "off", "show", "new-code"), "default": "show"}),
+    )),
     "config": (config_, (
         ("name", {"nargs": "?"}), ("value", {"nargs": "?"}),
         ("--reset", {"action": "store_true"}), _JSON,

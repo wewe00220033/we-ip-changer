@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+- Control from a phone: a page on the home network, protected by a code. Off by default.
+- The command line and the watcher also run on Linux and macOS. The password is encrypted on Windows only; elsewhere it is in a file that only its owner can read.
+- The router's address is found automatically.
+- The window lets you choose the router model when more than one is installed.
 
 - Window: one highlighted next step, unusable buttons look unusable, nothing is cut off in a small window, and the newest log line always stays visible.
 - Settings are split into pages, and a mistake opens the page it is on.

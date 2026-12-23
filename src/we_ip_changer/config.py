@@ -46,6 +46,9 @@ class Settings:
     reconnect_timeout: int = _setting(120, "limits", low=30, high=900)
     confirm_timeout: int = _setting(45, "limits", low=5, high=300)
 
+    phone: bool = _setting(False, "phone")
+    phone_port: int = _setting(8765, "phone", low=1024, high=65535)
+
     window_language: str = _setting("ar", "interface", options=languages)
     terminal_language: str = _setting("en", "interface", options=languages)
     history_limit: int = _setting(1000, "interface", low=10, high=100000)
@@ -101,6 +104,16 @@ def _build(values):
         raise AppError("votes_exceed_sources", votes=settings.ip_votes,
                        sources=len(settings.ip_sources))  # fmt: skip
     return settings
+
+
+def stamp():
+    """Changes whenever the settings file does. Cheap enough to ask every few seconds."""
+    try:
+        found = _path().stat()
+    except OSError:
+        return None
+    # The time alone is not enough: two quick changes can carry the same one.
+    return found.st_mtime_ns, found.st_size, found.st_ino
 
 
 def _path():

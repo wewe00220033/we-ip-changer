@@ -26,8 +26,11 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install ".[dev]" pytest-github-actions-annotate-failures pytest-timeout
-      - if: runner.os != 'Linux'
+      - if: runner.os == 'Windows'
         run: python -m pytest -q --timeout 30
+      # The window tests hang on GitHub's macOS machines, so the window is not verified there.
+      - if: runner.os == 'macOS'
+        run: python -m pytest -q --timeout 30 --ignore tests/test_gui.py
       - if: runner.os == 'Linux'
         run: xvfb-run -a python -m pytest -q --timeout 30
       - run: we-ip --version

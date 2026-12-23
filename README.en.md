@@ -29,7 +29,7 @@ The phone must be on the same Wi-Fi and the computer must be on. To have the pag
 
 ## Other systems
 
-The commands, the watcher and the phone page also run on Linux and macOS: `python3 we-ip.pyw setup`. The window needs `tkinter`. The password is not encrypted there; it is kept in a file that only your account can read. Starting with the system works on Windows only. It may run on Android inside Termux, but that has not been tried.
+The commands, the watcher and the phone page also run on Linux and macOS: `python3 we-ip.pyw setup`. The window needs `tkinter`, and is not verified on macOS. The password is not encrypted there; it is kept in a file that only your account can read. Starting with the system works on Windows only. It may run on Android inside Termux, but that has not been tried.
 
 ## The watcher
 

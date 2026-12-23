@@ -3,7 +3,7 @@
 ## 0.3.0
 
 - Control from a phone: a page on the home network, protected by a code. Off by default.
-- The command line and the watcher also run on Linux. macOS is not verified yet. The password is encrypted on Windows only; elsewhere it is in a file that only its owner can read.
+- The command line and the watcher also run on Linux. The password is encrypted on Windows only; elsewhere it is in a file that only its owner can read.
 - The router's address is found automatically.
 - The window lets you choose the router model when more than one is installed.
 

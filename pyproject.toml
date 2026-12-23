@@ -14,7 +14,7 @@ dependencies = []
 keywords = ["we", "telecom-egypt", "huawei", "hg630", "pppoe", "public-ip", "router"]
 classifiers = [
     "Operating System :: Microsoft :: Windows",
-    "Operating System :: POSIX",
+    "Operating System :: POSIX :: Linux",
     "Natural Language :: Arabic",
     "Natural Language :: English",
 ]

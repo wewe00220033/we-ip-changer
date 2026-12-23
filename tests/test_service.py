@@ -1,7 +1,7 @@
 import pytest
 from fake_router import PASSWORD, USER
 
-from we_ip_changer import config, credentials, history, publicip
+from we_ip_changer import config, credentials, history, publicip, vault
 from we_ip_changer.errors import AppError, Cancelled
 from we_ip_changer.service import Service
 
@@ -164,7 +164,7 @@ def test_setup(fake, emitted, pace):
     assert not credentials.exist()
     service.setup(fake.host, USER, PASSWORD)
     assert len(credentials.load().fingerprint) == 64
-    assert emitted.keys == ["setup_done"]
+    assert emitted.keys == ["setup_done" if vault.encrypts() else "setup_done_plain"]
 
 
 def test_two_at_once_is_refused(fake, service):

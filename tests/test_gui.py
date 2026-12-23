@@ -246,9 +246,12 @@ def test_phone_dialog(window, monkeypatch):
     window.open_phone()
     box = dialog(window)
 
+    def placed(widget):  # not "mapped": Linux hides dialogs of the hidden test window
+        return widget is box or (widget.winfo_manager() and placed(widget.master))
+
     def shown():
         window.root.update()
-        return " ".join(c["text"] for c in walk(box) if isinstance(c, tk.Label) and c.winfo_ismapped())
+        return " ".join(c["text"] for c in walk(box) if isinstance(c, tk.Label) and placed(c))
 
     assert "192.168.1.7" not in shown()
     switch = next(c for c in walk(box) if isinstance(c, tk.Checkbutton))

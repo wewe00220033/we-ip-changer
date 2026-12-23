@@ -14,8 +14,9 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from importlib.resources import files
+from socketserver import ThreadingTCPServer
 
 from we_ip_changer import config, credentials, history, i18n, network, paths, vault
 from we_ip_changer.errors import AppError, Cancelled
@@ -179,7 +180,8 @@ class Refused(Exception):
         self.status = status
 
 
-class _Server(ThreadingHTTPServer):
+class _Server(ThreadingTCPServer):
+    # Not HTTPServer: that one asks DNS for its own name, which hangs while the internet is down.
     daemon_threads = True
     # On Windows this option would let two programs share one port.
     allow_reuse_address = sys.platform != "win32"

@@ -284,3 +284,15 @@ def test_two_quick_changes_are_both_noticed(monkeypatch):
     config.update({"phone": True})
     os.utime(config._path(), ns=(times.st_atime_ns, times.st_mtime_ns))
     assert config.stamp() != before
+
+
+def test_starting_the_page_asks_no_name_server(monkeypatch, host):
+    """The usual server class looks its own name up, which can hang while the internet is down."""
+
+    def lookup(*args):
+        raise AssertionError("asked a name server")
+
+    monkeypatch.setattr(socket, "getfqdn", lookup)
+    port = free_port()
+    host.sync(config.update({"phone_port": port}))
+    assert Phone(port).ask("GET", "/")[0] == 200

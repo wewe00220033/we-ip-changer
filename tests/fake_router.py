@@ -14,8 +14,9 @@ import ssl
 import subprocess
 import tempfile
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from socketserver import ThreadingTCPServer
 
 GIT_OPENSSL = r"C:\Program Files\Git\usr\bin\openssl.exe"
 WAN_ID = "InternetGatewayDevice.WANDevice.2.WANConnectionDevice.1.WANPPPConnection.1."
@@ -58,7 +59,8 @@ class FakeRouter:
         self.triggers = []
         self.refuse_connects = 0
         handler = type("H", (_Handler,), {"router": self})
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.server = ThreadingTCPServer(("127.0.0.1", 0), handler)
+        self.server.daemon_threads = True
         self.server.socket = certificate().wrap_socket(self.server.socket, server_side=True)
         self.host = f"127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()

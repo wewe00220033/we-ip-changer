@@ -30,7 +30,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import weip.AppError
 import weip.FakeRouter
@@ -49,6 +51,8 @@ import weip.toJson
 class AppTest {
     private val tests = InstrumentationRegistry.getInstrumentation()
     private val context = tests.targetContext
+    @get:Rule val limit: Timeout = Timeout.seconds(180) // a test that waits for ever tells nothing
+
     private val router = FakeRouter()
     private val vault = Vault(context)
     private val realConnect = Work.connect
@@ -276,6 +280,7 @@ class AppTest {
     @Test fun quickSettingsButtonChangesTheAddress() {
         open("en").run { link(); onScreen { finish() } }
         shell("input keyevent KEYCODE_HOME")
+        val opened = tests.addMonitor(MainActivity::class.java.name, null, false)
         val tile = ComponentName(context, ChangeTile::class.java).flattenToString()
         try {
             shell("cmd statusbar add-tile $tile")
@@ -284,12 +289,16 @@ class AppTest {
             Thread.sleep(3_000)
             picture("en-8-tile")
             shell("cmd statusbar click-tile $tile")
-            Thread.sleep(3_000)
+            val app = opened.waitForActivityWithTimeout(15_000)
+            assertTrue("the button did not open the app", app != null)
+            Thread.sleep(1_000)
             waitForWork()
+            onScreen { app.finish() } // or the next test would find it open and wait for ever
             assertEquals(1, router.resets)
             assertEquals("203.0.113.77", onScreen { Work.result!!.ip })
             assertNull(router.session)
         } finally {
+            tests.removeMonitor(opened)
             shell("cmd statusbar remove-tile $tile")
             shell("cmd statusbar collapse")
         }

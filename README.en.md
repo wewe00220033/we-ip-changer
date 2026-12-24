@@ -29,9 +29,11 @@ You need [Python](https://www.python.org/downloads/) 3.10 or newer. There are no
 
 The phone must be on the same Wi-Fi and the computer must be on. To have the page back after a restart, start the watcher with Windows.
 
+**Computer switched off?** There is a [separate Android app](https://github.com/wewe00220033/we-ip-changer/tree/android) that talks to the router directly. This is its first release, not yet tried on a real phone.
+
 ## Other systems
 
-The commands, the watcher and the phone page also run on Linux: `python3 we-ip.pyw setup`. The window needs `tkinter`. The password is not encrypted there; it is kept in a file that only your account can read. Starting with the system works on Windows only. On Android, use the phone page above; running the program itself inside Termux has not been tried.
+The commands, the watcher and the phone page also run on Linux: `python3 we-ip.pyw setup`. The window needs `tkinter`. The password is not encrypted there; it is kept in a file that only your account can read. Starting with the system works on Windows only. On Android, use the phone page or the app above; running the program itself inside Termux has not been tried.
 
 ## The watcher
 

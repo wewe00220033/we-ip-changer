@@ -192,25 +192,29 @@ class Window:
             ("ui_check", "plain", self.check),
             ("ui_devices", "plain", self.open_devices),
             ("ui_stop", "stop", self.stop),
-            ("ui_reboot", "plain", self.reboot),
             ("ui_setup", "plain", self.open_setup),
             ("ui_settings", "plain", self.open_settings),
-            ("ui_phone", "plain", self.open_phone),
             ("ui_history", "plain", self.show_history),
-            ("ui_doctor", "plain", self.self_check),
+            ("ui_reboot", "plain", self.reboot),
         )):  # fmt: skip
             self.buttons[key] = self._button(buttons, text(key), color, action)
-            self._cell(self.buttons[key], index // 5, index % 5, 5, pady=(self.px(8), 0))
+            self._cell(self.buttons[key], index // 4, index % 4, 4, pady=(self.px(8), 0))
 
         self.autostart = tk.BooleanVar(value=self._autostart_state() == autostart.ON)
         extras = tk.Frame(page, bg=COLORS["back"])
         extras.pack(side="bottom", fill="x", pady=(self.px(8), 0))
-        self.updater = self._button(extras, "", "plain", self.update)
-        self.updater.pack(side=self.end)
+        pairs = [tk.Frame(extras, bg=COLORS["back"]) for _ in range(2)]
+        for pair in pairs:  # one above the other, to fit small screens
+            pair.pack(side=self.end, anchor="n", padx=self._after(8) if pair is pairs[1] else 0)
+        self._button(pairs[0], text("ui_phone"), "plain", self.open_phone).pack(fill="x")
+        self.updater = self._button(pairs[0], "", "plain", self.update)
+        self.updater.pack(fill="x", pady=(self.px(6), 0))
         self._show_update()
-        self.shortcut = self._button(extras, text("ui_shortcut"), "plain", self.make_shortcut)
+        self.buttons["ui_doctor"] = self._button(pairs[1], text("ui_doctor"), "plain", self.self_check)
+        self.buttons["ui_doctor"].pack(fill="x", pady=(0, self.px(6)))
+        self.shortcut = self._button(pairs[1], text("ui_shortcut"), "plain", self.make_shortcut)
         if shortcuts.supported() and not shortcuts.exist():
-            self.shortcut.pack(side=self.end, padx=self._after(8))
+            self.shortcut.pack(fill="x")
         guard = tk.Frame(extras, bg=COLORS["back"])
         guard.pack(side=self.start)
         if self._autostart_state() != autostart.UNSUPPORTED:

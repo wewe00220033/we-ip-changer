@@ -10,7 +10,7 @@ from we_ip_changer.control import Control
 from we_ip_changer.errors import AppError
 from we_ip_changer.i18n import is_rtl, text, when
 
-COLUMNS = (("name", 210), ("ip", 125), ("mac", 160), ("state", 370))
+COLUMNS = "name", "ip", "mac", "state"
 MOST_ROWS, FEWEST_ROWS = 8, 3
 PRESETS = (
     ("minutes", 5), ("minutes", 30), ("hours", 1), ("hours", 2), ("hours", 6), ("hours", 12), ("days", 1),
@@ -109,14 +109,18 @@ class DevicesDialog:
         look.configure("Devices.Treeview.Heading", background=colors["plain"], relief="flat",
                        foreground=colors["text"], font=w.font(12, "bold"))  # fmt: skip
         look.map("Devices.Treeview.Heading", background=[("active", colors["plain"])])
-        names = [name for name, _ in COLUMNS]
+        names = list(COLUMNS)
+        # The longest text of each column. Fonts differ, so a fixed width would cut some off.
+        longest = (text("device_cut_until", time=text("time_date", time="00:00", date="00/00")),
+                   text("device_protected"), text("device_made_up"))  # fmt: skip
+        samples = "M" * 14, "000.000.000.000", "DD:DD:DD:DD:DD:DD", " · ".join(longest)
         self.table = ttk.Treeview(
             parent, columns=names, displaycolumns=names[::-1] if is_rtl() else names, show="headings",
             height=8, selectmode="browse", style="Devices.Treeview",
         )  # fmt: skip
-        for name, width in COLUMNS:
+        for name, sample in zip(COLUMNS, samples, strict=True):
             self.table.heading(name, text=self.directed(text("column_" + name)), anchor=w.anchor)
-            self.table.column(name, width=w.em(width), anchor=w.anchor)
+            self.table.column(name, width=font.measure(sample) + w.px(24), anchor=w.anchor)
         for tag in ("text", "dim", "title", "bad"):
             self.table.tag_configure(tag, foreground=colors[tag])
         bar = ttk.Scrollbar(parent, command=self.table.yview)

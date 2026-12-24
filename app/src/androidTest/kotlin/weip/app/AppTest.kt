@@ -142,7 +142,7 @@ class AppTest {
         assertTrue(onScreen { dialog!!.isShowing && dialog!!.getButton(button).performClick() })
     }
 
-    private fun MainActivity.change() {
+    private fun MainActivity.agreeToChange() {
         press(R.id.change)
         answer(AlertDialog.BUTTON_POSITIVE)
     }
@@ -158,7 +158,7 @@ class AppTest {
     }
 
     /** Presses the line of the open list that has this text. */
-    private fun MainActivity.choose(line: String) = onScreen {
+    private fun MainActivity.pressLine(line: String) = onScreen {
         val list = dialog!!.listView
         val place = (0 until list.count).first { list.getItemAtPosition(it).toString() == line }
         list.performItemClick(list, place, place.toLong())
@@ -217,7 +217,7 @@ class AppTest {
         picture("$language-7-history")
         assertEquals("203.0.113.77", History(context).read().first().after)
         app.press(R.id.settings)
-        app.choose(app.getString(R.string.about))
+        app.pressLine(app.getString(R.string.about))
         picture("$language-about")
         assertNull("logged out", router.session)
         assertEquals(1, router.resets)
@@ -263,7 +263,7 @@ class AppTest {
         assertFalse(onScreen { Work.busy })
         assertEquals(0, router.resets)
         app.press(R.id.settings)
-        app.choose(app.getString(R.string.ask_first, app.getString(R.string.yes)))
+        app.pressLine(app.getString(R.string.ask_first, app.getString(R.string.yes)))
         assertFalse(Settings(context).askChange)
         onScreen { app.dialog!!.dismiss() }
         app.press(R.id.change)
@@ -284,7 +284,7 @@ class AppTest {
     @Test fun stepsHistoryAndLinkAreCopied() {
         val app = open("en")
         app.link()
-        app.change()
+        app.agreeToChange()
         assertFalse(onScreen { app.findViewById<View>(R.id.copy_lines).isShown })
         waitForWork()
         app.press(R.id.copy_lines)
@@ -295,7 +295,7 @@ class AppTest {
         app.answer(AlertDialog.BUTTON_NEGATIVE)
         assertTrue(copied(), "203.0.113.10 → 203.0.113.77" in copied())
         app.press(R.id.settings)
-        app.choose(app.getString(R.string.about))
+        app.pressLine(app.getString(R.string.about))
         app.answer(AlertDialog.BUTTON_NEUTRAL)
         assertEquals("https://github.com/wewe00220033/we-ip-changer/tree/android", copied())
         onScreen { app.finish() }
@@ -313,7 +313,7 @@ class AppTest {
         router.pollsWhenDown = 1000
         val app = open("en")
         app.link()
-        app.change()
+        app.agreeToChange()
         Thread.sleep(2000)
         assertTrue("${app.read(R.id.headline)} ${router.problems}", onScreen { Work.stoppable })
         app.press(R.id.stop)
@@ -327,7 +327,7 @@ class AppTest {
         router.pollsWhenDown = 5
         val app = open("en")
         app.link()
-        app.change()
+        app.agreeToChange()
         Thread.sleep(1500)
         shell("input keyevent KEYCODE_HOME")
         Thread.sleep(1500)
@@ -368,7 +368,7 @@ class AppTest {
     @Test fun historyIsClearedAfterAnAnswer() {
         val app = open("en")
         app.link()
-        app.change()
+        app.agreeToChange()
         waitForWork()
         app.press(R.id.history)
         onScreen { app.dialog!!.getButton(AlertDialog.BUTTON_NEUTRAL).performClick() }

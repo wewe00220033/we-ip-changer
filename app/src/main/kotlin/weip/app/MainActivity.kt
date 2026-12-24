@@ -87,7 +87,9 @@ class MainActivity : Activity() {
         Work.change(this)
     }
 
-    private fun copyIp() = copy(Work.result?.ip ?: return)
+    private fun copyIp() {
+        copy(Work.result?.ip ?: return)
+    }
 
     /** The last job as it is on the screen, to send to someone who can help. */
     private fun copyLines() = copy(

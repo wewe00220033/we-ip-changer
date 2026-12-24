@@ -296,6 +296,32 @@ def test_a_narrow_screen_loses_other_columns_before_names(devices, window, fake)
     assert devices.box.winfo_reqwidth() <= window.space[0]
 
 
+def test_a_long_explanation_keeps_the_buttons_on_the_screen(devices, window, fake):  # noqa: F811
+    kid = "02:00:5E:00:53:20"
+    fake.hosts += [host(kid, "Kid-Ethernet", "192.168.1.20", port="LAN4"),
+                   host("00:00:5E:00:53:21", "Kid-Wireless", "192.168.1.21")]  # fmt: skip
+    window.space = window.space[0], devices.box.winfo_reqheight() + window.px(20)
+    devices.refresh()
+    window.settle()
+    Control(Service(lambda *a, **k: None)).cut([kid], HOUR)
+    devices.refresh()
+    window.settle()
+    devices.table.selection_set(kid)
+    window.settle()
+    assert i18n.text("device_cut_note")[:20] in devices.details["text"].replace("\n", " ")
+    assert devices.box.winfo_reqheight() <= window.space[1]
+
+
+def test_an_unknown_lease_is_not_shown_as_zero(devices, window, fake):  # noqa: F811
+    left = host("00:00:5E:00:53:20", "left", "192.168.1.20", active=False)
+    fake.hosts += [left | {"LeaseTime": "0"}, host("00:00:5E:00:53:21", "here", "192.168.1.21")]
+    devices.refresh()
+    window.settle()
+    facts = [" ".join(devices._facts(devices.home.row(f"00:00:5E:00:53:{n}"))) for n in (20, 21)]
+    assert i18n.text("device_dhcp") in facts[0]
+    assert i18n.text("device_lease", hours=2, minutes=1) in facts[1]
+
+
 def test_the_window_opens_at_full_size_unless_told_otherwise(monkeypatch):
     calls = []
 

@@ -304,6 +304,7 @@
   "device_cut_until": "cut until {time}",
   "device_cut_open": "cut until you restore it",
   "device_lease": "Address from the router (DHCP), reserved for another {hours} h {minutes} min.",
+  "device_dhcp": "Address from the router (DHCP).",
   "device_static": "The address was typed on the device itself (static).",
   "device_cut_note": "Its Wi-Fi stays connected. The router still allows one minute, at 4 am.",
   "device_made_up_note": "The device made this MAC address up. It can change, and then a cut no longer works. To fix it: Wi-Fi settings on the phone, the home network, Privacy, Use device MAC.",
@@ -395,6 +396,6 @@
   "column_via": "Link",
   "device_mates": "Linked by its name, {count} MAC addresses: they are cut, restored and protected together.",
   "device_looks_like": "It may be the same device as {name}. If so, give both the same name, and they are cut together.",
-  "device_wired": "Comes in through {port}: by cable, or from another access point on that cable.",
+  "device_wired": "Comes in through {port}: by cable, or from another access point on that cable. Cutting such devices has not been tried on a real router yet, so check that its internet stopped.",
   "setting_full_window": "Open the window at full size"
 }

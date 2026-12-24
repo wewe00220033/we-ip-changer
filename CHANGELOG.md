@@ -2,7 +2,7 @@
 
 ## 0.6.0
 
-Tested against a fake router only. Not yet tried on a real one.
+Tried once on a real HG630 V2: a timed cut of one Wi-Fi device, which ended by itself with the program closed. Devices on a cable, "everyone else" and the whole line were tested against a fake router only.
 
 - **Devices**: a list of everything at home with IP and MAC address, your own names, copying, and a mark on this computer and on random MAC addresses.
 - Cut the internet of one device, for a time or until you restore it. The router ends a timed cut by itself, even while the computer is off. Wi-Fi stays connected.

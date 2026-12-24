@@ -37,7 +37,7 @@ The phone must be on the same Wi-Fi and the computer must be on. To have the pag
 
 ## Devices, and cutting the internet
 
-> **Status:** tested against a fake router only, not yet on a real one. Start with **Check the router**, then cut one unimportant device for 5 minutes.
+> **Status:** tried on a real Huawei HG630 V2: a 5-minute cut stopped the internet of one Wi-Fi device, and it came back by itself on time with the program closed. That was one test. Cutting devices on a cable, everyone else, or the whole line was tested against a fake router only. Start with **Check the router**, then one unimportant device.
 
 ![The devices](docs/devices-en.png)
 

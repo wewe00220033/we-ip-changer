@@ -93,7 +93,9 @@ class DevicesDialog:
         for name, width in wanted.items():
             self.table.column(name, width=width)
         shown = self.details["text"]
-        self.details.configure(text="\n" * 4)  # the longest explanation
+        longest = max((" ".join(self._facts(row)) for row in rows), key=len, default="")
+        self.details.say(longest)
+        self.details.configure(text=self.details["text"] + "\n" * 2)  # a cut adds a sentence
         for height in range(min(max(len(rows), USUAL_ROWS), MOST_ROWS), FEWEST_ROWS - 1, -1):
             self.table.configure(height=height)
             self.box.update_idletasks()
@@ -236,8 +238,10 @@ class DevicesDialog:
     def _facts(self, row):
         d = row.device
         if d.source == "DHCP":
+            # The router says 0 when it does not know, as for devices that have left.
             hours, minutes = divmod(d.lease // 60, 60)
-            yield text("device_lease", hours=hours, minutes=minutes)
+            known = hours or minutes
+            yield text("device_lease", hours=hours, minutes=minutes) if known else text("device_dhcp")
         elif d.source:
             yield text("device_static")
         if "mac" not in map(str, self.table["displaycolumns"]):

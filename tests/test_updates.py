@@ -96,6 +96,8 @@ def test_the_newest_finished_release_for_windows_is_found(site):
     assert (found.version, found.size) == ("99.0.10", 2)
     offer(site, entry("v" + __version__, b"x"), entry("v0.0.1", b"x"))
     assert updates.find() is None
+    offer(site, entry("v0.0.1", b"x"))  # the program is newer than what is published
+    assert updates.find() is None
     offer(site)
     assert updates.find() is None
 
@@ -144,9 +146,10 @@ def test_a_damaged_or_broken_update_changes_nothing(tmp_path, installed, site, e
     broken = copy_program(tmp_path / "broken", NEW)
     (broken / "src/we_ip_changer/cli.py").write_text("this is not Python")
     other = copy_program(tmp_path / "other", "98.0.0")
+    good = zipped(copy_program(tmp_path / "good", NEW))
     for body, digest in (
         (zipped(broken), None), (zipped(other), None), (zipped(tmp_path / "nothing"), None),
-        (b"not a zip file", None), (zipped(other), "0" * 64),
+        (b"not a zip file", None), (good, "0" * 64),
     ):  # fmt: skip
         site["file"] = body
         with pytest.raises(AppError):

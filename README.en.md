@@ -1,0 +1,61 @@
+# WE IP Changer for Android
+
+[العربية](README.md)
+
+Changes the public IP of a WE (Telecom Egypt) line from a phone on the home Wi-Fi, **with the computer switched off**. It talks to the router (Huawei HG630 V2) directly, asks it to dial its PPPoE connection again without a restart, and then checks with outside services that the IP really changed.
+
+The Windows program is on the [main branch](https://github.com/wewe00220033/we-ip-changer).
+
+<img src="docs/en-1-start.png" width="24%" alt="Start"> <img src="docs/en-2-link.png" width="24%" alt="Link router"> <img src="docs/en-4-changing.png" width="24%" alt="Changing"> <img src="docs/en-5-changed.png" width="24%" alt="Changed">
+
+The pictures come from the app's tests, and the addresses in them are examples.
+
+## Install
+
+1. On the phone, open the [releases page](https://github.com/wewe00220033/we-ip-changer/releases) and download `we-ip-changer.apk`. It needs Android 8 or later.
+2. Open the file. Android asks you to allow installing from the browser, because the app is not from a store.
+3. Connect the phone to your home Wi-Fi.
+4. Tap **Link router** and type or paste the password from the router's sticker.
+5. Tap **Change IP**. The internet drops for a moment for the whole home.
+
+Releases are signed with a temporary key until a permanent one is added. If Android refuses to update an older copy, remove it first and link the router again.
+
+## What it does
+
+- Up to three attempts. Success means that at least two outside services agree on a new IP.
+- Every connection goes through Wi-Fi. When the internet drops, the phone cannot move to mobile data and mistake its address there for a new one.
+- It tells you about CGNAT, and when WE gives the same IP again.
+- If you open another app in the middle, it finishes and logs out of the router.
+- **Restart router** is a separate button that asks first. The app never restarts the router by itself.
+
+## Security
+
+- The password is encrypted with a key that never leaves Android Keystore. If encrypting fails, nothing is saved.
+- The router gets a hash, made the way its own login page makes it, and not the password itself.
+- Linking saves the fingerprint of the router's certificate. If another device answers later, nothing is sent to it. Linking itself trusts the device that answers, so do it on your own network.
+- A wrong password is tried once, because the router locks after three. A saved password that is refused is deleted.
+- The password is never sent to an address outside the home network.
+- No ads and no tracking. To learn the public IP it asks ipify, AWS, ifconfig.me and Cloudflare.
+
+## Tested on
+
+- The router code: tests against a pretend router that behaves like the HG630 V2.
+- The whole app: Android 8 and Android 15 in an emulator, on every change.
+- **Not yet:** a real phone with a real router. The same steps worked on a real router from the Windows program.
+
+## For developers
+
+Nothing has to be installed: GitHub Actions builds and tests every change on the `android` branch. To do it locally you need JDK 17, Gradle 8.10 and Android SDK 35.
+
+```
+gradle :core:test                        # the router code, without Android
+gradle :app:assembleRelease              # the APK
+gradle :app:connectedReleaseAndroidTest  # on an emulator or a phone
+```
+
+- `core/`: everything that is not Android: the router, the checks and the steps of a change.
+- `app/`: the screen, the encryption and the Wi-Fi.
+- For a release: raise `versionCode` and `versionName`, and push a tag such as `android-v0.1.0`.
+- For a permanent signing key: add `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS` to the repository's secrets.
+
+[MIT](LICENSE) licence. The rules for choosing the connection are adapted from [huawei-wan-reconnect](licenses/huawei-wan-reconnect-LICENSE.txt).

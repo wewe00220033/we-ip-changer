@@ -99,6 +99,13 @@ object Work {
         onChange()
     }
 
+    /** Forgets the last result, when it no longer describes the linked router. */
+    fun clear() {
+        result = null
+        lines.clear()
+        onChange()
+    }
+
     private fun start(context: Context, canStop: Boolean, job: (Changer) -> Result) {
         if (busy) return
         val app = context.applicationContext
@@ -125,6 +132,7 @@ object Work {
                 busy = false
                 stoppable = false
                 result = found
+                lines.removeAll { it.text == found.message.text } // it is shown above them
                 app.stopService(Intent(app, WorkService::class.java))
                 onChange()
             }

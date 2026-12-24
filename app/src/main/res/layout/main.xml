@@ -29,8 +29,6 @@
             <ProgressBar android:id="@+id/progress" style="@android:style/Widget.Material.ProgressBar.Horizontal"
                 android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:indeterminate="true" android:visibility="invisible" />
-            <TextView android:id="@+id/lines" style="@style/Words" android:lineSpacingMultiplier="1.15"
-                android:textColor="@color/dim" android:textSize="17sp" />
         </LinearLayout>
 
         <Button android:id="@+id/change" style="@style/Action.Main" android:text="@string/change" />
@@ -40,13 +38,16 @@
 
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:baselineAligned="false">
             <Button android:id="@+id/link" style="@style/Action.Half" android:text="@string/link" />
-            <Space android:layout_width="12dp" android:layout_height="1dp" />
+            <Space android:layout_width="12dp" android:layout_height="match_parent" />
             <Button android:id="@+id/settings" style="@style/Action.Half" android:text="@string/settings" />
         </LinearLayout>
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:baselineAligned="false">
             <Button android:id="@+id/history" style="@style/Action.Half" android:text="@string/history" />
-            <Space android:layout_width="12dp" android:layout_height="1dp" />
+            <Space android:layout_width="12dp" android:layout_height="match_parent" />
             <Button android:id="@+id/reboot" style="@style/Action.Half" android:text="@string/reboot" />
         </LinearLayout>
+
+        <TextView android:id="@+id/lines" style="@style/Card" android:lineSpacingMultiplier="1.15"
+            android:textAlignment="viewStart" android:textColor="@color/dim" android:textSize="17sp" />
     </LinearLayout>
 </ScrollView>

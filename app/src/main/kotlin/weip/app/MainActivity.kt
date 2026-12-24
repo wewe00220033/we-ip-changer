@@ -218,7 +218,7 @@ class MainActivity : Activity() {
             setMessage(R.string.ask_forget)
             setPositiveButton(R.string.forget) { _, _ ->
                 Vault(this@MainActivity).forget()
-                draw()
+                Work.clear()
             }
             setNegativeButton(R.string.close, null)
         }

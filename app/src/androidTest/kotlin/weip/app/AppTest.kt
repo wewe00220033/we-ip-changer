@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.os.ParcelFileDescriptor
 import android.view.View
+import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -44,6 +45,7 @@ class AppTest {
         router.nextIps += "203.0.113.77"
         Work.connect = { Line({ it.openConnection() as HttpURLConnection }, { PublicIp(router.ip, true) }) }
         shell("mkdir -p /sdcard/weip")
+        onScreen { Work.clear() }
     }
 
     @After fun close() {
@@ -87,6 +89,19 @@ class AppTest {
 
     private fun MainActivity.read(id: Int) = onScreen { findViewById<TextView>(id).text.toString() }
 
+    /** A press from code also works on a button that nobody could see or read. */
+    private fun MainActivity.checkButtons() = onScreen {
+        val density = resources.displayMetrics.density
+        for (id in listOf(R.id.change, R.id.stop, R.id.check, R.id.link, R.id.settings, R.id.history, R.id.reboot)) {
+            val button = findViewById<Button>(id)
+            if (button.visibility != View.VISIBLE) continue
+            val name = resources.getResourceEntryName(id)
+            assertTrue("$name is ${button.width}x${button.height}", button.height >= 48 * density && button.width >= 48 * density)
+            val needed = button.layout.height + button.compoundPaddingTop + button.compoundPaddingBottom
+            assertTrue("the text of $name is cut", needed <= button.height)
+        }
+    }
+
     private fun waitForWork() {
         val end = System.currentTimeMillis() + 60_000
         while (onScreen { Work.busy }) {
@@ -112,6 +127,7 @@ class AppTest {
     private fun tour(language: String) {
         val app = open(language)
         assertFalse(onScreen { app.findViewById<View>(R.id.change).isEnabled })
+        app.checkButtons()
         picture("$language-1-start")
         app.press(R.id.link)
         picture("$language-2-link")
@@ -124,6 +140,7 @@ class AppTest {
         app.press(R.id.change)
         Thread.sleep(1500)
         assertTrue(onScreen { app.findViewById<View>(R.id.stop).isShown })
+        app.checkButtons()
         picture("$language-4-changing")
         waitForWork()
         assertEquals("203.0.113.77", app.read(R.id.ip))
@@ -148,6 +165,7 @@ class AppTest {
         settings.textSize = Settings.TEXT_SIZES.last()
         try {
             val app = open("ar")
+            app.checkButtons()
             picture("ar-8-biggest")
             app.press(R.id.link)
             picture("ar-9-biggest-link")

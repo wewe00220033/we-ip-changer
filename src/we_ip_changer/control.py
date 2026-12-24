@@ -53,6 +53,22 @@ class Home:
         free = [r for r in self.rows if not (r.cut or r.guarded or r.other_rule)]
         return tuple(r.name for r in free) if self.cut else ()
 
+    @property
+    def others(self):
+        """Those that a cut of everyone else is for, online or not."""
+        return tuple(r for r in self.rows if not (r.guarded or r.other_rule))
+
+    def link(self, key, other):
+        """Say that two rows are one device. Both get one name, which nobody else has."""
+        names = household.book().names
+        keys = dict.fromkeys((*self.row(key).mates, *self.row(other).mates))
+        taken = {name.casefold() for k, name in names.items() if k not in keys}
+        wanted = names.get(key) or names.get(other) or self.row(key).name
+        name, number = wanted, 2
+        while name.casefold() in taken:
+            name, number = f"{wanted} {number}", number + 1
+        household.rename(keys, name)
+
     def end(self, rule):
         """The end of a cut on this computer's clock, in whole minutes."""
         return rule.until and _whole_minute(rule.until + self.offset)
@@ -82,6 +98,14 @@ def _base_name(name):
     return re.sub(r"-(wireless|ethernet)$", "", name.casefold())
 
 
+def _alike(one, two):
+    """May these be one device? One that is online twice is two devices, perhaps of one model."""
+    if one.device.active and two.device.active:
+        return False
+    names = [{_base_name(n) for n in (r.name, r.device.name, r.device.host) if n} for r in (one, two)]
+    return bool(names[0] & names[1])  # a row without any name has its own address, which is unique
+
+
 def _named(rows, book):
     """Names and protection from the book. Rows that the user gave the same name are one device
     with several addresses, as with a phone that uses two access points: they are cut, restored
@@ -91,19 +115,17 @@ def _named(rows, book):
                 protected=r.device.key in book.protected)
         for r in rows
     ]  # fmt: skip
-    groups, alike = {}, {}
+    groups = {}
     for row in rows:
         own_name = book.names.get(row.device.key)
         groups.setdefault(own_name.casefold() if own_name else row.device.key, []).append(row)
-        if row.name != row.device.key:
-            alike.setdefault(_base_name(row.name), []).append(row)
     done = []
     for group in groups.values():
         mates = tuple(row.device.key for row in group)
         guarded = any(row.mine or row.protected for row in group)
         for row in group:
-            others = [r.name for r in alike.get(_base_name(row.name), ()) if r.device.key not in mates]
-            done.append(replace(row, mates=mates, guarded=guarded, looks_like=next(iter(others), None)))
+            alike = next((r.name for r in rows if r.device.key not in mates and _alike(row, r)), None)
+            done.append(replace(row, mates=mates, guarded=guarded, looks_like=alike))
     done.sort(key=lambda r: (not r.mine, not r.device.active, r.name.casefold()))
     return tuple(done)
 

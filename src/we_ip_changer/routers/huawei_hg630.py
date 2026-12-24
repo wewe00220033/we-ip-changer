@@ -144,6 +144,7 @@ def parse_devices(reply):
             source=str(item.get("AddressSource") or ""),
             lease=int(item["LeaseTime"]) if str(item.get("LeaseTime")).isdigit() else 0,
             port=str(item.get("Layer2Interface") or ""),
+            host=str(item.get("HostName") or "").strip(),
         )
         for item in _items(reply)
         if mac_key(item.get("MACAddress"))

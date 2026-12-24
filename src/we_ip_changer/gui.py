@@ -741,6 +741,18 @@ class Window:
         with contextlib.suppress(tk.TclError):  # the window may be minimised
             box.grab_set()
 
+    def _cover(self, box):
+        """Lay a dialog that has a lot to show over the maximised window. Maximised itself, it
+        would also cover the taskbar. Returns whether it did."""
+        root = self.root
+        if not self.settings.full_window or root.state() != "zoomed":
+            return False
+        box.update_idletasks()
+        x = root.winfo_rootx() - (box.winfo_rootx() - box.winfo_x())
+        y = root.winfo_rooty() - (box.winfo_rooty() - box.winfo_y())
+        box.geometry(f"{root.winfo_width()}x{root.winfo_height()}+{x}+{y}")
+        return True
+
     def _menu_look(self):
         return {"bg": COLORS["back"], "fg": COLORS["text"], "font": self.font(SMALL),
                 "activebackground": COLORS["line"], "activeforeground": "white"}  # fmt: skip
@@ -1095,13 +1107,13 @@ def new_root(tries=5):
             time.sleep(0.3)
 
 
-def fill_screen(root):
+def fill_screen(window):
     """Maximised, with its title bar and the taskbar. Made smaller, it has its usual size."""
     with contextlib.suppress(tk.TclError):  # not every window manager can
-        if sys.platform == "win32":
-            root.state("zoomed")
-        else:
-            root.attributes("-zoomed", True)
+        if sys.platform != "win32":
+            window.attributes("-zoomed", True)
+        elif window.state() == "normal":  # not closed, minimised, or maximised already
+            window.state("zoomed")
 
 
 def main():
@@ -1116,6 +1128,7 @@ def main():
     window = Window(root)
     if window.settings.full_window:
         fill_screen(root)
+        root.after(500, fill_screen, root)  # again, in case Windows was not ready to show it
     root.mainloop()
     if window.worker:
         # Let it log out of the router. Tk objects must also be freed by this thread.

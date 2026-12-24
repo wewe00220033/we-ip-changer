@@ -48,7 +48,8 @@ The phone must be on the same Wi-Fi and the computer must be on. To have the pag
 - **Cut everyone else** covers the devices known at that moment, except this computer and the protected ones. Devices that join later are not cut, and the program names them.
 - **Cut everyone and me** disconnects the router's own line. The same button brings it back without a reset. A timed one is ended by this program, so it stays cut while the computer is off.
 - **Protection:** your own and protected devices need two more confirmations.
-- **One device in two rows?** That happens with a second access point on a cable: a phone appears once on the router's Wi-Fi and once on a `LAN` port. Use **Rename** to give both rows the same name, and they are cut, restored and protected together.
+- **One device in two rows?** That happens with a second access point on a cable: a phone appears once on the router's Wi-Fi and once on a `LAN` port. Choose one row, press **Same device** and pick the other. Both get one name, and they are cut, restored and protected together.
+- **A long list?** At first it shows only the devices that are online, and any that are cut. **All** and **Cut** above the list show the others, and the choice is remembered.
 - **Random MAC:** a phone can change its address and escape a cut. The list marks such devices.
 - The router allows a cut device one minute a day, at 4 am. Rules made on the router's own page are never touched.
 

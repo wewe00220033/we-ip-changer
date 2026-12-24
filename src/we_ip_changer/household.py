@@ -46,12 +46,12 @@ def _save(changed):
     _write(_devices_file(), asdict(changed))
 
 
-def rename(key, name):
+def rename(keys, name):
     """An empty name brings back the one from the router."""
     old = book()
-    names = {k: v for k, v in old.names.items() if k != key}
+    names = {k: v for k, v in old.names.items() if k not in keys}
     if name := " ".join(name.split()):
-        names[key] = name
+        names |= dict.fromkeys(keys, name)
     _save(Book(names, old.protected, old.known))
 
 

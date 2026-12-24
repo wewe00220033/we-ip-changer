@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.1
+
+- The list of devices starts with those that are online and those that are cut. **All** and **Cut** show the rest, and the choice is remembered (`devices_shown`).
+- **Same device** links two rows without typing a name, and **Unlink** parts them.
+- The hint that two rows may be one device also compares what the devices call themselves. Two that are online at the same time are never taken for one.
+- The question before a cut of everyone else says how many devices it is for, with those that the list hides.
+- The devices dialog is as large as the maximised window.
+- Several Wi-Fi networks are told apart by their number, and an unknown kind of connection is no longer called Wi-Fi.
+
 ## 0.6.0
 
 Tried once on a real HG630 V2: a timed cut of one Wi-Fi device, which ended by itself with the program closed. Devices on a cable, "everyone else" and the whole line were tested against a fake router only.

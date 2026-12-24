@@ -5,12 +5,17 @@ import tkinter.font as tkfont
 from datetime import datetime, timedelta
 from tkinter import ttk
 
-from we_ip_changer import __version__, autostart, household, watcher
+from we_ip_changer import __version__, autostart, config, household, watcher
 from we_ip_changer.control import Control
 from we_ip_changer.errors import AppError
 from we_ip_changer.i18n import is_rtl, text, when
 
 COLUMNS = "name", "via", "ip", "mac", "state"
+FILTERS = {  # a device that is cut stays visible, so that nobody forgets it
+    "online": lambda row: row.device.active or row.cut or row.mine,
+    "all": lambda row: True,
+    "cut": lambda row: row.cut,
+}
 MOST_ROWS, USUAL_ROWS, FEWEST_ROWS = 20, 8, 3
 PRESETS = (
     ("minutes", 5), ("minutes", 30), ("hours", 1), ("hours", 2), ("hours", 6), ("hours", 12), ("days", 1),
@@ -26,8 +31,10 @@ class DevicesDialog:
         self.fitted = None  # the rows and names that the size was made for
         self.box, self.problem = window._dialog("ui_devices", resizable=True)
         self.box.reopen = lambda: DevicesDialog(window, directed, colors, self.home)
+        self.covers = False  # as large as the maximised window behind it
         self._draw()
         self._fit()
+        self.covers = window._cover(self.box)
         if home:
             self._fill()
         if window.worker:  # drawn again in another size while something was running
@@ -42,6 +49,13 @@ class DevicesDialog:
         card = self.colors["card"]
         self.status = w._paragraph(box, 800, "text")
         self.status.pack(anchor=w.anchor)
+        self.buttons = {}
+        self.filters = tk.Frame(box, bg=card)
+        self.filters.pack(fill="x", pady=(w.px(8), 0))
+        for name in FILTERS:
+            button = self._button(self.filters, text("choice_" + name), "plain", lambda n=name: self._filter(n))
+            button.pack(side=w.start, padx=w._after(8))
+            self.buttons["filter_" + name] = button
         middle = tk.Frame(box, bg=card)
         middle.pack(fill="both", expand=True, pady=(w.px(8), 0))
         self._table(middle)
@@ -49,10 +63,10 @@ class DevicesDialog:
         self.details.pack(anchor=w.anchor, pady=(w.px(6), 0))
         self.problem.width = w.em(800)
         self.problem.pack(anchor=w.anchor)
-        self.buttons = {}
         for title, actions in (
             ("ui_one_device", (
                 ("ui_cut", "main", self.cut_or_restore), ("ui_rename", "plain", self.rename),
+                ("ui_link", "plain", self.link_or_part),
                 ("ui_protect", "plain", self.protect), ("ui_copy_ip", "plain", lambda: self._copy("ip")),
                 ("ui_copy_mac", "plain", lambda: self._copy("key")),
             )),
@@ -85,6 +99,7 @@ class DevicesDialog:
             if sum(wanted.values()) + edges > w.space[0]:
                 del wanted[spare]
         wanted["name"] -= max(sum(wanted.values()) + edges - w.space[0], 0)
+        self.wanted = wanted
         shown = [name for name in COLUMNS if name in wanted]
         self.table.configure(displaycolumns=shown[::-1] if is_rtl() else shown)
         # A table that is already shown never asks for more width, so its frame does.
@@ -102,7 +117,8 @@ class DevicesDialog:
             if self.box.winfo_reqheight() <= w.space[1]:
                 break
         self.details.configure(text=shown)
-        w._place(self.box)
+        if not self.covers:
+            w._place(self.box)
 
     def _button(self, parent, label, color, action):
         return self.window._button(parent, self.directed(label), color, action)
@@ -137,7 +153,7 @@ class DevicesDialog:
         # The longest text of each column. Fonts differ, so a fixed width would cut some off.
         longest = (text("device_cut_until", time=text("time_date", time="00:00", date="00/00")),
                    text("device_protected"), text("device_made_up"))  # fmt: skip
-        samples = "M" * 14, text("via_wifi"), "000.000.000.000", "DD:DD:DD:DD:DD:DD", " · ".join(longest)
+        samples = "M" * 14, text("via_wifi") + " 0", "000.000.000.000", "DD:DD:DD:DD:DD:DD", " · ".join(longest)
         self.table = ttk.Treeview(
             parent, columns=names, displaycolumns=names[::-1] if is_rtl() else names, show="headings",
             height=8, selectmode="browse", style="Devices.Treeview",
@@ -182,19 +198,32 @@ class DevicesDialog:
     def _fill(self):
         chosen = self.table.selection()
         self.table.delete(*self.table.get_children())
-        for row in self.home.rows:
+        for row in filter(FILTERS[self.window.settings.devices_shown], self.home.rows):
             plain = "text" if row.device.active else "dim"
             color = "bad" if row.cut else "title" if row.guarded else plain
             d = row.device
-            via = d.port if d.wired else self.directed(text("via_wifi")) if d.port else "—"
             state = self.directed(" · ".join(self._state(row)))
-            shown = self.directed(row.name), via, d.ip or "—", d.key, state
+            shown = self.directed(row.name), self._via(d), d.ip or "—", d.key, state
             self.table.insert("", "end", iid=d.key, tags=(color,), values=shown)
         self._fit()
         if chosen and self.table.exists(chosen[0]):
             self.table.selection_set(chosen[0])
         self.status.say(" ".join(self._summary()))
         self._selected()
+
+    def _via(self, device):
+        """The number of a Wi-Fi network matters only when the router has several."""
+        if not device.wifi:
+            return device.port or "—"
+        several = len({r.device.port for r in self.home.rows if r.device.wifi}) > 1
+        return self.directed(text("via_wifi") + (f" {device.port[4:]}" if several else ""))
+
+    def _filter(self, name):
+        try:
+            self.window.settings = config.update({"devices_shown": name})
+        except (AppError, OSError) as e:
+            return self.problem.say(e)
+        return self._again()
 
     def _summary(self):
         home = self.home
@@ -233,7 +262,15 @@ class DevicesDialog:
         self._set("ui_restore_all", free and home and any(r.cut for r in home.rows))
         self._set("ui_refresh", free)
         self._set("ui_report", free)
-        self.details.say(" ".join(self._facts(row)) if row else text("devices_choose") if home else "")
+        self._set("ui_link", free and row and len(home.rows) > 1,
+                  text("ui_part" if row and len(row.mates) > 1 else "ui_link"))  # fmt: skip
+        rows = home.rows if home else ()
+        counts = {"online": sum(r.device.active for r in rows), "all": len(rows), "cut": sum(bool(r.cut) for r in rows)}
+        for name, count in counts.items():
+            chosen = name == self.window.settings.devices_shown
+            self._set("filter_" + name, True, f"{text('choice_' + name)} ({count})", "plain" if chosen else "back")
+        hint = text("devices_choose" if self.table.get_children() else "devices_filtered") if rows else ""
+        self.details.say(" ".join(self._facts(row)) if row else hint)
 
     def _facts(self, row):
         d = row.device
@@ -359,7 +396,7 @@ class DevicesDialog:
         def save(_=None):
             name = entry.get()
             box.destroy()
-            self._remember(lambda: household.rename(row.device.key, name))
+            self._remember(lambda: household.rename([row.device.key], name))
 
         entry.bind("<Return>", save)
         self.window._dialog_buttons(box, 2, save)
@@ -368,6 +405,52 @@ class DevicesDialog:
         entry.select_range(0, "end")
         self.window.root.wait_window(box)
         self._take_over()
+
+    def link_or_part(self):
+        """Two rows for one device: choose the other one, instead of typing the same name twice."""
+        row, w = self.row, self.window
+        if len(row.mates) > 1:
+            return self._remember(lambda: household.rename([row.device.key], ""))
+        box, _ = w._dialog("ui_link")
+        w._label(box, self.directed(row.name), 14, "text", bold=True).pack(anchor=w.anchor)
+        note = w._paragraph(box, 560)
+        note.say(text("device_link_note"))
+        note.pack(anchor=w.anchor, pady=(0, w.px(8)))
+        others = [r for r in self.home.rows if r.device.key not in row.mates]
+        others.sort(key=lambda r: r.name != row.looks_like)
+        columns = [c for c in ("name", "via", "ip", "state") if c in self.wanted]
+        middle = tk.Frame(box, bg=self.colors["card"])
+        middle.pack(fill="both", expand=True)
+        table = ttk.Treeview(middle, columns=columns, displaycolumns=columns[::-1] if is_rtl() else columns,
+                             show="headings", height=min(max(len(others), 3), 8), selectmode="browse",
+                             style="Devices.Treeview")  # fmt: skip
+        for name in columns:
+            table.heading(name, text=self.directed(text("column_" + name)), anchor=w.anchor)
+            table.column(name, width=self.wanted[name], anchor=w.anchor)
+        for r in others:
+            values = {"name": self.directed(r.name), "via": self._via(r.device), "ip": r.device.ip or "—",
+                      "state": self.directed(" · ".join(self._state(r)))}  # fmt: skip
+            table.insert("", "end", iid=r.device.key, values=[values[c] for c in columns])
+        bar = ttk.Scrollbar(middle, command=table.yview)
+        table.configure(yscrollcommand=bar.set)
+        bar.pack(side=w.end, fill="y")
+        table.pack(side=w.start, fill="both", expand=True)
+
+        def save():
+            other = table.selection()[0]
+            box.destroy()
+            self._remember(lambda: self.home.link(row.device.key, other))
+
+        last = tk.Frame(box, bg=self.colors["card"])
+        last.pack(fill="x", pady=(w.px(12), 0))
+        act = self._button(last, text("ui_link_these"), "off", save)
+        act.configure(state="disabled")
+        act.pack(side=w.start)
+        table.bind("<<TreeviewSelect>>", lambda _: act.configure(state="normal", bg=self.colors["main"]))
+        self._button(last, text("ui_cancel"), "plain", box.destroy).pack(side=w.end)
+        w._place(box)
+        w.root.wait_window(box)
+        return self._take_over()
 
     def protect(self):
         row = self.row
@@ -391,9 +474,14 @@ class DevicesDialog:
         if self.home.cut:
             return self._run(lambda control: control.restore_others())
         length = self._ask_length(text("ui_cut_others"))
-        if length is GIVEN_UP or not self._sure("ask_cut_others", length, "stop"):
+        if length is GIVEN_UP or not self._sure("ask_cut_these", length, "stop", **self._these()):
             return None
         return self._run(lambda control: control.cut_others(length))
+
+    def _these(self):
+        """The filter may hide some of the devices that this is about."""
+        others = self.home.others
+        return {"count": len(others), "away": sum(not r.device.active for r in others)}
 
     def line(self):
         if self.home.line:

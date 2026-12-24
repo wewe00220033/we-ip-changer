@@ -1,9 +1,10 @@
+import sys
 import tkinter as tk
 import tkinter.font as tkfont
 from datetime import timedelta
 
 import pytest
-from fake_router import MADE_UP, PC, PC_IP, PHONE, TV, host
+from fake_router import GUEST, MADE_UP, PC, PC_IP, PHONE, TV, host
 from test_gui import colors_of, one_line, press, walk, window  # noqa: F401
 
 from we_ip_changer import autostart, config, gui, gui_devices, household, i18n, network, watcher
@@ -50,7 +51,7 @@ def devices(fake, linked, window, monkeypatch):  # noqa: F811
 
 def test_nothing_can_be_cut_before_a_device_is_chosen(devices, fake):
     assert devices.buttons["ui_cut"]["state"] == "disabled"
-    assert len(devices.table.get_children()) == 4 and fake.session is None
+    assert len(devices.home.rows) == 4 and fake.session is None
     assert not any(a == "create" for _, _, a in fake.log)
 
 
@@ -97,7 +98,7 @@ def test_giving_up_the_length_cuts_nothing(devices, fake):
 
 def test_everyone_else(devices, fake):
     devices.click("ui_cut_others")
-    assert devices.asked == [("ask_cut_others_until", "stop")]
+    assert devices.asked == [("ask_cut_these_until", "stop")]
     assert fake.offline() == {PHONE, TV, MADE_UP}
     devices.click("ui_cut_others")
     assert fake.rules == []
@@ -308,8 +309,106 @@ def test_a_long_explanation_keeps_the_buttons_on_the_screen(devices, window, fak
     window.settle()
     devices.table.selection_set(kid)
     window.settle()
-    assert i18n.text("device_cut_note")[:20] in devices.details["text"].replace("\n", " ")
+    assert i18n.text("device_cut_note") in one_line(devices.details)
     assert devices.box.winfo_reqheight() <= window.space[1]
+
+
+def shown(dialog):
+    return set(dialog.table.get_children())
+
+
+def test_the_filter(devices, window, fake):  # noqa: F811
+    fake.hosts.append(host(GUEST, "old", "192.168.1.20", active=False))
+    devices.refresh()
+    window.settle()
+    assert shown(devices) == {PC, PHONE, TV}, "old devices are hidden at first"
+    assert "(3)" in devices.buttons["filter_online"]["text"] and "(5)" in devices.buttons["filter_all"]["text"]
+    devices.click("filter_cut")
+    assert not shown(devices) and "(0)" in devices.buttons["filter_cut"]["text"]
+    assert one_line(devices.details) == i18n.text("devices_filtered")
+    devices.click("filter_all")
+    assert shown(devices) == {PC, PHONE, TV, MADE_UP, GUEST}
+    devices.choose(GUEST)
+    devices.click("ui_cut")
+    devices.click("filter_online")
+    assert GUEST in shown(devices), "nobody may forget a cut"
+    devices.click("filter_cut")
+    assert shown(devices) == {GUEST} and config.load().devices_shown == "cut"
+    again = gui_devices.DevicesDialog(window, gui.directed, gui.COLORS, devices.home)
+    assert shown(again) == {GUEST}, "the choice is remembered"
+    again.box.destroy()
+
+
+def test_everyone_else_counts_hidden_devices(devices, window, fake, monkeypatch):  # noqa: F811
+    fake.hosts.append(host(GUEST, "old", "192.168.1.20", active=False))
+    devices.refresh()
+    window.settle()
+    seen = {}
+    monkeypatch.setattr(gui.Window, "_ask", lambda self, *a, **params: seen.update(params))
+    devices.click("ui_cut_others")
+    assert (seen["count"], seen["away"]) == (4, 2) and fake.rules == []
+
+
+def test_linking_and_unlinking(devices, window, fake):  # noqa: F811
+    fake.hosts.append(host(GUEST, "phone-Ethernet", "192.168.1.20", active=False, port="LAN4"))
+    devices.refresh()
+    window.settle()
+    devices.choose(PHONE)
+    seen = []
+
+    def link(box):
+        table = next(w for w in walk(box) if w.winfo_class() == "Treeview")
+        act = next(w for w in walk(box) if w.winfo_class() == "Button")
+        seen.append((table.get_children()[0], str(act["state"])))
+        table.selection_set(GUEST)
+        window.root.update()
+        act.invoke()
+
+    inner(window, lambda: devices.click("ui_link"), link)
+    assert seen == [(GUEST, "disabled")], "the likely one comes first, and nothing is chosen yet"
+    assert set(devices.home.row(PHONE).mates) == {PHONE, GUEST} and fake.rules == []
+    assert i18n.text("ui_part") in devices.buttons["ui_link"]["text"]
+    devices.click("ui_link")
+    assert devices.home.row(PHONE).mates == (PHONE,)
+
+
+def test_the_link_column(devices, window, fake):  # noqa: F811
+    def via(*ports):
+        fake.hosts[1:] = [host(k, "x", "192.168.1.8", port=p) for k, p in zip((PHONE, TV, GUEST), ports)]
+        devices.refresh()
+        window.settle()
+        return [devices.table.set(k, "via").strip("\u202a\u202b\u202c") for k in (PHONE, TV, GUEST)]
+
+    wifi = i18n.text("via_wifi")
+    assert via("SSID1", "LAN2", "USB1") == [wifi, "LAN2", "USB1"]
+    assert via("SSID1", "SSID2", "") == [f"{wifi} 1", f"{wifi} 2", "—"]
+
+
+def test_the_dialog_fills_the_screen_only_when_wanted(devices, window, fake):  # noqa: F811
+    if sys.platform != "win32":
+        pytest.skip("other systems place windows as they like")
+    window.root.deiconify()
+    window.root.update()
+    gui.fill_screen(window.root)
+    window.root.update()
+    window.settings = config.update({"full_window": False})
+    small = gui_devices.DevicesDialog(window, gui.directed, gui.COLORS, devices.home)
+    window.root.update()
+    size = small.box.winfo_width()
+    small.box.destroy()
+    window.settings = config.update({"full_window": True})
+    big = gui_devices.DevicesDialog(window, gui.directed, gui.COLORS, devices.home)
+    window.root.update()
+    def area(w):
+        return w.winfo_rootx(), w.winfo_rooty(), w.winfo_width(), w.winfo_height()
+
+    assert area(big.box) == area(window.root) and big.box.winfo_width() > size, "and not over the taskbar"
+    fake.hosts.append(host(GUEST, "one-more", "192.168.1.20"))
+    big.refresh()
+    window.settle()
+    assert area(big.box) == area(window.root), "one more device leaves the size alone"
+    big.box.destroy()
+    window.root.withdraw()
 
 
 def test_an_unknown_lease_is_not_shown_as_zero(devices, window, fake):  # noqa: F811
@@ -329,6 +428,10 @@ def test_the_window_opens_at_full_size_unless_told_otherwise(monkeypatch):
         def mainloop(self):
             calls.append("loop")
 
+        def after(self, wait, action, *values):
+            calls.append("later")
+            action(*values)
+
     class Stub:
         worker = None
 
@@ -342,7 +445,7 @@ def test_the_window_opens_at_full_size_unless_told_otherwise(monkeypatch):
     gui.main()
     config.update({"full_window": False})
     gui.main()
-    assert calls == ["full", "loop", "loop"]
+    assert calls == ["full", "later", "full", "loop", "loop"]
 
 
 def test_a_small_screen_gets_fewer_rows(devices, window):  # noqa: F811

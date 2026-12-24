@@ -267,18 +267,53 @@ def test_one_phone_in_two_rows(control, fake):
     control.cut([PHONE], None)
     assert fake.offline() == {PHONE}, "a likeness alone never cuts another device"
     control.restore([PHONE])
-    household.rename(PHONE, "Kid")
-    household.rename(GUEST, "kid")
+    household.rename([PHONE], "Kid")
+    household.rename([GUEST], "kid")
     home = control.cut([PHONE], HOUR)
     assert fake.offline() == {PHONE, GUEST} and home.row(PHONE).looks_like is None
     control.restore([GUEST])
     assert fake.offline() == set() and fake.rules == []
 
 
+def test_linking_two_rows(control, fake):
+    two_access_points(fake)
+    fake.hosts.append(host(MADE_UP, "third", "192.168.1.10"))
+    household.rename([MADE_UP], "Phone-Wireless")  # the name that the link would take
+    control.look().link(PHONE, GUEST)
+    home = control.look()
+    assert set(home.row(PHONE).mates) == {PHONE, GUEST} and home.row(MADE_UP).mates == (MADE_UP,)
+    assert home.row(GUEST).name == home.row(PHONE).name == "Phone-Wireless 2"
+    # A name that the user chose stays, whichever row it is on, and a group takes another row in.
+    household.rename([PHONE, GUEST], "Kid")
+    home.link(TV, GUEST)
+    home = control.look()
+    assert set(home.row(TV).mates) == {PHONE, GUEST, TV} and home.row(TV).name == "Kid"
+
+
+def test_what_counts_as_alike(control, fake):
+    def hint(**other):
+        first = host(PHONE, "Galaxy", "192.168.1.8", actual="Kid-Wireless")
+        fake.hosts = [host(PC, "desktop", PC_IP), first, host(GUEST, **{"ip": "192.168.1.20"} | other)]
+        return control.look().row(PHONE).looks_like
+
+    assert hint(name="galaxy", active=False, actual="Something-Ethernet") == "Something-Ethernet"
+    assert hint(name="", active=False, actual="Kid-Ethernet") == "Kid-Ethernet"
+    assert hint(name="Galaxy", active=True, actual="Other") is None, "both online: two of one model"
+    assert hint(name="", active=False) is None and hint(name="tablet", active=False) is None
+
+
+def test_who_a_cut_of_everyone_else_is_for(control, fake):
+    fake.hosts.append(host(GUEST, "old", "192.168.1.20", active=False))
+    household.protect([TV], True)
+    assert {r.device.key for r in control.look().others} == {PHONE, MADE_UP, GUEST}
+    control.cut_others(HOUR)
+    assert fake.offline() == {PHONE, MADE_UP, GUEST}
+
+
 def test_protecting_one_row_guards_the_other(control, fake):
     two_access_points(fake)
-    household.rename(PHONE, "Mine")
-    household.rename(GUEST, "Mine")
+    household.rename([PHONE], "Mine")
+    household.rename([GUEST], "Mine")
     household.protect([GUEST], True)
     assert problem(lambda: control.cut([PHONE], HOUR)) == "device_guarded"
     control.cut_others(HOUR)
@@ -408,11 +443,11 @@ def test_the_watcher_deletes_ended_rules(control, fake, pace, monkeypatch, emitt
 
 
 def test_names_and_protection(control):
-    household.rename(PHONE, "  my   phone ")
+    household.rename([PHONE], "  my   phone ")
     household.protect([PHONE], True)
     row = control.look().row(PHONE)
     assert row.name == "my phone" and row.protected
-    household.rename(PHONE, "")
+    household.rename([PHONE], "")
     assert control.look().row(PHONE).name == "phone"
 
 
@@ -429,7 +464,7 @@ def test_a_damaged_file_never_drops_the_protection(control, fake, home):
 
 def test_the_report_changes_nothing_and_tells_no_secret(control, fake):
     own_rule(fake)
-    household.rename(PHONE, "Nickname")
+    household.rename([PHONE], "Nickname")
     fake.log.clear()
     lines = [i18n.text(key, **params) for key, params in control.report()]
     whole = "\n".join(lines)

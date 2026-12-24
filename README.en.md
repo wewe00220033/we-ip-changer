@@ -41,7 +41,7 @@ From 0.1.1 on, releases are signed with a permanent key and install over the old
 
 - The router code: tests against a pretend router that behaves like the HG630 V2.
 - The whole app: Android 8 and Android 15 in an emulator, on every change.
-- **Not yet:** a real phone with a real router. The same steps worked on a real router from the Windows program.
+- **Real phone with a real router:** `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and the computer switched off: linking with an encrypted saved password, status check (no CGNAT), and changing the public IP succeeded on attempt 1 of 3 in under a minute.
 
 ## For developers
 

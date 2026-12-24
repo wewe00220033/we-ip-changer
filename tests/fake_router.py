@@ -14,6 +14,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from socketserver import ThreadingTCPServer
@@ -21,6 +22,18 @@ from socketserver import ThreadingTCPServer
 GIT_OPENSSL = r"C:\Program Files\Git\usr\bin\openssl.exe"
 WAN_ID = "InternetGatewayDevice.WANDevice.2.WANConnectionDevice.1.WANPPPConnection.1."
 USER, PASSWORD = "admin", "pässword-1"
+DAYS = "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"
+# Addresses reserved for documentation, and one that a phone made up.
+PC, PHONE, TV, GUEST = (f"00:00:5E:00:53:0{n}" for n in range(1, 5))
+MADE_UP = "02:00:5E:00:53:05"
+PC_IP = "192.168.1.7"
+
+
+def host(mac, name, ip, active=True, source="DHCP"):
+    return {"ID": f"InternetGatewayDevice.LANDevice.1.Hosts.Host.{mac[-1]}.", "FriendlyName": "",
+            "HostName": name, "MACAddress": mac, "IPAddress": ip, "Active46": active, "Active": active,
+            "AddressSource": source, "LeaseTime": 7260 if source == "DHCP" else 0, "IconType": "",
+            "V6Active": False, "Ipv6Addrs": []}  # fmt: skip
 
 
 @functools.cache
@@ -58,6 +71,20 @@ class FakeRouter:
         self.link = "Up"
         self.triggers = []
         self.refuse_connects = 0
+        self.redials_by_itself = False
+        self.hosts = [
+            host(PC, "desktop", PC_IP), host(PHONE, "phone", "192.168.1.8"),
+            host(TV, "tv", "192.168.1.9", source="Static"), host(MADE_UP, "", "192.168.1.10", active=False),
+        ]  # fmt: skip
+        self.rules = []
+        self.max_rules = 8
+        self.next_rule = 1
+        self.now = datetime.now
+        self.clock_error = timedelta()
+        self.clock_status = "Synchronized"
+        self.lost_replies = []  # actions on rules that are carried out without an answer
+        self.lost_requests = []  # actions on rules that never arrive
+        self.ignored = []  # actions on rules that are accepted without any effect
         handler = type("H", (_Handler,), {"router": self})
         self.server = ThreadingTCPServer(("127.0.0.1", 0), handler)
         self.server.daemon_threads = True
@@ -75,6 +102,51 @@ class FakeRouter:
 
     def count(self, path, action=None):
         return sum(1 for m, p, a in self.log if m == "POST" and p == path and a == action)
+
+    def allows(self, mac, moment):
+        """Does the internet work for this device then? What the rules are for."""
+        minute, day = f"{moment:%H:%M}", DAYS[moment.weekday()]
+        for rule in self.rules:
+            if rule["Enable"] != 1 or mac not in [d["MACAddress"] for d in rule["Devices"]]:
+                continue
+            if rule["TimeMode"] == "0":
+                first, last = rule["DailyFrom"], rule["DailyTo"]
+            elif rule[day + "enable"]:
+                first, last = rule[day + "From"], rule[day + "To"]
+            else:
+                return False
+            if not first <= minute < last:
+                return False
+        return True
+
+    def offline(self, moment=None):
+        return {h["MACAddress"] for h in self.hosts if not self.allows(h["MACAddress"], moment or self.now())}
+
+    def change_rule(self, action, data):
+        """The error number."""
+        known = next((r for r in self.rules if r["ID"] == data["ID"]), None)
+        if action == "delete":
+            if not known:
+                return 9003
+            self.rules.remove(known)
+            return 0
+        times = [data[d + end] for d in ("Daily", *DAYS) for end in ("From", "To")]
+        good = all(datetime.strptime(t, "%H:%M") and len(t) == 5 for t in times)
+        good = good and all(first < last for first, last in zip(times[::2], times[1::2], strict=True))
+        if not good or not data["Devices"] or not 0 < len(data["RuleName"]) <= 64:
+            return 9003
+        if any(r["RuleName"] == data["RuleName"] and r is not known for r in self.rules):
+            return 9003
+        if action == "update":
+            if not known:
+                return 9003
+            known.update(data)
+            return 0
+        if len(self.rules) >= self.max_rules:
+            return 9004
+        self.rules.append(data | {"ID": f"InternetGatewayDevice.X_TimeRule.{self.next_rule}."})
+        self.next_rule += 1
+        return 0
 
     def wans(self):
         up = not self.stay_down and self.down_polls <= 0
@@ -119,6 +191,13 @@ class _Handler(BaseHTTPRequestHandler):
                       f'<meta name="csrf_token" content="{r.csrf[1]}"/>')  # fmt: skip
         elif self.path == "/api/ntwk/wan" and self.authed():
             self.send_json(r.wans())
+        elif self.path == "/api/system/HostInfo" and self.authed():
+            self.send_json(r.hosts)
+        elif self.path == "/api/ntwk/macfilter" and self.authed():
+            self.send_json(r.rules)
+        elif self.path == "/api/ntwk/sntp" and self.authed():
+            self.send_json({"Enable": True, "CurrentLocalTime": f"{r.now():%Y-%m-%dT%H:%M:%S}",
+                            "Status": r.clock_status, "TimeZone": "+02:00"})  # fmt: skip
         else:
             self.send("", status=404)
 
@@ -157,9 +236,21 @@ class _Handler(BaseHTTPRequestHandler):
                 r.refuse_connects -= 1
                 return self.send_json({"errcode": 1234, **fresh})
             r.triggers.append(body["data"]["Trigger"])
-            r.stay_down = not connect
+            r.stay_down = not connect and not r.redials_by_itself
+            r.down_polls = 0 if connect else 2
             if connect and r.next_ips:
                 r.ip = r.next_ips.pop(0)
+        elif self.path == "/api/ntwk/macfilter":
+            for lost in (r.lost_requests, r.lost_replies):
+                if action in lost:
+                    lost.remove(action)
+                    if lost is r.lost_replies:
+                        r.change_rule(action, body["data"])
+                    self.close_connection = True
+                    return self.connection.close()
+            if action in r.ignored:
+                return self.send_json({"errcode": 0, **fresh})
+            return self.send_json({"errcode": r.change_rule(action, body["data"]), **fresh})
         elif self.path != "/api/service/reboot.cgi":
             return self.send("", status=404)
         self.send_json({"errcode": 0, **fresh})

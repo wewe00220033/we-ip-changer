@@ -189,18 +189,18 @@ class Service:
         """One reconnect with the chosen method. Returns the connection once it is back."""
         self.pace.sleep(0)  # a Stop from before this point leaves the internet alone
         METHODS[settings.method](session, connection.id, settings, self.emit, self.pace)
-        dropped = self._wait(
+        dropped = self.wait(
             session, connection.id, settings.drop_timeout, 1,
             lambda c: not c.online or c.ipv4 != connection.ipv4,
         )  # fmt: skip
         self.emit("dropped" if dropped else "drop_not_seen")
-        back = self._wait(session, connection.id, settings.reconnect_timeout, 2, lambda c: c.online)
+        back = self.wait(session, connection.id, settings.reconnect_timeout, 2, lambda c: c.online)
         if not back:
             raise AppError("did_not_come_back", seconds=settings.reconnect_timeout)
         self.emit("back_online", ip=back.ipv4)
         return back
 
-    def _wait(self, session, wan_id, seconds, every, done):
+    def wait(self, session, wan_id, seconds, every, done):
         deadline = self.pace.now() + seconds
         while self.pace.now() < deadline:
             self.pace.sleep(every)

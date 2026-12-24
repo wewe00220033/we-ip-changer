@@ -27,10 +27,11 @@ def redial(session, wan_id, settings, emit, pace):
         emit("staying_offline", seconds=settings.offline_seconds)
         pace.sleep(settings.offline_seconds)
     finally:
-        _connect(session, wan_id, pace)
+        connect(session, wan_id, pace)
 
 
-def _connect(session, wan_id, pace):
+def connect(session, wan_id, pace):
+    """Tried several times: the internet stays off until the router accepts it."""
     for attempt in range(CONNECT_TRIES):
         try:
             return session.do(lambda router: router.connect(wan_id))

@@ -1,7 +1,7 @@
 """Huawei HG630 V2 (firmware V100R001).
 
 The request shapes come from the router's own scripts: user_login.js, wan.js, link.js,
-menu.js and device_mngt.js.
+menu.js, device_mngt.js, landevices.js, parent_control.js and sntp.js.
 """
 
 import base64
@@ -14,15 +14,25 @@ import re
 import ssl
 import urllib.error
 import urllib.request
+from dataclasses import replace
+from datetime import datetime
 
+from we_ip_changer.devices import ALL_DAY, Clock, Device, Rule, mac_key
 from we_ip_changer.errors import AppError, LoginRefused, NoReply, SessionExpired
 from we_ip_changer.routers.base import Router
 from we_ip_changer.wan import Connection, clean_ipv4
 
 ADMIN_PAGE = "/html/advance.html"
 WAN_API = "/api/ntwk/wan"
-CSRF_REJECTED, DENIED = 1, 9004  # values of "errcode"
+DEVICES_API = "/api/system/HostInfo"
+RULES_API = "/api/ntwk/macfilter"  # "Time Rules" on the parental control page
+CLOCK_API = "/api/ntwk/sntp"
+# Values of "errcode". The router explains the second one as "maximum number reached".
+CSRF_REJECTED, DENIED = 1, 9004
 DISCONNECT, CONNECT = 1, 2  # values of "Trigger" in wan.js
+
+DAYS = "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"
+DAILY, WEEKLY = "0", "1"  # values of "TimeMode"
 
 LOGIN_ERRORS = {
     "user_pass_err": "login_wrong",
@@ -116,6 +126,84 @@ def parse_connections(reply):
     ]
 
 
+def _items(reply):
+    return [item for item in (reply if isinstance(reply, list) else [reply]) if isinstance(item, dict)]
+
+
+def _yes(value):
+    return str(value).lower() in ("1", "true")
+
+
+def parse_devices(reply):
+    return [
+        Device(
+            mac=str(item["MACAddress"]),
+            name=str(item.get("FriendlyName") or item.get("HostName") or "").strip(),
+            ip=clean_ipv4(item.get("IPAddress")),
+            active=_yes(item.get("Active46", item.get("Active"))),
+            source=str(item.get("AddressSource") or ""),
+            lease=int(item["LeaseTime"]) if str(item.get("LeaseTime")).isdigit() else 0,
+        )
+        for item in _items(reply)
+        if mac_key(item.get("MACAddress"))
+    ]
+
+
+def _minute(value):
+    hours, minutes = str(value).split(":")[:2]
+    return int(hours) * 60 + int(minutes)
+
+
+def _time(minute):
+    return f"{minute // 60:02}:{minute % 60:02}"
+
+
+def _week(item):
+    if str(item.get("TimeMode")) == DAILY:
+        return ((_minute(item["DailyFrom"]), _minute(item["DailyTo"])),) * 7
+    return tuple(
+        (_minute(item[day + "From"]), _minute(item[day + "To"])) if _yes(item.get(day + "enable")) else None
+        for day in DAYS
+    )
+
+
+def parse_rules(reply):
+    rules = []
+    for item in _items(reply):
+        if not item.get("ID"):
+            continue
+        macs = tuple(str(d.get("MACAddress")) for d in _items(item.get("Devices") or []))
+        rule = Rule(str(item["ID"]), str(item.get("RuleName") or ""), macs, (), _yes(item.get("Enable")))
+        try:
+            rule = replace(rule, week=_week(item))
+        except (KeyError, TypeError, ValueError):
+            if rule.kind:  # the times matter only for rules that this program made
+                raise AppError("reply_unreadable") from None
+        rules.append(rule)
+    return rules
+
+
+def rule_data(rule):
+    """Everything that the router's page sends, also the parts that this kind does not use."""
+    data = {
+        "ID": rule.id, "RuleName": rule.name, "Enable": 1 if rule.enabled else 0, "TimeMode": WEEKLY,
+        "DailyFrom": "08:00", "DailyTo": "23:00",
+        "Devices": [{"MACAddress": mac} for mac in rule.macs],
+    }  # fmt: skip
+    for day, allowed in zip(DAYS, rule.week, strict=True):
+        first, last = allowed or ALL_DAY
+        data |= {day + "From": _time(first), day + "To": _time(last), day + "enable": bool(allowed)}
+    return data
+
+
+def parse_clock(reply):
+    try:
+        now = datetime.strptime(str(reply["CurrentLocalTime"])[:19], "%Y-%m-%dT%H:%M:%S")
+        return Clock(now, str(reply.get("Status") or ""))
+    except (KeyError, TypeError, ValueError):
+        raise AppError("reply_unreadable") from None
+
+
 class HuaweiHG630(Router):
     model = "huawei_hg630"
     title = "Huawei HG630 V2"
@@ -178,7 +266,7 @@ class HuaweiHG630(Router):
             self._csrf = {k: reply[k] for k in ("csrf_param", "csrf_token")}
         return reply
 
-    def _command(self, path, **fields):
+    def _command(self, path, denied="router_denied", **fields):
         """A rejected token means nothing was done, so only that case is sent again."""
         reply = self._exchange(path, **fields)
         if reply.get("errcode") == CSRF_REJECTED:
@@ -186,7 +274,7 @@ class HuaweiHG630(Router):
             reply = self._exchange(path, **fields)
         code = reply.get("errcode", 0)
         if code == DENIED:
-            raise AppError("router_denied")
+            raise AppError(denied)
         if code != 0:
             raise AppError("router_refused", number=code)
 
@@ -251,3 +339,33 @@ class HuaweiHG630(Router):
             self._command("/api/service/reboot.cgi")
         finally:
             self._logged_in = False  # it is going down; there is nothing left to log out of
+
+    # --- devices at home -----------------------------------------------------------
+
+    def _read(self, path):
+        return unwrap_json(self._open(path))
+
+    def devices(self):
+        return parse_devices(self._read(DEVICES_API))
+
+    def clock(self):
+        return parse_clock(self._read(CLOCK_API))
+
+    def rules(self):
+        return parse_rules(self._read(RULES_API))
+
+    def save_rule(self, rule):
+        action = "update" if rule.id else "create"
+        self._command(RULES_API, denied="rules_full", action=action, data=rule_data(rule))
+
+    def remove_rule(self, rule_id):
+        self._command(RULES_API, action="delete", data={"ID": rule_id})
+
+    def raw_replies(self):
+        replies = {}
+        for path in (DEVICES_API, RULES_API, CLOCK_API, WAN_API):
+            try:
+                replies[path] = self._read(path)
+            except AppError as e:
+                replies[path] = e
+        return replies

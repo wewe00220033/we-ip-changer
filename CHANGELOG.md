@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0
+
+Tested against a fake router only. Not yet tried on a real one.
+
+- **Devices**: a list of everything at home with IP and MAC address, your own names, copying, and a mark on this computer and on random MAC addresses.
+- Cut the internet of one device, for a time or until you restore it. The router ends a timed cut by itself, even while the computer is off. Wi-Fi stays connected.
+- Cut everyone except this computer and the protected devices, or the line of the whole home.
+- Protected devices and this computer need two more confirmations.
+- The watcher does not repair a line that you cut, brings it back on time, and deletes ended rules from the router.
+- **Check the router** reads how the router answers without changing anything. Its report contains no address, name or password.
+- New commands: `devices`, `cut`, `restore` and `router-report`.
+- Fixed: a word could move to the wrong end of a long Arabic line.
+
 ## 0.5.1
 
 - The questions before an action have buttons in colours: green goes on, red restarts the router or deletes, and Cancel is what Enter and Escape mean.

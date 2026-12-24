@@ -13,10 +13,12 @@ import webbrowser
 from tkinter import messagebox, ttk
 
 from we_ip_changer import (
-    __version__, autostart, config, credentials, doctor, editing, history, paths, phone, qr, routers,
-    shortcuts, updates, vault, watcher,
+    __version__, autostart, config, credentials, doctor, editing, history, household, paths, phone, qr,
+    routers, shortcuts, updates, vault, watcher,
 )  # fmt: skip
+from we_ip_changer.control import Control
 from we_ip_changer.errors import AppError, Cancelled
+from we_ip_changer.gui_devices import DevicesDialog
 from we_ip_changer.i18n import has, is_rtl, language_name, languages, set_language
 from we_ip_changer.i18n import text as plain_text
 from we_ip_changer.pace import Pace
@@ -40,6 +42,8 @@ IP_WIDTH = 14  # characters; enough room for 255.255.255.255
 # parts of an Arabic line then come out in the wrong order.
 LEVELS = {doctor.OK: ("√", "good"), doctor.WARN: ("!", "warn"), doctor.FAIL: ("×", "bad")}
 POLL_MS = 100
+DUE_MS = 60_000  # how often to see whether a cut has reached its time
+DUE_AGAIN_MS = 600_000  # after an attempt, which is a login and may have failed
 RTL_START, RTL_END = "\u202b", "\u202c"  # Unicode's right-to-left embedding
 
 
@@ -51,6 +55,9 @@ def directed(value):
 
 def text(key, **params):
     return directed(plain_text(key, **params))
+
+
+LINE_CHARACTERS = 100  # Tk draws longer lines in pieces, which puts Arabic words in the wrong place
 
 
 class Paragraph(tk.Label):
@@ -65,7 +72,8 @@ class Paragraph(tk.Label):
         lines = [""]
         for word in str(value).split():
             longer = f"{lines[-1]} {word}".strip()
-            if lines[-1] and self.measure(longer) > self.width:
+            too_long = self.measure(longer) > self.width or is_rtl() and len(longer) > LINE_CHARACTERS
+            if lines[-1] and too_long:
                 lines.append(word)
             else:
                 lines[-1] = longer
@@ -104,6 +112,7 @@ class Window:
         self.root.update_idletasks()
         self.write(plain_text("ui_hint_ready" if credentials.exist() else "ui_hint_link"), "dim")
         self._poll()
+        self._due_timer = root.after(DUE_MS // 20, self._end_cuts)
         self.refresh_ip()
         if self.settings.update_check:
             threading.Thread(target=self._look_for_update, daemon=True).start()
@@ -181,24 +190,23 @@ class Window:
         for index, (key, color, action) in enumerate((
             ("ui_change", "main", self.change),
             ("ui_check", "plain", self.check),
+            ("ui_devices", "plain", self.open_devices),
             ("ui_stop", "stop", self.stop),
             ("ui_reboot", "plain", self.reboot),
             ("ui_setup", "plain", self.open_setup),
             ("ui_settings", "plain", self.open_settings),
+            ("ui_phone", "plain", self.open_phone),
             ("ui_history", "plain", self.show_history),
             ("ui_doctor", "plain", self.self_check),
         )):  # fmt: skip
             self.buttons[key] = self._button(buttons, text(key), color, action)
-            self._cell(self.buttons[key], index // 4, index % 4, 4, pady=(self.px(8), 0))
+            self._cell(self.buttons[key], index // 5, index % 5, 5, pady=(self.px(8), 0))
 
         self.autostart = tk.BooleanVar(value=self._autostart_state() == autostart.ON)
         extras = tk.Frame(page, bg=COLORS["back"])
         extras.pack(side="bottom", fill="x", pady=(self.px(8), 0))
-        pair = tk.Frame(extras, bg=COLORS["back"])  # one above the other, to fit small screens
-        pair.pack(side=self.end)
-        self._button(pair, text("ui_phone"), "plain", self.open_phone).pack(fill="x")
-        self.updater = self._button(pair, "", "plain", self.update)
-        self.updater.pack(fill="x", pady=(self.px(6), 0))
+        self.updater = self._button(extras, "", "plain", self.update)
+        self.updater.pack(side=self.end)
         self._show_update()
         self.shortcut = self._button(extras, text("ui_shortcut"), "plain", self.make_shortcut)
         if shortcuts.supported() and not shortcuts.exist():
@@ -396,8 +404,9 @@ class Window:
             x = width - x - size if is_rtl() else x
             self.bar.create_rectangle(x, 0, x + size, self.px(6), fill=COLORS["title"], width=0)
 
-    def run(self, action, done, quiet=False):
-        """Run `action(service)` in a thread, then `done(result)` here. One at a time."""
+    def run(self, action, done, quiet=False, failed=None):
+        """Run `action(service)` in a thread, then `done(result)` here, or `failed(problem)`.
+        One at a time."""
         if self.worker:
             return
         gc.collect()  # variables of closed dialogs must be freed here, not in the worker
@@ -407,19 +416,19 @@ class Window:
 
         def work():
             try:
-                self.inbox.put((self._finish, done, action(service), None, quiet))
+                self.inbox.put((self._finish, done, action(service), None, quiet, failed))
             except AppError as e:
-                self.inbox.put((self._finish, done, None, e, quiet))
+                self.inbox.put((self._finish, done, None, e, quiet, failed))
             except Exception as e:
                 problem = AppError("unexpected", problem=repr(e))
-                self.inbox.put((self._finish, done, None, problem, quiet))
+                self.inbox.put((self._finish, done, None, problem, quiet, failed))
 
         # Not a daemon: closing the window must not cut off the router logout.
         self.worker = threading.Thread(target=work)
         self._show_busy(cancellable=not quiet)
         self.worker.start()
 
-    def _finish(self, done, result, problem, quiet):
+    def _finish(self, done, result, problem, quiet, failed):
         self.worker = None
         self._show_idle()
         if problem is None:
@@ -429,6 +438,8 @@ class Window:
         self.write(problem, "warn" if stopped else "bad")
         if not (quiet or stopped):
             self.result.configure(text=text("ui_failed"), fg=COLORS["bad"])
+        if failed:
+            failed(problem)
 
     def _show_busy(self, cancellable):
         for key in self.buttons:
@@ -439,12 +450,16 @@ class Window:
         if self.worker:
             return self._show_busy(True)
         linked = credentials.exist()
-        needs_router = ("ui_change", "ui_check", "ui_reboot")
-        next_step = "ui_change" if linked else "ui_setup"  # the only coloured one
+        needs_router = ("ui_change", "ui_check", "ui_devices", "ui_reboot")
+        cut = linked and household.cuts().line  # the first thing to know: it was no accident
+        # The only coloured one.
+        next_step = "ui_devices" if cut else "ui_change" if linked else "ui_setup"
         for key in self.buttons:
             on = key != "ui_stop" and (linked or key not in needs_router)
             self._enable(key, on, "main" if key == next_step else "plain")
         state = ("ui_ready", "text") if linked else ("ui_not_linked", "warn")
+        if cut:
+            state = "ui_line_cut", "warn"
         self.result.configure(text=text(state[0]), fg=COLORS[state[1]])
         running = watcher.is_running()
         self.watching.configure(text=text("ui_running" if running else "ui_stopped"),
@@ -531,6 +546,17 @@ class Window:
     def stop(self):
         self.cancel.set()
         self.buttons["ui_stop"].configure(state="disabled")
+
+    def open_devices(self):
+        DevicesDialog(self, directed, COLORS)
+
+    def _end_cuts(self):
+        """The watcher does this too, but it may be off, and the computer may have been."""
+        control = Control(Service(self._emit, Pace(self.cancel)))
+        due = credentials.exist() and not self.worker and control.is_due()
+        self._due_timer = self.root.after(DUE_AGAIN_MS if due else DUE_MS, self._end_cuts)
+        if due:
+            self.run(lambda service: Control(service).catch_up(), lambda _: self.refresh_ip(), quiet=True)
 
     def reboot(self):
         if self._ask("ask_reboot", text("ui_reboot"), "stop"):
@@ -682,7 +708,8 @@ class Window:
     def close(self):
         """Stop the current work. The thread finishes its logout after the window is gone."""
         self.cancel.set()
-        self.root.after_cancel(self._ticker)
+        for timer in (self._ticker, self._due_timer):
+            self.root.after_cancel(timer)
         if self.zooming:
             self.root.after_cancel(self.zooming)
         self.root.destroy()

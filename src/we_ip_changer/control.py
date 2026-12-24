@@ -1,0 +1,376 @@
+"""Who is online at home, and cutting the internet: for one device, for everyone else, or for all.
+
+A device is cut with a time rule on the router (`devices.py`), so its Wi-Fi stays connected and
+the router ends a timed cut by itself. The whole line is cut by disconnecting PPPoE, and the
+router's own page still opens, so it can be undone from inside the home without a reset.
+"""
+
+import re
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timedelta
+
+from we_ip_changer import config, history, household, network, reconnect
+from we_ip_changer.devices import DEVICE, HOME, MAX_CUT, Clock, Device, Rule, cut_rule, end_of, mac_key
+from we_ip_changer.errors import AppError, NoReply
+from we_ip_changer.wan import pick
+
+CHECKS = 3  # how often to look whether the router has taken a rule
+STAYS_DOWN_SECONDS = 15  # a router set to "always online" dials again within this time
+
+
+@dataclass(frozen=True)
+class Row:
+    """One device as the user sees it."""
+
+    device: Device
+    name: str
+    mine: bool
+    protected: bool
+    new: bool
+    cut: Rule | None
+    other_rule: str | None  # the name of a rule that somebody else made for it
+
+    @property
+    def guarded(self):
+        return self.mine or self.protected
+
+
+@dataclass(frozen=True)
+class Home:
+    rows: tuple
+    clock: Clock
+    offset: timedelta  # this computer's time minus the router's
+    line: household.Line | None
+    left_out: tuple = ()  # names that a cut of the whole home did not include
+
+    @property
+    def cut(self):
+        """The rule for everyone else, while there is one."""
+        return next((r.cut for r in self.rows if r.cut and r.cut.kind == HOME), None)
+
+    @property
+    def outside(self):
+        """Devices that joined after everyone else was cut."""
+        free = [r for r in self.rows if not (r.cut or r.guarded or r.other_rule)]
+        return tuple(r.name for r in free) if self.cut else ()
+
+    def end(self, rule):
+        """The end of a cut on this computer's clock, in whole minutes."""
+        return rule.until and _whole_minute(rule.until + self.offset)
+
+    def row(self, key):
+        return next((r for r in self.rows if r.device.key == key), None)
+
+    def with_book(self, book):
+        """The same devices after a name or a protection has changed."""
+        return replace(self, rows=tuple(
+            replace(r, name=book.names.get(r.device.key) or r.device.name or r.device.key,
+                    protected=r.device.key in book.protected)
+            for r in self.rows
+        ))  # fmt: skip
+
+    def to_dict(self):
+        return {
+            "devices": [
+                {"name": r.name, "mac": r.device.key, "ip": r.device.ip, "online": r.device.active,
+                 "source": r.device.source, "lease": r.device.lease, "mine": r.mine,
+                 "protected": r.protected, "made_up_mac": r.device.made_up_mac, "cut": bool(r.cut),
+                 "until": r.cut and r.cut.until and self.end(r.cut).isoformat()}
+                for r in self.rows
+            ],
+            "line": self.line and asdict(self.line),
+        }  # fmt: skip
+
+
+def _whole_minute(moment):
+    return (moment + timedelta(seconds=30)).replace(second=0, microsecond=0)
+
+
+def _outlasts(rule, end):
+    """Does this cut last longer than one until `end`, where None is without an end?"""
+    return rule.until is None or (end is not None and rule.until > end)
+
+
+class Control:
+    MAX_CUT = MAX_CUT
+
+    def __init__(self, service):
+        self.service, self.emit, self.pace = service, service.emit, service.pace
+
+    # --- reading -------------------------------------------------------------------
+
+    def look(self):
+        """Everyone at home. Rules that have ended are deleted on the way."""
+        with self._session() as session:
+            return self._look(session)
+
+    def _session(self):
+        return self.service.session(config.load())
+
+    def _look(self, session, left_out=()):
+        clock = session.do(lambda r: r.clock())
+        rules = self._tidy(session, clock)
+        devices = {d.key: d for d in session.do(lambda r: r.devices())}
+        book, own_ip = household.book(), network.own_address()
+        new = household.meet(devices)
+        offset = self._offset(clock)
+        ends = [rule.until + offset for rule in rules if rule.kind and rule.until]
+        household.note_due(min(ends).timestamp() if ends else None)
+        # A device that the router has forgotten can still be in a rule, and must stay visible.
+        for rule in rules:
+            for mac in rule.macs if rule.kind else ():
+                if key := mac_key(mac):
+                    devices.setdefault(key, Device(mac, "", "", False, "", 0))
+        rows = []
+        for key, device in devices.items():
+            its = [rule for rule in rules if key in rule.keys and rule.enabled]
+            rows.append(Row(
+                device, book.names.get(key) or device.name or key,
+                mine=bool(own_ip) and device.ip == own_ip,
+                protected=key in book.protected, new=key in new,
+                cut=next((rule for rule in its if rule.kind), None),
+                other_rule=next((rule.name or "-" for rule in its if not rule.kind), None),
+            ))  # fmt: skip
+        rows.sort(key=lambda r: (not r.mine, not r.device.active, r.name.casefold()))
+        return Home(tuple(rows), clock, offset, household.cuts().line, tuple(left_out))
+
+    def _offset(self, clock):
+        return datetime.fromtimestamp(self.pace.clock()) - clock.now
+
+    def _tidy(self, session, clock):
+        """Delete the rules that have ended: next week they would cut the same hours again."""
+        rules = session.do(lambda r: r.rules())
+        ended = [rule for rule in rules if rule.ended(clock)]
+        for rule in ended:
+            self._send(session, lambda r, rule=rule: r.remove_rule(rule.id))
+        if not ended:
+            return rules
+        rules = session.do(lambda r: r.rules())
+        self.emit("cuts_tidied")
+        return rules
+
+    def _send(self, session, action):
+        try:
+            session.do(action)
+        except NoReply:
+            self.emit("no_reply_checking")  # reading the rules again shows whether it worked
+
+    # --- one device, or everyone else ------------------------------------------------
+
+    def cut(self, keys, length, sure=False):
+        """Keep these devices offline for `length` (a timedelta), or until restored for None.
+        `sure` is needed for this computer and for protected devices."""
+        with self._session() as session:
+            home = self._look(session)
+            rows = [home.row(key) for key in keys]
+            if None in rows:
+                raise AppError("device_gone")
+            for row in rows:
+                if row.guarded and not sure:
+                    raise AppError("device_guarded", name=row.name)
+                if row.other_rule:
+                    raise AppError("device_other_rule", name=row.name, rule=row.other_rule)
+            self._cut(session, DEVICE, rows, self._end(home, length), home)
+            return self._look(session)
+
+    def cut_others(self, length):
+        """Everyone except this computer and the protected devices."""
+        with self._session() as session:
+            home = self._look(session)
+            if not any(row.mine for row in home.rows):
+                raise AppError("own_device_unknown")
+            end = self._end(home, length)
+            others = [row for row in home.rows if not row.guarded]
+            longer = [r for r in others if r.cut and r.cut.kind == DEVICE and _outlasts(r.cut, end)]
+            rows = [r for r in others if not r.other_rule and r not in longer]
+            if not rows:
+                raise AppError("nobody_to_cut")
+            self._cut(session, HOME, rows, end, home)
+            return self._look(session, [r.name for r in others if r.other_rule])
+
+    def _check_length(self, length):
+        if not timedelta(minutes=1) <= length <= MAX_CUT:
+            raise AppError("cut_length", days=MAX_CUT.days)
+
+    def _end(self, home, length):
+        if length is None:
+            return None
+        self._check_length(length)
+        if not home.clock.right:
+            raise AppError("router_clock_wrong")
+        return end_of(home.clock.now, length)
+
+    def _cut(self, session, kind, rows, end, home):
+        rules = session.do(lambda r: r.rules())
+        rule = cut_rule(kind, [row.device.mac for row in rows], home.clock.now, end)
+        if twin := next((r for r in rules if r.name == rule.name), None):
+            # Cuts with the same end share a rule: names stay different and rules are few.
+            old = () if kind == HOME else [m for m in twin.macs if mac_key(m) not in rule.keys]
+            rule = replace(rule, id=twin.id, macs=(*old, *rule.macs))
+        self._send(session, lambda r: r.save_rule(rule))
+        self._wait_for(session, lambda rules: any(rule.same_as(r) for r in rules), "cut_unconfirmed")
+        gone = {HOME, DEVICE} if kind == HOME else {DEVICE, HOME}
+        self._drop(session, rule.keys, gone, keep=rule.name)
+        if kind == HOME:  # an earlier cut of everyone else may have had other devices in it
+            self._drop(session, None, {HOME}, keep=rule.name)
+
+    def _wait_for(self, session, fine, problem):
+        for check in range(CHECKS):
+            if check:
+                self.pace.sleep_through(1)
+            if fine(session.do(lambda r: r.rules())):
+                return
+        raise AppError(problem)
+
+    def _drop(self, session, keys, kinds, keep=None):
+        """Take devices out of our rules, or all of them for None. Safe to repeat."""
+        def affected():
+            return [
+                rule for rule in session.do(lambda r: r.rules())
+                if rule.kind in kinds and rule.name != keep and (keys is None or rule.keys & keys)
+            ]  # fmt: skip
+
+        for _ in range(CHECKS):
+            rules = affected()
+            for rule in rules:
+                left = () if keys is None else tuple(m for m in rule.macs if mac_key(m) not in keys)
+                if left:
+                    self._send(session, lambda r, new=replace(rule, macs=left): r.save_rule(new))
+                else:
+                    self._send(session, lambda r, rule=rule: r.remove_rule(rule.id))
+            if not rules:
+                return
+        if affected():
+            raise AppError("restore_unconfirmed")
+
+    def restore(self, keys):
+        return self._restore(frozenset(keys), {DEVICE, HOME})
+
+    def restore_others(self):
+        """End the cut of everyone else. A device that was cut on its own stays cut."""
+        return self._restore(None, {HOME})
+
+    def restore_all(self):
+        return self._restore(None, {DEVICE, HOME})
+
+    def _restore(self, keys, kinds):
+        with self._session() as session:
+            self._drop(session, keys, kinds)
+            return self._look(session)
+
+    # --- the line of the whole home --------------------------------------------------
+
+    def cut_line(self, length):
+        """No internet for anyone, this computer included. Only a running watcher or an open
+        window can end a timed one: the router has no rule for this."""
+        settings = config.load()
+        if length is not None:
+            self._check_length(length)
+        with self.service.session(settings) as session:
+            target = pick(session.do(lambda r: r.connections()))
+            now = self.pace.clock()
+            # Noted first, or the watcher could "repair" it in between.
+            household.note_line(household.Line(now, length and now + length.total_seconds()))
+            try:
+                self._send(session, lambda r: r.disconnect(target.id))
+            except AppError:
+                household.note_line(None)  # refused, so the line is still up
+                raise
+            wait = self.service.wait
+            if not wait(session, target.id, settings.drop_timeout, 1, lambda c: not c.online):
+                household.note_line(None)
+                raise AppError("line_still_up")
+            self.emit("dropped")
+            if wait(session, target.id, STAYS_DOWN_SECONDS, 3, lambda c: c.online):
+                household.note_line(None)
+                raise AppError("line_came_back")
+        history.add(history.LINE_CUT, None, None, settings.history_limit)
+
+    def restore_line(self):
+        settings = config.load()
+        with self.service.session(settings) as session:
+            target = pick(session.do(lambda r: r.connections()), online=False)
+            if not target.online:
+                reconnect.connect(session, target.id, self.pace)
+                back = self.service.wait(
+                    session, target.id, settings.reconnect_timeout, 2, lambda c: c.online
+                )
+                if not back:
+                    raise AppError("did_not_come_back", seconds=settings.reconnect_timeout)
+            household.note_line(None)
+        history.add(history.LINE_BACK, None, None, settings.history_limit)
+
+    # --- what time brings -------------------------------------------------------------
+
+    def is_due(self):
+        cuts, now = household.cuts(), self.pace.clock()
+        line_ends = cuts.line and cuts.line.until is not None and cuts.line.until <= now
+        return bool(line_ends or (cuts.due is not None and cuts.due <= now))
+
+    def catch_up(self):
+        """End what has reached its time. For the watcher, and for a window that just opened."""
+        cuts, now = household.cuts(), self.pace.clock()
+        if cuts.line and cuts.line.until is not None and cuts.line.until <= now:
+            self.emit("line_due")
+            self.restore_line()
+        if cuts.due is not None and cuts.due <= now:
+            self.look()
+
+    # --- seeing how this router answers -------------------------------------------------
+
+    def report(self):
+        """How the router answers, without changing anything and without any address, name or
+        password in it, so that it can be shown to others. Yields (text key, parameters)."""
+        with self._session() as session:
+            replies = session.do(lambda r: r.raw_replies())
+            parts = {}
+            for name in ("devices", "rules", "clock"):
+                try:
+                    parts[name] = session.do(lambda r, name=name: getattr(r, name)())
+                except AppError as e:
+                    parts[name] = e
+        devices, rules, clock = parts["devices"], parts["rules"], parts["clock"]
+        fine = not any(isinstance(part, AppError) for part in parts.values())
+        if fine:
+            own = network.own_address()
+            mine = bool(own) and any(d.ip == own for d in devices)
+            yield "report_devices", {"count": len(devices), "online": sum(d.active for d in devices)}
+            yield "report_mine" if mine else "own_device_unknown", {}
+            yield "report_rules", {"count": len(rules), "own": sum(bool(r.kind) for r in rules)}
+            if clock.right:
+                minutes = round(self._offset(clock).total_seconds() / 60)
+                yield "report_clock", {"minutes": minutes}
+            else:
+                yield "router_clock_wrong", {}
+            fine = mine and clock.right
+        for name, part in parts.items():
+            if isinstance(part, AppError):
+                yield "report_failed", {"what": name, "problem": part}
+        yield "report_ready" if fine else "report_not_ready", {}
+        for path, reply in replies.items():
+            shown = reply.code if isinstance(reply, AppError) else shape(reply)
+            yield "report_shape", {"what": path, "shape": shown}
+
+
+# Values that say how the router works and nothing about the people who use it.
+_OPEN = {"TimeMode", "AddressSource", "Status", "PPPTrigger", "ConnectionStatus", "ConnectionType",
+         "AccessStatus", "IconType", "Layer2Interface", "TimeZone"}  # fmt: skip
+
+
+def shape(value, name=""):
+    """What a reply looks like, with the values left out."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{key}: {shape(v, key)}" for key, v in value.items()) + "}"
+    if isinstance(value, list):
+        return f"[{len(value)}x " + " | ".join(dict.fromkeys(shape(v) for v in value)) + "]"
+    if value is None or isinstance(value, bool) or value in ("", 0, 1, "0", "1"):
+        return repr(value)
+    if isinstance(value, int | float):
+        return "number"
+    if name == "CurrentLocalTime":
+        return re.sub(r"\d", "9", value)
+    if mac_key(value):
+        return "address " + re.sub("[0-9A-Fa-f]", "x", value)
+    if re.fullmatch(r"\d\d?:\d\d", value) or name in _OPEN and re.fullmatch(r"[\w:+ -]{1,30}", value):
+        return repr(value)
+    return "text"  # not even its length: passwords are among these

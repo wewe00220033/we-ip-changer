@@ -15,6 +15,7 @@ class StubService:
 
     def __init__(self, pace):
         self.pace, self.ip = pace, UP
+        self.emit = lambda key, **params: None
         self.heals = self.changes = 0
         self.problem = None
 

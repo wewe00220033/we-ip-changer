@@ -1,3 +1,5 @@
+from datetime import datetime
+
 import pytest
 from fake_router import PASSWORD, USER, FakeRouter
 
@@ -35,6 +37,9 @@ def fake():
     router.close()
 
 
+MONDAY_EVENING = datetime(2026, 3, 2, 20, 0)
+
+
 class FakePace(Pace):
     """Time that costs nothing. `at` runs something once the clock passes a moment."""
 
@@ -44,6 +49,9 @@ class FakePace(Pace):
 
     def now(self):
         return self.time
+
+    def clock(self):
+        return MONDAY_EVENING.timestamp() + self.time
 
     def at(self, moment, action):
         self.events.append((moment, action))
@@ -74,6 +82,7 @@ def linked(fake, monkeypatch, pace):
     login = credentials.Credentials(DEFAULT, fake.host, USER, PASSWORD, probe.fingerprint)
     credentials.save(login)
     fake.log.clear()
+    fake.now = lambda: datetime.fromtimestamp(pace.clock()) + fake.clock_error
     monkeypatch.setattr(publicip, "lookup", lambda *a: publicip.PublicIP(fake.ip))
     monkeypatch.setattr(cli, "Service", lambda emit: Service(emit, pace))
     return login

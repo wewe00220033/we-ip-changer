@@ -13,6 +13,10 @@ class Pace:
     def now(self):
         return time.monotonic()
 
+    def clock(self):
+        """Seconds since 1970: a moment that other processes and later starts understand."""
+        return time.time()
+
     def sleep(self, seconds):
         if self.cancel.wait(seconds):
             raise Cancelled

@@ -34,6 +34,22 @@ The phone must be on the same Wi-Fi and the computer must be on. To have the pag
 
 **Computer switched off?** There is a [separate Android app](https://github.com/wewe00220033/we-ip-changer/tree/android) that talks to the router directly. Release `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and succeeded on the first attempt.
 
+## Devices, and cutting the internet
+
+> **Status:** tested against a fake router only, not yet on a real one. Start with **Check the router**, then cut one unimportant device for 5 minutes.
+
+![The devices](docs/devices-en.png)
+
+**Devices** lists everything at home with its name, IP and MAC address. You can name a device, copy its addresses and protect it.
+
+- **Cutting a device** stops its internet and leaves its Wi-Fi connected. Choose from one minute to six days, or until you restore it.
+- **Who brings it back?** A timed cut is a time rule inside the router, so it ends on time even when the computer is off or you are away. The rule repeats every week, so open the program, or let the watcher run, within a week to have it deleted.
+- **Cut everyone else** covers the devices known at that moment, except this computer and the protected ones. Devices that join later are not cut, and the program names them.
+- **Cut everyone and me** disconnects the router's own line. The same button brings it back without a reset. A timed one is ended by this program, so it stays cut while the computer is off.
+- **Protection:** your own and protected devices need two more confirmations.
+- **Random MAC:** a phone can change its address and escape a cut. The list marks such devices.
+- The router allows a cut device one minute a day, at 4 am. Rules made on the router's own page are never touched.
+
 ## Other systems
 
 The commands, the watcher and the phone page also run on Linux: `python3 we-ip.pyw setup`. The window needs `tkinter`. The password is not encrypted there; it is kept in a file that only your account can read. Starting with the system works on Windows only. On Android, use the phone page or the app above; running the program itself inside Termux has not been tried.
@@ -42,6 +58,7 @@ The commands, the watcher and the phone page also run on Linux: `python3 we-ip.p
 
 - Checks the internet every two minutes. After three failures in a row it reconnects, and it waits 10 minutes between attempts. It leaves a working connection alone.
 - Records every change of the public IP.
+- Leaves the line alone when you cut it yourself, until its time is over, and deletes ended cuts from the router.
 - Changes the IP on a schedule or when it starts, if you turn that on in the settings. The internet then drops briefly. Both are off by default.
 
 ## Commands
@@ -58,6 +75,10 @@ The commands, the watcher and the phone page also run on Linux: `python3 we-ip.p
 | `we-ip watch` | run the watcher now |
 | `we-ip config` | show or change settings |
 | `we-ip history` | show past IP changes |
+| `we-ip devices` | list the devices at home and what is cut |
+| `we-ip cut <device> 2h` | cut a device; `others` or `all` instead of a device, `open` instead of a length |
+| `we-ip restore <device>` | restore the internet |
+| `we-ip router-report` | show how the router answers, changing nothing |
 | `we-ip reboot` | restart the router |
 | `we-ip update` | install the newest version. Add `--check` to only be told about it |
 

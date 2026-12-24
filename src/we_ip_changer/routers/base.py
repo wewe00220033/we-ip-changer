@@ -2,6 +2,8 @@
 
 from abc import ABC, abstractmethod
 
+from we_ip_changer.errors import AppError
+
 
 class Router(ABC):
     """One admin session. Methods raise `SessionExpired` when the login ended before the
@@ -47,3 +49,29 @@ class Router(ABC):
 
     @abstractmethod
     def reboot(self): ...
+
+    # --- devices at home: only for models that can cut a single device ----------------
+
+    def devices(self):
+        """A list of `Device`: those online now and those the router remembers."""
+        raise AppError("devices_unsupported", title=self.title)
+
+    def clock(self):
+        """The router's `Clock`, which its rules follow."""
+        raise AppError("devices_unsupported", title=self.title)
+
+    def rules(self):
+        """Every `Rule` about allowed times, also those that somebody else made."""
+        raise AppError("devices_unsupported", title=self.title)
+
+    def save_rule(self, rule):
+        """Add a rule, or replace the one with the same `id`."""
+        raise AppError("devices_unsupported", title=self.title)
+
+    def remove_rule(self, rule_id):
+        raise AppError("devices_unsupported", title=self.title)
+
+    def raw_replies(self):
+        """{what was asked: the undecoded answer, or an AppError}, to see how a router differs.
+        Only reads."""
+        raise AppError("devices_unsupported", title=self.title)

@@ -5,6 +5,7 @@ To add a language, add a file there; nothing else changes.
 
 import functools
 import json
+from datetime import datetime
 from importlib.resources import files
 
 FALLBACK = "en"
@@ -53,3 +54,10 @@ def _shown(language, value):
     if hasattr(value, "code") and hasattr(value, "params"):
         return translate(language, value.code, **value.params)
     return str(value)
+
+
+def when(moment, now=None):
+    """A moment the way people say it: today and tomorrow by name, later ones with the date."""
+    days = (moment.date() - (now or datetime.now()).date()).days
+    key = {0: "time_today", 1: "time_tomorrow"}.get(days, "time_date")
+    return text(key, time=f"{moment:%H:%M}", date=f"{moment:%d/%m}")

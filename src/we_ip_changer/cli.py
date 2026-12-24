@@ -5,15 +5,18 @@ import getpass
 import json
 import logging
 import logging.handlers
+import re
 import sys
 import time
+from datetime import datetime, timedelta
 
 from we_ip_changer import (
-    __version__, autostart, config, credentials, doctor, history, paths, phone, routers, shortcuts,
-    updates, watcher,
+    __version__, autostart, config, credentials, doctor, history, household, paths, phone, routers,
+    shortcuts, updates, watcher,
 )  # fmt: skip
+from we_ip_changer.control import Control
 from we_ip_changer.errors import AppError
-from we_ip_changer.i18n import set_language, text
+from we_ip_changer.i18n import set_language, text, when
 from we_ip_changer.service import Service
 
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_UNCHANGED, EXIT_STOPPED = 0, 1, 2, 3, 130
@@ -97,6 +100,93 @@ def change_ip(args):
     line = text(outcome.reason, before=outcome.before, after=outcome.after)
     show(outcome.to_dict(), [line], args.json)
     return EXIT_OK if outcome.changed else EXIT_UNCHANGED
+
+
+def length(value):
+    """90m, 2h, 1d12h or "open"."""
+    if value == "open":
+        return None
+    found = re.fullmatch(r"(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?", value)
+    if not value or not found:
+        raise ValueError
+    days, hours, minutes = (int(n or 0) for n in found.groups())
+    return timedelta(days=days, hours=hours, minutes=minutes)
+
+
+def _device_rows(home):
+    for row in home.rows:
+        marks = [text("device_mine")] * row.mine + [text("device_protected")] * row.protected
+        if row.cut:
+            end = home.end(row.cut)
+            marks.append(text("device_cut_until", time=when(end)) if end else text("device_cut_open"))
+        state = "*" if row.device.active else " "
+        yield f"{state} {row.name:28} {row.device.ip or '-':16} {row.device.key}  {', '.join(marks)}"
+
+
+def _show_home(home, as_json=False):
+    rows = list(_device_rows(home))
+    if home.line:
+        rows.append(text("line_is_cut"))
+    show(home.to_dict(), rows or [text("devices_none")], as_json)
+    for name in home.left_out:
+        say("device_left_out", name=name)
+    return EXIT_OK
+
+
+def devices(args):
+    return _show_home(Control(Service(say)).look(), args.json)
+
+
+def _find(home, wanted):
+    """One device by its name or address."""
+    found = [r for r in home.rows if wanted.casefold() in (r.name.casefold(), r.device.key.casefold())]
+    if len(found) != 1:
+        raise AppError("device_unknown" if not found else "device_several", name=wanted)
+    return found[0]
+
+
+def _agree_to_cut(key, args, **params):
+    if args.length is None:
+        return confirm(key + "_open", args.yes, **params)
+    return confirm(key + "_until", args.yes, time=when(datetime.now() + args.length), **params)
+
+
+def cut(args):
+    control = Control(Service(say))
+    if args.target == "all":
+        if not _agree_to_cut("ask_cut_line", args):
+            return EXIT_ERROR
+        if args.length and not watcher.is_running():
+            autostart.start_now()  # only it can end this cut
+        control.cut_line(args.length)
+        print(text("line_is_cut"))
+        return EXIT_OK
+    if args.target == "others":
+        if not _agree_to_cut("ask_cut_others", args):
+            return EXIT_ERROR
+        return _show_home(control.cut_others(args.length))
+    row = _find(control.look(), args.target)
+    if row.guarded and not args.sure:
+        raise AppError("device_guarded", name=row.name)
+    if not _agree_to_cut("ask_cut", args, name=row.name):
+        return EXIT_ERROR
+    return _show_home(control.cut([row.device.key], args.length, sure=args.sure))
+
+
+def restore(args):
+    control = Control(Service(say))
+    if args.target == "all":
+        if household.cuts().line:
+            control.restore_line()
+        return _show_home(control.restore_all())
+    if args.target == "others":
+        return _show_home(control.restore_others())
+    return _show_home(control.restore([_find(control.look(), args.target).device.key]))
+
+
+def router_report(args):
+    print("\n".join(text(key, **params) for key, params in Control(Service(say)).report()))
+    return EXIT_OK
 
 
 def reboot(args):
@@ -241,6 +331,12 @@ COMMANDS = {
         ("--attempts", {"type": lambda v: config.parse("attempts", v)}), ("--wan", {}),
         ("--dry-run", {"action": "store_true"}), _YES, _JSON,
     )),
+    "devices": (devices, (_JSON,)),
+    "cut": (cut, (
+        ("target", {}), ("length", {"type": length}), ("--sure", {"action": "store_true"}), _YES,
+    )),
+    "restore": (restore, (("target", {}),)),
+    "router-report": (router_report, ()),
     "reboot": (reboot, (_YES,)),
     "watch": (watch, (("--stop", {"action": "store_true"}),)),
     "autostart": (autostart_, (("action", {"choices": ("on", "off", "status")}),)),

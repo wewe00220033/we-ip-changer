@@ -1,0 +1,125 @@
+"""Devices on the home network, and router rules that keep them offline for a while.
+
+A router rule lists the times when a device IS allowed online, and it repeats every week. The
+router follows it by itself, so a timed cut ends on time even when this computer is off. The
+rule has to be deleted within a week after that, or the same hours would be cut again.
+"""
+
+import re
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta
+
+MAX_CUT = timedelta(days=6)  # a rule only knows days of the week
+LAST_MINUTE = 23 * 60 + 59  # the latest time that fits in a rule
+ALL_DAY = 0, LAST_MINUTE
+# One minute at 4 am. Whether a day without any allowed time means "never" or "always" is up to
+# the router, so every day of a rule has a time, and the shortest one stands for "never".
+NEVER = 4 * 60, 4 * 60 + 1
+RANDOM_BIT = 0x02  # set in addresses that a device made up instead of the factory
+
+DEVICE, HOME = "dev", "home"
+_NAME = re.compile(rf"weip-({DEVICE}|{HOME})-(open|\d{{12}})")
+_STAMP = "%Y%m%d%H%M"
+
+
+def mac_key(mac):
+    """The same address in one spelling, or "" when it is not one."""
+    digits = re.sub(r"[\s:.-]", "", str(mac or "")).upper()
+    return ":".join(re.findall("..", digits)) if re.fullmatch(r"[0-9A-F]{12}", digits) else ""
+
+
+@dataclass(frozen=True)
+class Device:
+    mac: str  # as the router writes it
+    name: str
+    ip: str
+    active: bool
+    source: str  # "DHCP" or "Static"
+    lease: int  # seconds
+
+    @property
+    def key(self):
+        return mac_key(self.mac)
+
+    @property
+    def made_up_mac(self):
+        """Phones do this for privacy. Such an address can change, and a cut would not follow."""
+        return bool(int(self.key[:2], 16) & RANDOM_BIT)
+
+
+@dataclass(frozen=True)
+class Clock:
+    """The router's own time, which its rules follow."""
+
+    now: datetime
+    status: str
+
+    @property
+    def right(self):
+        """A router that has not reached a time server yet starts years in the past."""
+        return self.now.year >= 2026 and not re.match("unsync|error", self.status, re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class Rule:
+    """`week` has (first, last) allowed minute of the day from Monday to Sunday."""
+
+    id: str
+    name: str
+    macs: tuple
+    week: tuple
+    enabled: bool = True
+
+    @property
+    def keys(self):
+        return frozenset(map(mac_key, self.macs))
+
+    @property
+    def kind(self):
+        """DEVICE or HOME, and None for a rule that this program did not make."""
+        found = _NAME.fullmatch(self.name)
+        return found and found[1]
+
+    @property
+    def until(self):
+        """When it ends, on the router's clock. None for one that lasts until it is removed."""
+        found = _NAME.fullmatch(self.name)
+        return datetime.strptime(found[2], _STAMP) if found and found[2] != "open" else None
+
+    def ended(self, clock):
+        return bool(self.kind and self.until and clock.right and self.until <= clock.now)
+
+    def same_as(self, other):
+        return (self.name, self.keys, self.week, self.enabled) == (
+            other.name, other.keys, other.week, other.enabled,
+        )  # fmt: skip
+
+
+def end_of(now, length):
+    """The end of a cut in whole minutes, never earlier than asked and at most six days on."""
+    end = now + length
+    if end.second or end.microsecond:
+        end = end.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    if end.hour * 60 + end.minute == LAST_MINUTE:
+        end += timedelta(minutes=1)  # nothing would be left of that day to allow
+    latest = datetime.combine(now.date() + MAX_CUT, time(23, 58))
+    return min(end, latest)
+
+
+def week_until(now, end):
+    """Allowed times that keep a device offline from now until `end`, or always when it is None."""
+    if end is None:
+        return (NEVER,) * 7
+    week = [ALL_DAY] * 7
+    for days in range((end.date() - now.date()).days):
+        week[(now + timedelta(days=days)).weekday()] = NEVER
+    minute = end.hour * 60 + end.minute
+    if minute:
+        week[end.weekday()] = minute, LAST_MINUTE
+    return tuple(week)
+
+
+def cut_rule(kind, macs, now, end):
+    """Both programs, this one and the Android app, know their rules by these names."""
+    name = f"weip-{kind}-{end.strftime(_STAMP) if end else 'open'}"
+    return Rule("", name, tuple(macs), week_until(now, end))

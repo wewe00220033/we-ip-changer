@@ -1,12 +1,15 @@
-"""Background loop: notices IP changes, brings the internet back, changes the IP on schedule."""
+"""Background loop: notices IP changes, brings the internet back, changes the IP on schedule, and
+ends the cuts that have reached their time."""
 
 import logging
 import time
 
-from we_ip_changer import config, history, locks, paths, phone
+from we_ip_changer import config, history, household, locks, paths, phone
+from we_ip_changer.control import Control
 from we_ip_changer.errors import AppError, Cancelled
 
 STOP_CHECK_SECONDS = 2
+LINE_SETTLES_SECONDS = 90  # after a cut, before "online" means that it was undone
 log = logging.getLogger("we_ip_changer")
 
 
@@ -45,6 +48,7 @@ class Watcher:
         self.failures = 0
         self.last_ip = history.last_ip()
         self.last_heal = None
+        self.last_catch_up = None
         self.last_rotate = self.pace.now()
         self.start_change_done = False
         self.phone = phone.Host(emit=emit)
@@ -90,6 +94,7 @@ class Watcher:
                 self.settings = config.load()  # edits take effect without a restart
             except AppError as e:
                 self.emit("watch_problem", problem=e)  # keep the last good settings
+            self._end_cuts()
             self._round()
         except Cancelled:
             raise
@@ -99,11 +104,38 @@ class Watcher:
             log.exception("unexpected error in the watcher")
             self.emit("watch_problem", problem=repr(e))
 
+    def _cooling(self, last):
+        """Was this tried a short while ago? Every try is a login and maybe an interruption."""
+        return last is not None and self.pace.now() - last < self.settings.heal_cooldown_minutes * 60
+
+    def _end_cuts(self):
+        """A problem here must not keep the rest of the round from running."""
+        control = Control(self.service)
+        if control.is_due() and not self._cooling(self.last_catch_up):
+            self.last_catch_up = self.pace.now()
+            try:
+                control.catch_up()
+            except Cancelled:
+                raise
+            except AppError as e:
+                self.emit("watch_problem", problem=e)
+
+    def _cut_on_purpose(self, online):
+        """The user cut the line, so there is nothing to repair."""
+        line = household.cuts().line
+        if line and online and self.pace.clock() - line.since > LINE_SETTLES_SECONDS:
+            household.note_line(None)  # brought back from somewhere else
+            return False
+        return bool(line)
+
     def _round(self):
         s = self.settings
         found = self.service.public_ip(s, s.ip_sources[: s.ip_votes])
         if not found.ip:
             found = self.service.public_ip(s)
+        if self._cut_on_purpose(found.online):
+            self.failures = 0
+            return None
         if not found.online:
             return self._offline()
         if self.failures:
@@ -132,14 +164,11 @@ class Watcher:
             self.last_ip = ip
 
     def _offline(self):
-        s, now = self.settings, self.pace.now()
+        s = self.settings
         self.failures += 1
         if self.failures == 1:
             self.emit("watch_offline")
-        cooling = (
-            self.last_heal is not None and now - self.last_heal < s.heal_cooldown_minutes * 60
-        )
-        if s.heal and self.failures >= s.heal_after and not cooling:
-            self.last_heal = now
+        if s.heal and self.failures >= s.heal_after and not self._cooling(self.last_heal):
+            self.last_heal = self.pace.now()
             self.emit("watch_healing")
             self.service.heal()

@@ -1,0 +1,226 @@
+package weip.app
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Bundle
+import android.text.method.HideReturnsTransformationMethod
+import android.text.method.PasswordTransformationMethod
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.TextView
+import weip.HuaweiHG630
+
+class MainActivity : Activity() {
+    /** The dialog that is open, if any. */
+    var dialog: AlertDialog? = null
+        private set
+
+    private val settings by lazy { Settings(this) }
+
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(Settings(base).apply(base))
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        window.decorView.layoutDirection = resources.configuration.layoutDirection
+        setTitle(R.string.app_name)
+        setContentView(R.layout.main)
+        onClick(R.id.change) { Work.change(this) }
+        onClick(R.id.stop) { Work.stop() }
+        onClick(R.id.check) { Work.check(this) }
+        onClick(R.id.link) { openLink() }
+        onClick(R.id.history) { openHistory() }
+        onClick(R.id.settings) { openSettings() }
+        onClick(R.id.reboot) { askReboot() }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Work.onChange = ::draw
+        draw()
+    }
+
+    override fun onStop() {
+        Work.onChange = {}
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        dialog?.dismiss()
+        super.onDestroy()
+    }
+
+    private fun onClick(id: Int, action: () -> Unit) = findViewById<View>(id).setOnClickListener { action() }
+
+    private fun label(id: Int) = findViewById<TextView>(id)
+
+    private fun draw() {
+        val linked = Vault(this).linked
+        val result = Work.result
+        label(R.id.badge).run {
+            setText(if (linked) R.string.linked else R.string.not_linked_badge)
+            setTextColor(getColor(if (linked) R.color.good else R.color.warn))
+        }
+        label(R.id.ip_label).setText(if (result?.previous != null) R.string.new_ip else R.string.current_ip)
+        label(R.id.ip).text = result?.ip ?: "—"
+        label(R.id.previous).run {
+            text = result?.previous?.let { getString(R.string.previous_ip, isolated(it)) }
+            visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        }
+        label(R.id.headline).run {
+            text = when {
+                Work.busy -> getString(R.string.working)
+                result != null -> words(result.message)
+                else -> getString(if (linked) R.string.hint_ready else R.string.hint_link)
+            }
+            setTextColor(getColor(colour(if (Work.busy) null else result?.tone)))
+        }
+        label(R.id.lines).run {
+            text = Work.lines.joinToString("\n") { "• " + words(it) }
+            visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        }
+        findViewById<View>(R.id.progress).visibility = if (Work.busy) View.VISIBLE else View.INVISIBLE
+        findViewById<View>(R.id.stop).visibility = if (Work.stoppable) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.change).visibility = if (Work.stoppable) View.GONE else View.VISIBLE
+        for (id in listOf(R.id.change, R.id.check, R.id.reboot)) enable(id, linked && !Work.busy)
+        for (id in listOf(R.id.link, R.id.settings)) enable(id, !Work.busy)
+        window.run {
+            val stayOn = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            if (Work.busy) addFlags(stayOn) else clearFlags(stayOn)
+        }
+    }
+
+    private fun enable(id: Int, on: Boolean) = findViewById<View>(id).run {
+        isEnabled = on
+        alpha = if (on) 1f else 0.45f
+    }
+
+    private fun colour(tone: Tone?) = when (tone) {
+        Tone.GOOD -> R.color.good
+        Tone.WARN -> R.color.warn
+        Tone.BAD -> R.color.bad
+        Tone.PLAIN, null -> R.color.text
+    }
+
+    // --- dialogs -----------------------------------------------------------------------
+
+    private fun show(title: Int, build: AlertDialog.Builder.() -> Unit): AlertDialog {
+        dialog?.dismiss()
+        return AlertDialog.Builder(this).setTitle(title).apply(build).create().also {
+            it.window!!.decorView.layoutDirection = resources.configuration.layoutDirection
+            it.show()
+            dialog = it
+        }
+    }
+
+    private fun openLink() {
+        val form = layoutInflater.inflate(R.layout.link, null)
+        val host = form.findViewById<EditText>(R.id.host)
+        val user = form.findViewById<EditText>(R.id.user)
+        val password = form.findViewById<EditText>(R.id.password)
+        host.setText(HuaweiHG630.DEFAULT_HOST)
+        user.setText(HuaweiHG630.DEFAULT_USER)
+        form.findViewById<Button>(R.id.paste).setOnClickListener {
+            val copied = getSystemService(ClipboardManager::class.java).primaryClip
+            val text = copied?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)
+            val clean = cleaned(text.toString().takeIf { text != null }.orEmpty())
+            if (clean.isEmpty()) password.error = getString(R.string.nothing_to_paste) else password.setText(clean)
+            password.setSelection(password.length())
+        }
+        form.findViewById<CheckBox>(R.id.show).setOnCheckedChangeListener { _, on ->
+            password.transformationMethod =
+                if (on) HideReturnsTransformationMethod.getInstance() else PasswordTransformationMethod.getInstance()
+            password.setSelection(password.length())
+        }
+        val box = show(R.string.link) {
+            setView(form)
+            setPositiveButton(R.string.save, null)
+            setNegativeButton(R.string.close, null)
+        }
+        // Set here and not above, so that the dialog stays open when something is missing.
+        box.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (password.length() == 0) {
+                password.error = getString(R.string.password_empty)
+            } else {
+                box.dismiss()
+                Work.link(this, cleaned(host.text.toString()), cleaned(user.text.toString()), password.text.toString())
+            }
+        }
+    }
+
+    /** Copied text often brings spaces, line breaks or invisible signs that no password has. */
+    private fun cleaned(text: String) = text
+        .filterNot { it.category == CharCategory.FORMAT || it.category == CharCategory.CONTROL }.trim()
+
+    private fun openHistory() {
+        val events = History(this).read().joinToString("\n\n") {
+            val what = getString(if (it.changed) R.string.event_changed else R.string.event_unchanged)
+            "${isolated(it.time)}\n$what\n" + if (it.changed) isolated("${it.before} → ${it.after}") else isolated(it.before)
+        }
+        show(R.string.history) {
+            setMessage(events.ifEmpty { getString(R.string.history_empty) })
+            setPositiveButton(R.string.close, null)
+        }
+    }
+
+    private fun askReboot() {
+        show(R.string.reboot) {
+            setMessage(R.string.ask_reboot)
+            setPositiveButton(R.string.reboot) { _, _ -> Work.reboot(this@MainActivity) }
+            setNegativeButton(R.string.close, null)
+        }
+    }
+
+    private fun openSettings() {
+        val pages = mutableListOf(
+            getString(R.string.language, Settings.LANGUAGES[settings.language]) to {
+                val tags = Settings.LANGUAGES.keys.toList()
+                choose(R.string.language_title, Settings.LANGUAGES.values.toList(), tags.indexOf(settings.language)) {
+                    settings.language = tags[it]
+                }
+            },
+            getString(R.string.text_size, isolated("${settings.textSize}%")) to {
+                val sizes = Settings.TEXT_SIZES
+                choose(R.string.text_size_title, sizes.map { "$it%" }, sizes.indexOf(settings.textSize)) {
+                    settings.textSize = sizes[it]
+                }
+            },
+            getString(R.string.attempts, settings.attempts.toString()) to {
+                val numbers = Settings.ATTEMPTS
+                choose(R.string.attempts_title, numbers.map { "$it" }, numbers.indexOf(settings.attempts)) {
+                    settings.attempts = numbers[it]
+                }
+            },
+        )
+        if (Vault(this).linked) pages += getString(R.string.forget) to { askForget() }
+        show(R.string.settings) {
+            setItems(pages.map { it.first }.toTypedArray()) { _, chosen -> pages[chosen].second() }
+            setPositiveButton(R.string.close, null)
+        }
+    }
+
+    private fun choose(title: Int, names: List<String>, now: Int, save: (Int) -> Unit) {
+        show(title) {
+            setSingleChoiceItems(names.toTypedArray(), now) { box, chosen ->
+                save(chosen)
+                box.dismiss()
+                recreate()
+            }
+        }
+    }
+
+    private fun askForget() {
+        show(R.string.forget) {
+            setMessage(R.string.ask_forget)
+            setPositiveButton(R.string.forget) { _, _ ->
+                Vault(this@MainActivity).forget()
+                draw()
+            }
+            setNegativeButton(R.string.close, null)
+        }
+    }
+}

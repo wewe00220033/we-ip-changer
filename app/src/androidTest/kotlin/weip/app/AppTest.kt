@@ -1,0 +1,227 @@
+package weip.app
+
+import android.app.AlertDialog
+import android.content.Intent
+import android.os.ParcelFileDescriptor
+import android.view.View
+import android.widget.EditText
+import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.net.HttpURLConnection
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import weip.AppError
+import weip.FakeRouter
+import weip.Login
+import weip.PublicIp
+import weip.PublicLookup
+import weip.Text
+
+/** The whole app on a real Android system, against a pretend router inside the same phone. The
+ * encryption of the connection and of the password is Android's own. */
+@RunWith(AndroidJUnit4::class)
+class AppTest {
+    private val tests = InstrumentationRegistry.getInstrumentation()
+    private val context = tests.targetContext
+    private val router = FakeRouter()
+    private val vault = Vault(context)
+    private val realConnect = Work.connect
+
+    @Before fun prepare() {
+        vault.forget()
+        router.ip = "203.0.113.10" // an address reserved for examples
+        router.nextIps += "203.0.113.77"
+        Work.connect = { Line({ it.openConnection() as HttpURLConnection }, { PublicIp(router.ip, true) }) }
+        shell("mkdir -p /sdcard/weip")
+    }
+
+    @After fun close() {
+        Work.connect = realConnect
+        vault.forget()
+        router.close()
+    }
+
+    // --- helpers -----------------------------------------------------------------------
+
+    private fun shell(command: String) {
+        val out = tests.uiAutomation.executeShellCommand(command)
+        ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes() } // until it has ended
+    }
+
+    private fun picture(name: String) {
+        Thread.sleep(700) // let the drawing finish
+        shell("screencap -p /sdcard/weip/$name.png")
+    }
+
+    private fun open(language: String): MainActivity {
+        Settings(context).language = language
+        val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return tests.startActivitySync(intent) as MainActivity
+    }
+
+    private fun <T> onScreen(action: () -> T): T {
+        var found: T? = null
+        tests.runOnMainSync { found = action() }
+        tests.waitForIdleSync()
+        @Suppress("UNCHECKED_CAST")
+        return found as T
+    }
+
+    private fun MainActivity.press(id: Int) {
+        val pressed = onScreen { findViewById<View>(id).let { it.isEnabled && it.isShown && it.performClick() } }
+        assertTrue(resources.getResourceEntryName(id), pressed)
+    }
+
+    private fun MainActivity.read(id: Int) = onScreen { findViewById<TextView>(id).text.toString() }
+
+    private fun finish() {
+        val end = System.currentTimeMillis() + 60_000
+        while (onScreen { Work.busy }) {
+            assertTrue("the job is stuck", System.currentTimeMillis() < end)
+            Thread.sleep(100)
+        }
+    }
+
+    private fun MainActivity.link(password: String) {
+        press(R.id.link)
+        onScreen {
+            dialog!!.findViewById<EditText>(R.id.host).setText(router.host)
+            dialog!!.findViewById<EditText>(R.id.password).setText(password)
+            dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        }
+        finish()
+    }
+
+    // --- the app -----------------------------------------------------------------------
+
+    private fun tour(language: String) {
+        val app = open(language)
+        assertFalse(onScreen { app.findViewById<View>(R.id.change).isEnabled })
+        picture("$language-1-start")
+        app.press(R.id.link)
+        picture("$language-2-link")
+        app.link(FakeRouter.PASSWORD)
+        assertEquals(app.getString(R.string.linked), app.read(R.id.badge))
+        app.press(R.id.check)
+        finish()
+        assertEquals("203.0.113.10", app.read(R.id.ip))
+        picture("$language-3-checked")
+        app.press(R.id.change)
+        Thread.sleep(1500)
+        assertTrue(onScreen { app.findViewById<View>(R.id.stop).isShown })
+        picture("$language-4-changing")
+        finish()
+        assertEquals("203.0.113.77", app.read(R.id.ip))
+        picture("$language-5-changed")
+        app.press(R.id.settings)
+        picture("$language-6-settings")
+        app.press(R.id.history)
+        picture("$language-7-history")
+        assertEquals("203.0.113.77", History(context).read().first().after)
+        assertNull("logged out", router.session)
+        assertEquals(1, router.resets)
+        assertEquals(0, router.count(FakeRouter.REBOOT))
+        onScreen { app.finish() }
+    }
+
+    @Test fun arabic() = tour("ar")
+
+    @Test fun english() = tour("en")
+
+    @Test fun biggestText() {
+        val settings = Settings(context)
+        settings.textSize = Settings.TEXT_SIZES.last()
+        try {
+            val app = open("ar")
+            picture("ar-8-biggest")
+            app.press(R.id.link)
+            picture("ar-9-biggest-link")
+            onScreen { app.finish() }
+        } finally {
+            settings.textSize = 100
+        }
+    }
+
+    @Test fun wrongPasswordIsTriedOnce() {
+        val app = open("en")
+        app.link("wrong")
+        assertEquals(1, router.failures)
+        assertFalse(vault.linked)
+        assertEquals(app.getString(R.string.login_wrong), app.read(R.id.headline))
+        onScreen { app.finish() }
+    }
+
+    @Test fun stopEndsTheChange() {
+        router.pollsWhenDown = 1000
+        val app = open("en")
+        app.link(FakeRouter.PASSWORD)
+        app.press(R.id.change)
+        Thread.sleep(2000)
+        app.press(R.id.stop)
+        finish()
+        assertEquals(app.getString(R.string.cancelled), app.read(R.id.headline))
+        assertNull(router.session)
+        onScreen { app.finish() }
+    }
+
+    @Test fun restartNeedsAnAnswer() {
+        val app = open("en")
+        app.link(FakeRouter.PASSWORD)
+        app.press(R.id.reboot)
+        assertEquals(0, router.count(FakeRouter.REBOOT))
+        onScreen { app.dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
+        finish()
+        assertEquals(1, router.count(FakeRouter.REBOOT))
+        onScreen { app.finish() }
+    }
+
+    // --- the password ------------------------------------------------------------------
+
+    private val secret = "sécret-ش-1"
+
+    private fun files() = context.dataDir.walk().filter { it.isFile }.toList()
+
+    @Test fun passwordIsOnlyKeptEncrypted() {
+        vault.save(Login("192.168.1.1", "admin", secret, "ab"))
+        assertEquals(secret, Vault(context).load()!!.password)
+        for (file in files()) {
+            assertFalse(file.name, String(file.readBytes(), Charsets.UTF_8).contains("cret-"))
+        }
+        vault.forget()
+        assertNull(vault.load())
+    }
+
+    @Test fun damagedOrMovedFileIsRefused() {
+        val file = File(context.filesDir, "login.bin")
+        vault.save(Login("192.168.1.1", "admin", secret, "ab"))
+        val good = file.readBytes()
+        file.writeBytes(good.also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() })
+        assertEquals(Text.SAVED_UNREADABLE, assertThrows(AppError::class.java) { vault.load() }.problem.text)
+        vault.save(Login("192.168.1.1", "admin", secret, "ab")) // makes a new key
+        file.writeBytes(good)
+        assertEquals(Text.SAVED_UNREADABLE, assertThrows(AppError::class.java) { vault.load() }.problem.text)
+    }
+
+    // --- the real network --------------------------------------------------------------
+
+    @Test fun publicAddressIsFoundOverWifi() {
+        val wifi = try {
+            WifiNet(context)
+        } catch (e: AppError) {
+            null
+        }
+        assumeTrue("no Wi-Fi on this system", wifi != null)
+        wifi!!.use { assertNotNull(PublicLookup(fetch = PublicLookup.fetcher(it)).ask().ip) }
+    }
+}

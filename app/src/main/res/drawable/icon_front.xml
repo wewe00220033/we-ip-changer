@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Two arrows that follow each other in a circle: a connection that starts again. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M35.9,45.5 A20,20 0 0 1 70,42" android:strokeColor="#2dd4ee" android:strokeWidth="6" android:strokeLineCap="round" />
+    <path android:pathData="M76,50 L76.4,37.2 L63.6,46.8 Z" android:fillColor="#2dd4ee" />
+    <path android:pathData="M72.1,62.5 A20,20 0 0 1 38,66" android:strokeColor="#34d399" android:strokeWidth="6" android:strokeLineCap="round" />
+    <path android:pathData="M32,58 L31.6,70.8 L44.4,61.2 Z" android:fillColor="#34d399" />
+</vector>

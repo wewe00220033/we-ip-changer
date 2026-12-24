@@ -3,5 +3,6 @@
 **English:** download `we-ip-changer.apk` on the phone, open it, connect to your home Wi-Fi and tap **Link router**. Details are in the [README](https://github.com/wewe00220033/we-ip-changer/blob/android/README.en.md).
 
 - For the Huawei HG630 V2 on a WE line. Needs Android 8 or later.
-- Tested on Android 8 and Android 15 in an emulator with a pretend router, not yet on a real phone with a real router.
+- Every release is tested on Android 8 and Android 15 in an emulator with a pretend router. 0.1.1 also changed the IP on a real phone with a real router; the README says what was tried since.
+- From 0.1.2 on, the app finds and installs new versions itself, after asking.
 - From 0.1.1 on, signed with a permanent key, so updates install over the older copy. Remove 0.1.0 first: it had a temporary key.

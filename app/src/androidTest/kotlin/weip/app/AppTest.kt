@@ -2,6 +2,8 @@ package weip.app
 
 import android.app.AlertDialog
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.ParcelFileDescriptor
 import android.view.View
 import android.widget.Button
@@ -11,6 +13,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.URL
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +28,7 @@ import org.junit.runner.RunWith
 import weip.AppError
 import weip.FakeRouter
 import weip.Login
+import weip.Net
 import weip.PublicIp
 import weip.PublicLookup
 import weip.Text
@@ -58,9 +62,9 @@ class AppTest {
 
     // --- helpers -----------------------------------------------------------------------
 
-    private fun shell(command: String) {
+    private fun shell(command: String): String {
         val out = tests.uiAutomation.executeShellCommand(command)
-        ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes() } // until it has ended
+        return ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes() }.toString(Charsets.UTF_8)
     }
 
     private fun picture(name: String) {
@@ -197,6 +201,24 @@ class AppTest {
         onScreen { app.finish() }
     }
 
+    @Test fun changeGoesOnBehindAnotherApp() {
+        router.pollsWhenDown = 5
+        val app = open("en")
+        app.link()
+        app.press(R.id.change)
+        Thread.sleep(1500)
+        shell("input keyevent KEYCODE_HOME")
+        Thread.sleep(1500)
+        assertTrue(onScreen { Work.busy })
+        // This is what keeps Android from freezing the app or cutting its network.
+        assertTrue("isForeground=true" in shell("dumpsys activity services ${context.packageName}"))
+        waitForWork()
+        assertEquals("203.0.113.77", onScreen { Work.result!!.ip })
+        assertNull(router.session)
+        assertFalse("isForeground=true" in shell("dumpsys activity services ${context.packageName}"))
+        onScreen { app.finish() }
+    }
+
     @Test fun restartNeedsAnAnswer() {
         val app = open("en")
         app.link()
@@ -237,6 +259,31 @@ class AppTest {
 
     // --- the real network --------------------------------------------------------------
 
+    /** Has Android test its Wi-Fi again, with its own code and not the app's. */
+    @Suppress("DEPRECATION")
+    private fun androidsOwnCheck(): String {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        fun wifi() = manager.allNetworks.firstOrNull {
+            manager.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+        wifi()?.let { manager.reportNetworkConnectivity(it, false) }
+        Thread.sleep(20_000)
+        val now = wifi() ?: return "no Wi-Fi, works=false"
+        val works = manager.getNetworkCapabilities(now)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return "name servers=${manager.getLinkProperties(now)?.dnsServers?.size} default=${manager.activeNetwork == now} works=$works"
+    }
+
+    private fun answer(net: Net, url: String) = try {
+        net.open(URL(url)).run {
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            inputStream.use { it.readBytes() }
+        }
+        "ok"
+    } catch (e: Exception) {
+        generateSequence<Throwable>(e) { it.cause }.joinToString(" < ") { "${it.javaClass.simpleName}: ${it.message}" }
+    }
+
     @Test fun publicAddressIsFoundOverWifi() {
         val wifi = try {
             WifiNet(context)
@@ -244,17 +291,16 @@ class AppTest {
             null
         }
         assumeTrue("no Wi-Fi on this system", wifi != null)
-        wifi!!.use { net ->
-            // The only test that needs the real internet, so one bad moment there is not a failure.
+        wifi!!.use { tied ->
             val tries = (1..4).map { number ->
                 if (number > 1) Thread.sleep(8_000)
-                val fetch = PublicLookup.fetcher(net)
-                val answered = java.util.Collections.synchronizedList(mutableListOf<String>())
-                val found = PublicLookup(fetch = { url -> fetch(url)?.also { answered += url } }).ask()
-                if (found.ip != null) return
-                "answered: $answered"
+                if (PublicLookup(fetch = PublicLookup.fetcher(tied)).ask().ip != null) return
+                "with a name: ${answer(tied, PublicLookup.SOURCES.first())}, without: ${answer(tied, "https://1.1.1.1/cdn-cgi/trace")}"
             }
-            fail(tries.joinToString("\n"))
+            // The emulator's Wi-Fi is sometimes broken. Android's own check of it decides whose fault this is.
+            val android = androidsOwnCheck()
+            assumeTrue("Wi-Fi is broken here: $android $tries", "works=true" in android)
+            fail("Wi-Fi works, but not for the app: $android $tries")
         }
     }
 }

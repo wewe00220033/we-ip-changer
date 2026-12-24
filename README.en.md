@@ -29,7 +29,7 @@ You need [Python](https://www.python.org/downloads/) 3.10 or newer. There are no
 
 The phone must be on the same Wi-Fi and the computer must be on. To have the page back after a restart, start the watcher with Windows.
 
-**Computer switched off?** There is a [separate Android app](https://github.com/wewe00220033/we-ip-changer/tree/android) that talks to the router directly. This is its first release, not yet tried on a real phone.
+**Computer switched off?** There is a [separate Android app](https://github.com/wewe00220033/we-ip-changer/tree/android) that talks to the router directly. Release `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and succeeded on the first attempt.
 
 ## Other systems
 

@@ -86,6 +86,9 @@ class Updates(private val net: Net, private val project: String = PROJECT) {
 
     companion object {
         const val PROJECT = "wewe00220033/we-ip-changer"
+
+        /** Where the code of this app can be read and improved. */
+        const val PAGE = "https://github.com/$PROJECT/tree/android"
         const val TAG = "android-v"
         const val FILE = "we-ip-changer.apk"
         private const val LIST_LIMIT = 4 * 1024 * 1024

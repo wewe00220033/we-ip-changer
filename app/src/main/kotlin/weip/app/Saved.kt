@@ -6,6 +6,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import weip.Limits
 import weip.Outcome
 import weip.isNewer
 
@@ -22,8 +23,13 @@ class Settings(context: Context) {
         set(value) = store.edit().putInt("text_size", value).apply()
 
     var attempts: Int
-        get() = store.getInt("attempts", ATTEMPTS.last()).coerceIn(ATTEMPTS.first(), ATTEMPTS.last())
+        get() = store.getInt("attempts", Limits().attempts).coerceIn(ATTEMPTS.first(), ATTEMPTS.last())
         set(value) = store.edit().putInt("attempts", value).apply()
+
+    /** Whether a change of the IP, which cuts the internet for everyone, waits for a yes. */
+    var askChange: Boolean
+        get() = store.getBoolean("ask_change", true)
+        set(value) = store.edit().putBoolean("ask_change", value).apply()
 
     /** Whether the user was already asked to allow notifications. Once is enough. */
     var askedNotices: Boolean
@@ -49,8 +55,8 @@ class Settings(context: Context) {
 
     companion object {
         val LANGUAGES = mapOf("ar" to "العربية", "en" to "English")
-        val TEXT_SIZES = listOf(85, 100, 115, 130, 150)
-        val ATTEMPTS = listOf(1, 2, 3)
+        val TEXT_SIZES = listOf(50, 55, 65, 75, 85, 100, 115, 130, 150)
+        val ATTEMPTS = listOf(1, 2, 3, 5, 8, 10) // not endless: the provider sees every reconnection
         private const val DAY = 24 * 60 * 60 * 1000L
     }
 }

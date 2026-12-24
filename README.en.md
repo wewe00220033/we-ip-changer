@@ -29,8 +29,9 @@ From 0.1.1 on, releases are signed with a permanent key and install over the old
 - It tells you about CGNAT, and when WE gives the same IP again.
 - If you open another app in the middle, it finishes and logs out of the router.
 - If you are in another app and allowed notifications, one tells you the result.
-- **Quick settings button:** pull down the notifications, edit the buttons and add **Change IP**. One tap opens the app and starts a change at once.
-- **Copy IP** is under the address. **Clear history** is in the history, and asks first.
+- **Quick settings button:** pull down the notifications, edit the buttons and add **Change IP**. A tap opens the app, which asks and then starts the change. To skip the question: **Settings**, then **Ask before changing the IP**.
+- **Copy IP** is under the address; **Copy** and **Clear history** are in the history. **Copy the steps** is under the last job, to send it when something goes wrong. These copies contain your IP.
+- Text size from 50% to 150%, and 1 to 10 attempts for a change (3 unless you choose). The link to the code: **Settings**, then **About and GitHub**.
 - **Restart router** is a separate button that asks first. The app never restarts the router by itself.
 
 ## Security

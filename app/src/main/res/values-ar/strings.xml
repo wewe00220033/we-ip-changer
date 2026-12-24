@@ -103,4 +103,15 @@
     <string name="clear_history">مسح السجل</string>
     <string name="ask_clear_history">كل أحداث السجل هتتمسح ومش هترجع.</string>
     <string name="notices_results">نتيجة العملية</string>
+    <string name="cancel">إلغاء</string>
+    <string name="ask_change">النت هيقطع لحظات عن البيت كله. نغيّر الـ IP دلوقتي؟</string>
+    <string name="ask_first">اسأل قبل تغيير الـ IP: %1$s</string>
+    <string name="yes">أيوه</string>
+    <string name="no">لأ</string>
+    <string name="about">عن التطبيق وGitHub</string>
+    <string name="about_text">الإصدار %1$s\n\nالكود والإصدارات الجديدة وإزاي تطوّر التطبيق:\n%2$s</string>
+    <string name="open">فتح</string>
+    <string name="copy_link">نسخ الرابط</string>
+    <string name="copy_history">نسخ</string>
+    <string name="copy_lines">نسخ الخطوات</string>
 </resources>

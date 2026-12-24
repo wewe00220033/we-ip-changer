@@ -13,6 +13,9 @@
     <color name="stop">#b91c1c</color>
     <color name="plain">#2b3a55</color>
 
+    <dimen name="gap">8dp</dimen>
+    <dimen name="touch">48dp</dimen>
+
     <style name="App" parent="android:Theme.Material.NoActionBar">
         <item name="android:colorAccent">@color/title</item>
         <item name="android:colorPrimary">@color/back</item>

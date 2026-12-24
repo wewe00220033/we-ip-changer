@@ -103,4 +103,15 @@
     <string name="clear_history">Clear history</string>
     <string name="ask_clear_history">Every event in the history will be deleted for good.</string>
     <string name="notices_results">Results</string>
+    <string name="cancel">Cancel</string>
+    <string name="ask_change">This cuts the internet for a moment for the whole home. Change the IP now?</string>
+    <string name="ask_first">Ask before changing the IP: %1$s</string>
+    <string name="yes">Yes</string>
+    <string name="no">No</string>
+    <string name="about">About and GitHub</string>
+    <string name="about_text">Version %1$s\n\nThe code, new versions and how to improve the app:\n%2$s</string>
+    <string name="open">Open</string>
+    <string name="copy_link">Copy link</string>
+    <string name="copy_history">Copy</string>
+    <string name="copy_lines">Copy the steps</string>
 </resources>

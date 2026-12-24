@@ -64,7 +64,7 @@ class AppTest {
         Work.connect = { Line({ it.openConnection() as HttpURLConnection }, { PublicIp(router.ip, true) }) }
         shell("mkdir -p /sdcard/weip")
         if (Build.VERSION.SDK_INT >= 33) shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
-        Settings(context).run { askedNotices = true; found(null) } // so nothing looks for updates by itself
+        Settings(context).run { askedNotices = true; askChange = true; found(null) } // so nothing looks for updates by itself
         History(context).clear()
         onScreen { Work.clear() }
     }
@@ -112,17 +112,56 @@ class AppTest {
 
     /** A press from code also works on a button that nobody could see or read. */
     private fun MainActivity.checkButtons() = onScreen {
-        val density = resources.displayMetrics.density
         for (id in listOf(
             R.id.update, R.id.copy, R.id.change, R.id.stop, R.id.check, R.id.link, R.id.settings, R.id.history, R.id.reboot,
+            R.id.copy_lines,
         )) {
             val button = findViewById<Button>(id)
             if (button.visibility != View.VISIBLE) continue
-            val name = resources.getResourceEntryName(id)
-            assertTrue("$name is ${button.width}x${button.height}", button.height >= 48 * density && button.width >= 48 * density)
-            val needed = button.layout.height + button.compoundPaddingTop + button.compoundPaddingBottom
-            assertTrue("the text of $name is cut", needed <= button.height)
+            check(button)
         }
+    }
+
+    private fun check(button: Button) {
+        val density = button.resources.displayMetrics.density
+        assertTrue("${button.text} is ${button.width}x${button.height}", button.height >= 48 * density && button.width >= 48 * density)
+        val needed = button.layout.height + button.compoundPaddingTop + button.compoundPaddingBottom
+        assertTrue("${button.text} is cut", needed <= button.height)
+    }
+
+    /** The buttons of the open question: its colour, and whether both can be read and touched. */
+    private fun MainActivity.checkQuestion(colour: Int) = onScreen {
+        val (yes, no) = listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE).map { dialog!!.getButton(it) }
+        listOf(yes, no).forEach(::check)
+        assertEquals(getColor(colour), yes.backgroundTintList!!.defaultColor)
+        assertEquals(getColor(R.color.plain), no.backgroundTintList!!.defaultColor)
+        assertEquals(getString(R.string.cancel), no.text.toString())
+    }
+
+    private fun MainActivity.answer(button: Int) {
+        assertTrue(onScreen { dialog!!.isShowing && dialog!!.getButton(button).performClick() })
+    }
+
+    private fun MainActivity.change() {
+        press(R.id.change)
+        answer(AlertDialog.BUTTON_POSITIVE)
+    }
+
+    private fun copied(): String {
+        val end = System.currentTimeMillis() + 5_000 // Android only shows it to the window in front
+        while (true) {
+            val clip = onScreen { context.getSystemService(ClipboardManager::class.java).primaryClip }
+            if (clip != null) return clip.getItemAt(0).text.toString()
+            assertTrue("nothing was copied", System.currentTimeMillis() < end)
+            Thread.sleep(200)
+        }
+    }
+
+    /** Presses the line of the open list that has this text. */
+    private fun MainActivity.choose(line: String) = onScreen {
+        val list = dialog!!.listView
+        val place = (0 until list.count).first { list.getItemAtPosition(it).toString() == line }
+        list.performItemClick(list, place, place.toLong())
     }
 
     private fun waitForWork() {
@@ -162,6 +201,9 @@ class AppTest {
         app.checkButtons()
         picture("$language-3-checked")
         app.press(R.id.change)
+        app.checkQuestion(R.color.main)
+        picture("$language-ask")
+        app.answer(AlertDialog.BUTTON_POSITIVE)
         Thread.sleep(1500)
         assertTrue(onScreen { app.findViewById<View>(R.id.stop).isShown })
         app.checkButtons()
@@ -174,6 +216,9 @@ class AppTest {
         app.press(R.id.history)
         picture("$language-7-history")
         assertEquals("203.0.113.77", History(context).read().first().after)
+        app.press(R.id.settings)
+        app.choose(app.getString(R.string.about))
+        picture("$language-about")
         assertNull("logged out", router.session)
         assertEquals(1, router.resets)
         assertEquals(0, router.count(FakeRouter.REBOOT))
@@ -184,19 +229,76 @@ class AppTest {
 
     @Test fun english() = tour("en")
 
-    @Test fun biggestText() {
+    private fun textOf(size: Int, name: String) {
         val settings = Settings(context)
-        settings.textSize = Settings.TEXT_SIZES.last()
+        settings.textSize = size
         try {
             val app = open("ar")
             app.checkButtons()
-            picture("ar-8-biggest")
+            picture(name)
             app.press(R.id.link)
-            picture("ar-9-biggest-link")
+            picture("$name-link")
+            app.link()
+            app.press(R.id.check)
+            waitForWork()
+            app.checkButtons()
+            app.press(R.id.reboot)
+            app.checkQuestion(R.color.stop)
+            picture("$name-ask")
             onScreen { app.finish() }
         } finally {
             settings.textSize = 100
         }
+    }
+
+    @Test fun biggestText() = textOf(Settings.TEXT_SIZES.last(), "ar-8-biggest")
+
+    @Test fun smallestText() = textOf(Settings.TEXT_SIZES.first(), "ar-9-smallest")
+
+    @Test fun changeNeedsAnAnswerUnlessTurnedOff() {
+        val app = open("en")
+        app.link()
+        app.press(R.id.change)
+        app.answer(AlertDialog.BUTTON_NEGATIVE)
+        assertFalse(onScreen { Work.busy })
+        assertEquals(0, router.resets)
+        app.press(R.id.settings)
+        app.choose(app.getString(R.string.ask_first, app.getString(R.string.yes)))
+        assertFalse(Settings(context).askChange)
+        onScreen { app.dialog!!.dismiss() }
+        app.press(R.id.change)
+        waitForWork()
+        assertEquals(1, router.resets)
+        onScreen { app.finish() }
+    }
+
+    /** More choices must not mean more attempts for someone who never chose. */
+    @Test fun threeAttemptsUnlessChosen() {
+        context.getSharedPreferences("settings", 0).edit().remove("attempts").commit()
+        assertEquals(3, Settings(context).attempts)
+        Settings(context).attempts = 10
+        assertEquals(10, Settings(context).attempts)
+        context.getSharedPreferences("settings", 0).edit().remove("attempts").commit()
+    }
+
+    @Test fun stepsHistoryAndLinkAreCopied() {
+        val app = open("en")
+        app.link()
+        app.change()
+        assertFalse(onScreen { app.findViewById<View>(R.id.copy_lines).isShown })
+        waitForWork()
+        app.press(R.id.copy_lines)
+        val steps = copied()
+        assertTrue(steps, BuildConfig.VERSION_NAME in steps && app.read(R.id.headline) in steps && app.read(R.id.lines) in steps)
+        assertFalse(FakeRouter.PASSWORD in steps)
+        app.press(R.id.history)
+        app.answer(AlertDialog.BUTTON_NEGATIVE)
+        assertTrue(copied(), "203.0.113.10 → 203.0.113.77" in copied())
+        app.press(R.id.settings)
+        app.choose(app.getString(R.string.about))
+        app.answer(AlertDialog.BUTTON_NEUTRAL)
+        assertEquals("https://github.com/wewe00220033/we-ip-changer/tree/android", copied())
+        onScreen { app.finish() }
     }
 
     @Test fun wrongPasswordIsTriedOnce() {
@@ -211,7 +313,7 @@ class AppTest {
         router.pollsWhenDown = 1000
         val app = open("en")
         app.link()
-        app.press(R.id.change)
+        app.change()
         Thread.sleep(2000)
         assertTrue("${app.read(R.id.headline)} ${router.problems}", onScreen { Work.stoppable })
         app.press(R.id.stop)
@@ -225,7 +327,7 @@ class AppTest {
         router.pollsWhenDown = 5
         val app = open("en")
         app.link()
-        app.press(R.id.change)
+        app.change()
         Thread.sleep(1500)
         shell("input keyevent KEYCODE_HOME")
         Thread.sleep(1500)
@@ -259,15 +361,14 @@ class AppTest {
         app.press(R.id.check)
         waitForWork()
         app.press(R.id.copy)
-        val clip = onScreen { app.getSystemService(ClipboardManager::class.java).primaryClip }
-        assertEquals("203.0.113.10", clip!!.getItemAt(0).text.toString())
+        assertEquals("203.0.113.10", copied())
         onScreen { app.finish() }
     }
 
     @Test fun historyIsClearedAfterAnAnswer() {
         val app = open("en")
         app.link()
-        app.press(R.id.change)
+        app.change()
         waitForWork()
         app.press(R.id.history)
         onScreen { app.dialog!!.getButton(AlertDialog.BUTTON_NEUTRAL).performClick() }
@@ -292,6 +393,8 @@ class AppTest {
             val app = opened.waitForActivityWithTimeout(15_000)
             assertTrue("the button did not open the app", app != null)
             Thread.sleep(1_000)
+            assertEquals("a tap by mistake changes nothing", 0, router.resets)
+            (app as MainActivity).answer(AlertDialog.BUTTON_POSITIVE)
             waitForWork()
             onScreen { app.finish() } // or the next test would find it open and wait for ever
             assertEquals(1, router.resets)

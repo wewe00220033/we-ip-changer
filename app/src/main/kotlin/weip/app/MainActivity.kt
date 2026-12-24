@@ -3,15 +3,19 @@ package weip.app
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.method.HideReturnsTransformationMethod
 import android.text.method.PasswordTransformationMethod
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
@@ -19,6 +23,7 @@ import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import weip.ROUTERS
+import weip.Updates
 
 class MainActivity : Activity() {
     /** The dialog that is open, if any. */
@@ -34,7 +39,7 @@ class MainActivity : Activity() {
         window.decorView.layoutDirection = resources.configuration.layoutDirection
         setTitle(R.string.app_name)
         setContentView(R.layout.main)
-        onClick(R.id.change) { change() }
+        onClick(R.id.change) { askChange() }
         onClick(R.id.copy) { copyIp() }
         onClick(R.id.update) { Work.update(this) }
         onClick(R.id.stop) { Work.stop() }
@@ -43,6 +48,7 @@ class MainActivity : Activity() {
         onClick(R.id.history) { openHistory() }
         onClick(R.id.settings) { openSettings() }
         onClick(R.id.reboot) { askReboot() }
+        onClick(R.id.copy_lines) { copyLines() }
     }
 
     override fun onStart() {
@@ -55,7 +61,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (ChangeTile.take() && Vault(this).linked) change()
+        if (ChangeTile.take() && Vault(this).linked && !Work.busy) askChange()
     }
 
     override fun onStop() {
@@ -81,9 +87,16 @@ class MainActivity : Activity() {
         Work.change(this)
     }
 
-    private fun copyIp() {
-        val ip = Work.result?.ip ?: return
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("IP", ip))
+    private fun copyIp() = copy(Work.result?.ip ?: return)
+
+    /** The last job as it is on the screen, to send to someone who can help. */
+    private fun copyLines() = copy(
+        listOf("${getString(R.string.app_name)} ${BuildConfig.VERSION_NAME}", label(R.id.headline).text, label(R.id.lines).text)
+            .joinToString("\n"),
+    )
+
+    private fun copy(text: String) {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, text))
         // From Android 13 on, the system shows what was copied.
         if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
     }
@@ -119,6 +132,7 @@ class MainActivity : Activity() {
             text = Work.lines.joinToString("\n") { "• " + words(it) }
             visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
         }
+        findViewById<View>(R.id.copy_lines).visibility = if (Work.lines.isEmpty() || Work.busy) View.GONE else View.VISIBLE
         findViewById<View>(R.id.progress).visibility = if (Work.busy) View.VISIBLE else View.INVISIBLE
         findViewById<View>(R.id.stop).visibility = if (Work.stoppable) View.VISIBLE else View.GONE
         findViewById<View>(R.id.change).visibility = if (Work.stoppable) View.GONE else View.VISIBLE
@@ -151,6 +165,32 @@ class MainActivity : Activity() {
             it.show()
             dialog = it
         }
+    }
+
+    /** A question before something that cannot be taken back. Red deletes or cuts for minutes. */
+    private fun ask(title: Int, question: Int, colour: Int, action: () -> Unit) {
+        val box = show(title) {
+            setMessage(question)
+            setPositiveButton(title) { _, _ -> action() }
+            setNegativeButton(R.string.cancel, null)
+        }
+        paint(box.getButton(AlertDialog.BUTTON_POSITIVE), colour)
+        paint(box.getButton(AlertDialog.BUTTON_NEGATIVE), R.color.plain)
+    }
+
+    private fun paint(button: Button, colour: Int) = button.run {
+        val gap = resources.getDimensionPixelSize(R.dimen.gap)
+        setBackgroundResource(R.drawable.button)
+        backgroundTintList = getColorStateList(colour)
+        setTextColor(getColor(R.color.text))
+        isAllCaps = false
+        minHeight = resources.getDimensionPixelSize(R.dimen.touch)
+        setPadding(2 * gap, gap, 2 * gap, gap)
+        layoutParams = (layoutParams as ViewGroup.MarginLayoutParams).apply { setMargins(gap / 2, gap / 2, gap / 2, gap / 2) }
+    }
+
+    private fun askChange() {
+        if (settings.askChange) ask(R.string.change, R.string.ask_change, R.color.main, ::change) else change()
     }
 
     private fun openLink() {
@@ -200,25 +240,17 @@ class MainActivity : Activity() {
         show(R.string.history) {
             setMessage(events.ifEmpty { getString(R.string.history_empty) })
             setPositiveButton(R.string.close, null)
-            if (events.isNotEmpty()) setNeutralButton(R.string.clear_history) { _, _ -> askClearHistory() }
+            if (events.isNotEmpty()) {
+                setNegativeButton(R.string.copy_history) { _, _ -> copy(events) }
+                setNeutralButton(R.string.clear_history) { _, _ -> askClearHistory() }
+            }
         }
     }
 
-    private fun askClearHistory() {
-        show(R.string.clear_history) {
-            setMessage(R.string.ask_clear_history)
-            setPositiveButton(R.string.clear_history) { _, _ -> History(this@MainActivity).clear() }
-            setNegativeButton(R.string.close, null)
-        }
-    }
+    private fun askClearHistory() =
+        ask(R.string.clear_history, R.string.ask_clear_history, R.color.stop) { History(this).clear() }
 
-    private fun askReboot() {
-        show(R.string.reboot) {
-            setMessage(R.string.ask_reboot)
-            setPositiveButton(R.string.reboot) { _, _ -> Work.reboot(this@MainActivity) }
-            setNegativeButton(R.string.close, null)
-        }
-    }
+    private fun askReboot() = ask(R.string.reboot, R.string.ask_reboot, R.color.stop) { Work.reboot(this) }
 
     private fun openSettings() {
         val pages = mutableListOf(
@@ -241,8 +273,13 @@ class MainActivity : Activity() {
                     settings.attempts = numbers[it]
                 }
             },
+            getString(R.string.ask_first, getString(if (settings.askChange) R.string.yes else R.string.no)) to {
+                settings.askChange = !settings.askChange
+                openSettings() // with the new answer
+            },
         )
         if (Vault(this).linked) pages += getString(R.string.forget) to { askForget() }
+        pages += getString(R.string.about) to { openAbout() }
         show(R.string.settings) {
             setItems(pages.map { it.first }.toTypedArray()) { _, chosen -> pages[chosen].second() }
             setPositiveButton(R.string.close, null)
@@ -259,13 +296,22 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun askForget() {
-        show(R.string.forget) {
-            setMessage(R.string.ask_forget)
-            setPositiveButton(R.string.forget) { _, _ ->
-                Vault(this@MainActivity).forget()
-                Work.clear()
+    private fun askForget() = ask(R.string.forget, R.string.ask_forget, R.color.stop) {
+        Vault(this).forget()
+        Work.clear()
+    }
+
+    private fun openAbout() {
+        show(R.string.about) {
+            setMessage(getString(R.string.about_text, isolated(BuildConfig.VERSION_NAME), isolated(Updates.PAGE)))
+            setPositiveButton(R.string.open) { _, _ ->
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updates.PAGE)))
+                } catch (e: ActivityNotFoundException) {
+                    copy(Updates.PAGE) // no browser on this phone
+                }
             }
+            setNeutralButton(R.string.copy_link) { _, _ -> copy(Updates.PAGE) }
             setNegativeButton(R.string.close, null)
         }
     }

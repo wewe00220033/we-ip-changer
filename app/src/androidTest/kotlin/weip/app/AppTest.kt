@@ -1,6 +1,8 @@
 package weip.app
 
+import android.app.Activity
 import android.app.AlertDialog
+import android.app.Application
 import android.app.NotificationManager
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -10,6 +12,7 @@ import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.view.View
 import android.widget.Button
@@ -363,6 +366,36 @@ class AppTest {
         waitForWork()
         assertEquals(1, router.count(FakeRouter.REBOOT))
         onScreen { app.finish() }
+    }
+
+    @Test fun screenOpenedAgainQuicklyStillGetsNews() {
+        val order = mutableListOf<String>()
+        val watcher = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) { order += "new starts" }
+            override fun onActivityStopped(activity: Activity) { order += "old stops" }
+            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        }
+        val application = context.applicationContext as Application
+        var app = open("en")
+        application.registerActivityLifecycleCallbacks(watcher)
+        try {
+            for (time in 1..5) {
+                onScreen { order.clear(); app.finish() }
+                app = open("en")
+                val end = System.currentTimeMillis() + 15_000
+                while (onScreen { order.size } < 2 && System.currentTimeMillis() < end) Thread.sleep(100)
+                assertTrue("$order", onScreen { Work.onChange != null })
+                if (onScreen { order.toList() } == listOf("new starts", "old stops")) return
+            }
+            assumeTrue("the old screen never stopped last: $order", false)
+        } finally {
+            application.unregisterActivityLifecycleCallbacks(watcher)
+            onScreen { app.finish() }
+        }
     }
 
     @Test fun addressIsCopied() {

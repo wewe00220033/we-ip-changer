@@ -30,6 +30,7 @@ class MainActivity : Activity() {
         private set
 
     private val settings by lazy { Settings(this) }
+    private val redraw: () -> Unit = ::draw
 
     override fun attachBaseContext(base: Context) = super.attachBaseContext(Settings(base).apply(base))
 
@@ -52,7 +53,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        Work.onChange = ::draw
+        Work.onChange = redraw
         draw()
         Notices(this).clear()
         Work.lookForUpdate(this)
@@ -64,7 +65,8 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
-        Work.onChange = null
+        // Closed and opened again quickly, the old screen may stop after the new one started.
+        if (Work.onChange === redraw) Work.onChange = null
         super.onStop()
     }
 

@@ -186,9 +186,11 @@ class Window:
         self.autostart = tk.BooleanVar(value=self._autostart_state() == autostart.ON)
         extras = tk.Frame(page, bg=COLORS["back"])
         extras.pack(side="bottom", fill="x", pady=(self.px(8), 0))
-        self._button(extras, text("ui_phone"), "plain", self.open_phone).pack(side=self.end)
-        self.updater = self._button(extras, "", "plain", self.update)
-        self.updater.pack(side=self.end, padx=self._after(8))
+        pair = tk.Frame(extras, bg=COLORS["back"])  # one above the other, to fit small screens
+        pair.pack(side=self.end)
+        self._button(pair, text("ui_phone"), "plain", self.open_phone).pack(fill="x")
+        self.updater = self._button(pair, "", "plain", self.update)
+        self.updater.pack(fill="x", pady=(self.px(6), 0))
         self._show_update()
         self.shortcut = self._button(extras, text("ui_shortcut"), "plain", self.make_shortcut)
         if shortcuts.supported() and not shortcuts.exist():

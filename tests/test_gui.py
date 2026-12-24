@@ -7,19 +7,21 @@ import pytest
 from fake_router import PASSWORD, USER
 
 from we_ip_changer import (
-    __version__, autostart, config, credentials, editing, gui, i18n, network, phone, routers, shortcuts,
-    updates, watcher,
+    __version__, autostart, config, credentials, editing, gui, history, i18n, network, phone, routers,
+    shortcuts, updates, watcher,
 )  # fmt: skip
 from we_ip_changer.service import Service
 
 NEW = "9.8.7.6"
+REAL_ASK = gui.Window._ask
+RESET = "/api/ntwk/wan", "pppreset"
 
 
 @pytest.fixture
 def window(monkeypatch, pace):
     monkeypatch.setattr(gui, "Service", lambda emit, real: setattr(pace, "cancel", real.cancel)
                         or Service(emit, pace))  # fmt: skip
-    monkeypatch.setattr(gui.messagebox, "askyesno", lambda *a, **k: True)
+    monkeypatch.setattr(gui.Window, "_ask", lambda *a, **k: True)
     monkeypatch.setattr(autostart, "state", lambda: autostart.OFF)
     monkeypatch.setattr(shortcuts, "supported", lambda: True)
     monkeypatch.setattr(shortcuts, "exist", lambda: False)
@@ -92,11 +94,11 @@ def test_an_update_is_offered_and_installed_after_a_yes(window, monkeypatch):
     monkeypatch.setattr(gui.paths, "launch", lambda *a: done.append(a))
     real_close = window.close
     monkeypatch.setattr(window, "close", lambda: done.append("closed"))
-    monkeypatch.setattr(gui.messagebox, "askyesno", lambda *a, **k: False)
+    monkeypatch.setattr(window, "_ask", lambda *a, **k: False)
     window.update()
     window.settle()
     assert done == [] and "99.0.0" in window.updater["text"]
-    monkeypatch.setattr(gui.messagebox, "askyesno", lambda *a, **k: True)
+    monkeypatch.setattr(window, "_ask", lambda *a, **k: True)
     window.update()
     window.settle()
     assert done == [release, ("gui",), "closed"]
@@ -253,6 +255,124 @@ def test_password_is_hidden_until_asked(window):
     assert password["show"] == "•"
     next(c for c in walk(box) if isinstance(c, tk.Checkbutton)).invoke()
     assert password["show"] == ""
+
+
+# --- questions, the history and the link to the code ---
+
+
+def answer(window, monkeypatch, action, reply):
+    """Run something that asks, and `reply(box)` once the question is open."""
+    monkeypatch.setattr(gui.Window, "_ask", REAL_ASK)
+    problems = []
+
+    def later():
+        box = dialog(window)
+        try:
+            reply(box)
+        except Exception as e:  # it must not leave the test waiting for an answer
+            problems.append(e)
+        if box.winfo_exists():
+            box.destroy()
+
+    window.root.after(50, later)
+    action()
+    assert problems == []
+    window.settle()
+
+
+def colors_of(box):
+    return {c["text"]: c["bg"] for c in walk(box) if isinstance(c, tk.Button)}
+
+
+@pytest.mark.parametrize("language", i18n.languages())
+def test_a_question_has_coloured_buttons_and_waits(fake, linked, window, monkeypatch, language):
+    fake.next_ips = [NEW]
+    window.speak(language)
+    window.settle()
+    seen = []
+    for action in (window.change, window.reboot):
+        answer(window, monkeypatch, action, lambda box: seen.append((colors_of(box), paragraphs(box))))
+    cancel = gui.text("ui_cancel"), gui.COLORS["plain"]
+    assert seen == [
+        (dict([(gui.text("ui_change"), gui.COLORS["main"]), cancel]), [i18n.text("ask_change")]),
+        (dict([(gui.text("ui_reboot"), gui.COLORS["stop"]), cancel]), [i18n.text("ask_reboot")]),
+    ]
+    assert fake.count(*RESET) == 0 and fake.count("/api/service/reboot.cgi") == 0
+    answer(window, monkeypatch, window.change, lambda box: press(box, "ui_cancel"))
+    assert fake.count(*RESET) == 0
+    answer(window, monkeypatch, window.change, lambda box: press(box, "ui_change"))
+    assert fake.count(*RESET) == 1
+
+
+def test_enter_alone_never_agrees(window, monkeypatch):
+    focused = []
+    monkeypatch.setattr(tk.Button, "focus_set", lambda button: focused.append(button["text"]))
+    answer(window, monkeypatch, window.change, lambda box: None)
+    assert focused == [gui.text("ui_cancel")]
+
+
+def test_question_before_a_change_can_be_turned_off(fake, linked, window, monkeypatch):
+    monkeypatch.setattr(window, "_ask", lambda *a, **k: pytest.fail("asked"))
+    fake.next_ips = [NEW]
+    config.update({"ask_change": False})
+    window.change()
+    window.settle()
+    assert fake.count(*RESET) == 1
+
+
+@pytest.mark.parametrize("language", i18n.languages())
+def test_history_is_shown_copied_and_cleared(window, monkeypatch, language):
+    window.speak(language)
+    window.settle()
+    for number in range(30):
+        history.add(history.CHANGED, f"5.6.7.{number}", NEW, 1000)
+    history.add(history.HEALED, None, None, 1000)
+    window.show_history()
+    box = dialog(window)
+    lines = next(c for c in walk(box) if isinstance(c, tk.Text))
+    assert lines.get("1.0", "end").count(NEW) == 30 and lines["state"] == "disabled"
+    press(box, "ui_copy_history")
+    kept = window.root.clipboard_get().split("\n")
+    assert len(kept) == 31 and "5.6.7.0" in kept[0] and NEW in kept[0]
+    assert not any(mark in "".join(kept) for mark in (gui.RTL_START, gui.RTL_END))
+    window.write("the last step", "bad")
+    press(box, "ui_copy_steps")
+    steps = window.root.clipboard_get()
+    assert __version__ in steps and "the last step" in steps and gui.RTL_START not in steps
+    answer(window, monkeypatch, lambda: press(box, "ui_clear_history"), lambda b: press(b, "ui_cancel"))
+    assert len(history.read()) == 31
+    window.show_history()
+    box = dialog(window)
+    answer(window, monkeypatch, lambda: press(box, "ui_clear_history"), lambda b: press(b, "ui_clear_history"))
+    assert history.read() == []
+    window.show_history()
+    box = dialog(window)
+    assert i18n.text("history_empty") in next(c for c in walk(box) if isinstance(c, tk.Text)).get("1.0", "end")
+    states = {c["text"]: c["state"] for c in walk(box) if isinstance(c, tk.Button)}
+    assert states[gui.text("ui_copy_history")] == states[gui.text("ui_clear_history")] == "disabled"
+
+
+def test_no_timer_is_left_behind_by_a_closed_dialog(window):
+    """Its name in Tk may be given to something else, which the timer would then start."""
+    window.show_history()
+    box = dialog(window)
+    press(box, "ui_copy_steps")
+    box.destroy()
+    call, split = window.root.tk.call, window.root.tk.splitlist
+    timers = [split(call("after", "info", timer))[0] for timer in split(call("after", "info"))]
+    names = [split(timer)[0] for timer in timers]
+    assert names and all(call("info", "commands", name) for name in names)
+
+
+def test_settings_show_the_version_and_the_link(window, monkeypatch):
+    opened = []
+    monkeypatch.setattr(gui.webbrowser, "open", opened.append)
+    window.open_settings()
+    box = dialog(window)
+    assert any(__version__ in c["text"] for c in walk(box) if isinstance(c, tk.Label))
+    press(box, "ui_open_github")
+    press(box, "ui_copy_link")
+    assert opened == [window.root.clipboard_get()] == ["https://github.com/wewe00220033/we-ip-changer"]
 
 
 # --- other routers, and the phone ---

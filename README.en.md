@@ -18,6 +18,8 @@ You need [Python](https://www.python.org/downloads/) 3.10 or newer. There are no
 
 - **Icon:** choose **Desktop icon** to get `WE IP Changer` on the desktop and in the Start menu. If you move the project folder, make it again from the new place.
 - **Text size:** use **A+** and **A-** at the top, or `Ctrl` with `+`, `-` or the mouse wheel. `Ctrl+0` brings back the normal size.
+- **History:** every change of the IP, to copy or to clear. **Copy the steps on the screen** is there too, to send them when something goes wrong. These copies contain your IP.
+- **The question before a change** can be turned off in **Settings**, which also show the version and the link to GitHub.
 - **With Windows:** turn on **Start the watcher automatically with Windows**.
 - **Updates:** press **Check for updates**. If there is a new version, the program asks, installs it and opens again. The password, the settings and the history stay as they are, and the replaced files are kept in `previous-version`. With a version older than 0.5.0, download the new one yourself once and move your `data` folder into it.
 

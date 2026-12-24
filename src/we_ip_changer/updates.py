@@ -19,6 +19,7 @@ from we_ip_changer import __version__, autostart, locks, paths, watcher
 from we_ip_changer.errors import AppError
 
 PROJECT = "wewe00220033/we-ip-changer"
+PAGE = f"https://github.com/{PROJECT}"
 LIST = f"https://api.github.com/repos/{PROJECT}/releases?per_page=50"
 FOLDER = "we-ip-changer"  # the one folder inside the file
 FILE = FOLDER + ".zip"

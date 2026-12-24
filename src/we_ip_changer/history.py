@@ -42,5 +42,9 @@ def add(event, before, after, limit):
         paths.write_atomic(path, "".join(json.dumps(e) + "\n" for e in events[-limit:]).encode())
 
 
+def clear():
+    paths.write_atomic(_path(), b"")
+
+
 def last_ip():
     return next((e["after"] for e in reversed(read()) if e["after"]), None)

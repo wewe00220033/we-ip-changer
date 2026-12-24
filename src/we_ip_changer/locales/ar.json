@@ -272,5 +272,16 @@
   "ui_update": "تحقق من التحديث",
   "ui_update_to": "تحديث إلى {version}",
   "setting_update_check": "دوّر على إصدار جديد مرة في اليوم",
-  "hint_update_check": "لما النافذة تفتح. مفيش حاجة بتتثبّت من غير ما نسألك."
+  "hint_update_check": "لما النافذة تفتح. مفيش حاجة بتتثبّت من غير ما نسألك.",
+  "ui_cancel": "إلغاء",
+  "ui_clear_history": "مسح السجل",
+  "ui_copy_history": "نسخ السجل",
+  "ui_copy_steps": "نسخ خطوات الشاشة",
+  "ui_open_github": "فتح على GitHub",
+  "ui_version": "الإصدار {version}",
+  "ask_clear_history": "كل أحداث السجل هتتمسح ومش هترجع. نمسحها؟",
+  "history_cleared": "السجل اتمسح",
+  "history_line": "{time}  {event}: {before} ← {after}",
+  "setting_ask_change": "اسأل قبل تغيير الـ IP",
+  "hint_ask_change": "بيخص النافذة دي بس."
 }

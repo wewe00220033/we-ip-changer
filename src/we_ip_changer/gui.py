@@ -9,7 +9,8 @@ import threading
 import time
 import tkinter as tk
 import tkinter.font as tkfont
-from tkinter import messagebox
+import webbrowser
+from tkinter import messagebox, ttk
 
 from we_ip_changer import (
     __version__, autostart, config, credentials, doctor, editing, history, paths, phone, qr, routers,
@@ -88,6 +89,13 @@ class Window:
         self.space = root.winfo_screenwidth() - self.px(40), root.winfo_screenheight() - self.px(100)
         root.protocol("WM_DELETE_WINDOW", self.close)
         _dress(root)
+        bar = ttk.Style(root)
+        bar.theme_use("clam")  # Windows' own scroll bar is always white
+        bar.configure("TScrollbar", background=COLORS["plain"], troughcolor=COLORS["back"],
+                      arrowcolor=COLORS["dim"], bordercolor=COLORS["back"],
+                      lightcolor=COLORS["plain"], darkcolor=COLORS["plain"])  # fmt: skip
+        off = [("disabled", COLORS["back"])]  # everything fits: nothing to scroll
+        bar.map("TScrollbar", background=off, arrowcolor=off, lightcolor=off, darkcolor=off)
         editing.install(root, text, self._menu_look)
         self.wanted_size = self.zooming = None
         editing.on_zoom(root, self.zoom)
@@ -205,22 +213,12 @@ class Window:
         self.about_watcher = self._paragraph(guard, 520)
         self.about_watcher.pack(anchor=self.anchor)
 
-        self.log = tk.Text(
-            page, bg=COLORS["card"], fg=COLORS["text"], font=self.font(BODY), relief="flat",
-            padx=self.px(12), pady=self.px(8), height=4, wrap="word", state="disabled",
-            spacing1=self.px(2),
-        )  # fmt: skip
+        self.log = self._lines(page, COLORS["card"], height=4)
         self.log.pack(fill="both", expand=True)
         # Without this a smaller window would hide the newest line, often an error.
         self.log.bind("<Configure>", lambda _: self.log.see("end"))
-        self.log.bindtags((*self.log.bindtags(), "WholeLines"))  # after Tk's own reactions
-        for event in ("<Enter>", "<Motion>", "<ButtonPress>", "<ButtonRelease>", "<KeyRelease>"):
-            self.root.bind_class("WholeLines", event, self._whole_lines)
-        for color in ("text", "dim", "good", "warn", "bad"):
-            self.log.tag_configure(color + "_left", foreground=COLORS[color], justify="left")
-            self.log.tag_configure(color + "_right", foreground=COLORS[color], justify="right")
         for line in self.log_lines:
-            self._draw_line(*line)
+            self._draw_line(self.log, *line)
         self.page = page
         self._show_facts()
         self._show_idle()
@@ -315,6 +313,21 @@ class Window:
         button.images = off, on  # Tk forgets pictures that nothing refers to
         return button
 
+    def _lines(self, parent, color, **options):
+        """Lines that can be read, selected and copied, but not changed."""
+        lines = tk.Text(
+            parent, bg=color, fg=COLORS["text"], font=self.font(BODY), relief="flat",
+            padx=self.px(12), pady=self.px(8), wrap="word", state="disabled", spacing1=self.px(2),
+            **options,
+        )  # fmt: skip
+        lines.bindtags((*lines.bindtags(), "WholeLines"))  # after Tk's own reactions
+        for event in ("<Enter>", "<Motion>", "<ButtonPress>", "<ButtonRelease>", "<KeyRelease>"):
+            self.root.bind_class("WholeLines", event, self._whole_lines)
+        for name in ("text", "dim", "good", "warn", "bad"):
+            lines.tag_configure(name + "_left", foreground=COLORS[name], justify="left")
+            lines.tag_configure(name + "_right", foreground=COLORS[name], justify="right")
+        return lines
+
     def _switch(self, on):
         width, height, edge = self.em(36), self.em(20), self.em(4)
         knob = height - 2 * edge
@@ -338,7 +351,7 @@ class Window:
         """Tk keeps marks under the pointer, and draws the two sides of a mark separately.
         That puts the end of an Arabic line at its beginning, so marks go to the line's end
         and whole lines are selected."""
-        log = self.log
+        log = event.widget
         for mark in log.mark_names():
             log.mark_set(mark, f"{mark} lineend")
         if log.tag_ranges("sel"):
@@ -349,13 +362,13 @@ class Window:
     def write(self, line, color="text"):
         entry = directed(f"[{time.strftime('%H:%M:%S')}]  {line}"), color, self.start
         self.log_lines = [*self.log_lines[-300:], entry]
-        self._draw_line(*entry)
+        self._draw_line(self.log, *entry)
 
-    def _draw_line(self, line, color, side):
-        self.log.configure(state="normal")
-        self.log.insert("end", line + "\n", f"{color}_{side}")
-        self.log.configure(state="disabled")
-        self.log.see("end")
+    def _draw_line(self, lines, line, color, side):
+        lines.configure(state="normal")
+        lines.insert("end", line + "\n", f"{color}_{side}")
+        lines.configure(state="disabled")
+        lines.see("end")
 
     def _emit(self, key, **params):
         self.inbox.put(("log", plain_text(key, **params), "text"))
@@ -503,7 +516,7 @@ class Window:
         self.run(lambda service: service.status(), done)
 
     def change(self):
-        if self._ask("ask_change"):
+        if not self._load_settings().ask_change or self._ask("ask_change", text("ui_change")):
             self.run(lambda service: service.change(), self._show_outcome)
 
     def _show_outcome(self, outcome):
@@ -520,7 +533,7 @@ class Window:
         self.buttons["ui_stop"].configure(state="disabled")
 
     def reboot(self):
-        if self._ask("ask_reboot"):
+        if self._ask("ask_reboot", text("ui_reboot"), "stop"):
             self.run(lambda service: service.reboot(), lambda _: None)
 
     def self_check(self):
@@ -530,14 +543,6 @@ class Window:
                 self.write(f"{mark} {text(key, **params)}", color)
 
         self.run(lambda service: list(doctor.run(service)), done)
-
-    def show_history(self):
-        events = history.read(15)
-        for e in events:
-            line = f"{e['time']}  {text('event_' + e['event'])}: {e['before'] or '-'} / "
-            self.write(line + (e["after"] or "-"), "dim")
-        if not events:
-            self.write(text("history_empty"), "dim")
 
     def _look_for_update(self):
         """In a thread of its own, so the window never waits for GitHub."""
@@ -555,7 +560,7 @@ class Window:
             self._show_update(release and release.version)
             if not release:
                 self.write(plain_text("update_none", version=__version__), "good")
-            elif self._ask("ask_update", version=release.version):
+            elif self._ask("ask_update", self.updater["text"], version=release.version):
                 self.run(lambda _: updates.install(release, self._emit), restart, quiet=True)
 
         def restart(_):
@@ -643,8 +648,36 @@ class Window:
         if not self.worker:
             self.refresh_ip()
 
-    def _ask(self, key, **params):
-        return messagebox.askyesno(text("app_title"), text(key, **params), parent=self.root)
+    def _ask(self, key, yes, color="main", **params):
+        """Wait for an answer. A red button deletes something or cuts the internet for minutes.
+        Enter, Escape and closing the question all mean no."""
+        box, question = self._dialog("app_title", "text")
+        question.say(plain_text(key, **params))
+        question.grid(row=0, column=0, columnspan=2, sticky=self.anchor, padx=self.px(6))
+        answer = []
+
+        def agree():
+            answer.append(True)
+            box.destroy()
+
+        no = self._dialog_buttons(box, 1, agree, yes, color, "ui_cancel")
+        self._place(box)
+        no.focus_set()
+        self.root.wait_window(box)
+        return bool(answer)
+
+    def _copy(self, value, notice):
+        """Copy, and say so for a moment in the label `notice`."""
+        self.root.clipboard_clear()
+        self.root.clipboard_append(value)
+        notice.configure(text=text("ui_copied"))
+
+        def fade():
+            if notice.winfo_exists():
+                notice.configure(text="")
+
+        # A timer of the label itself would outlive it, and Tk could give its name to something else.
+        self.root.after(NOTICE_MS, fade)
 
     def close(self):
         """Stop the current work. The thread finishes its logout after the window is gone."""
@@ -656,14 +689,15 @@ class Window:
 
     # --- dialogs -------------------------------------------------------------------
 
-    def _dialog(self, key):
+    def _dialog(self, key, color="bad"):
+        """A new dialog, and a paragraph for problems that is not placed yet."""
         box = tk.Toplevel(self.root, bg=COLORS["card"], padx=self.px(20), pady=self.px(16))
         box.title(text(key))
         box.transient(self.root)
         box.resizable(False, False)
         _dress(box)
         box.bind("<Escape>", lambda _: box.destroy())
-        return box, self._paragraph(box, 460, "bad")
+        return box, self._paragraph(box, 460, color)
 
     def _place(self, box):
         """Centre a dialog over the window and make it the only active one."""
@@ -696,11 +730,60 @@ class Window:
         stretch = self.anchor if isinstance(widget, tk.Checkbutton) else "ew"
         widget.grid(row=row, column=value, sticky=stretch, padx=self.px(6), pady=self.px(4))
 
-    def _dialog_buttons(self, box, row, save, label="ui_save"):
+    def _dialog_buttons(self, box, row, save, label=None, color="main", close="ui_close"):
+        """The button that acts, and the one that only closes, which is returned."""
         line = tk.Frame(box, bg=COLORS["card"])
         line.grid(row=row, column=0, columnspan=2, pady=(self.px(12), 0))
-        self._button(line, text(label), "main", save).pack(side=self.start, padx=self.px(4))
-        self._button(line, text("ui_close"), "plain", box.destroy).pack(side=self.start, padx=self.px(4))
+        act = self._button(line, label or text("ui_save"), color, save)
+        leave = self._button(line, text(close), "plain", box.destroy)
+        for button in (act, leave):
+            button.pack(side=self.start, padx=self.px(4))
+        return leave
+
+    def show_history(self):
+        """Every event, newest last, to read, copy or clear."""
+        box, problem = self._dialog("ui_history")
+        lines = self._lines(box, COLORS["back"], width=64, height=14)
+        bar = ttk.Scrollbar(box, command=lines.yview)
+        lines.configure(yscrollcommand=bar.set)
+        words, side = (1, 0) if is_rtl() else (0, 1)
+        lines.grid(row=0, column=words, sticky="nsew")
+        bar.grid(row=0, column=side, sticky="ns")
+        box.columnconfigure(words, weight=1)
+        events = [
+            plain_text("history_line", time=e["time"], event=plain_text("event_" + e["event"]),
+                       before=e["before"] or "-", after=e["after"] or "-")
+            for e in history.read()
+        ]  # fmt: skip
+        for event in events or [plain_text("history_empty")]:
+            self._draw_line(lines, directed(event), "text" if events else "dim", self.start)
+        row = tk.Frame(box, bg=COLORS["card"])
+        row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(self.px(12), 0))
+        copied = self._label(row, "", SMALL, "good")
+
+        def steps():
+            shown = "\n".join(line.strip(RTL_START + RTL_END) for line, *_ in self.log_lines)
+            self._copy(f"{plain_text('app_title')} {__version__}\n{shown}", copied)
+
+        def clear():
+            box.destroy()  # only one dialog can be the active one
+            if self._ask("ask_clear_history", text("ui_clear_history"), "stop"):
+                try:
+                    history.clear()
+                    self.write(plain_text("history_cleared"), "good")
+                except OSError as e:
+                    self.write(e, "bad")
+
+        copy = self._button(row, text("ui_copy_history"), "plain",
+                            lambda: self._copy("\n".join(events), copied))  # fmt: skip
+        wipe = self._button(row, text("ui_clear_history"), "plain", clear)
+        for button in (copy, wipe):
+            button.configure(state="normal" if events else "disabled")
+        for button in (copy, self._button(row, text("ui_copy_steps"), "plain", steps), wipe):
+            button.pack(side=self.start, padx=self._after(8))
+        self._button(row, text("ui_close"), "plain", box.destroy).pack(side=self.end)
+        copied.pack(side=self.start)
+        self._place(box)
 
     def open_setup(self):
         box, problem = self._dialog("ui_setup")
@@ -751,7 +834,7 @@ class Window:
             self.run(lambda service: service.setup(*values), lambda _: self.check())
 
         password.bind("<Return>", save)
-        self._dialog_buttons(box, after + 3, save, "ui_setup")
+        self._dialog_buttons(box, after + 3, save, text("ui_setup"))
         self._place(box)
         password.focus_set()
 
@@ -767,12 +850,6 @@ class Window:
         address, code = self._shown(words, VALUE + 3, "good"), self._shown(words, BIG, "text")
         copied = self._label(words, "", SMALL, "good")
 
-        def copy(value):
-            self.root.clipboard_clear()
-            self.root.clipboard_append(value)
-            copied.configure(text=text("ui_copied"))
-            copied.after(NOTICE_MS, lambda: copied.configure(text=""))
-
         for label, field, button, value in (
             ("phone_open_label", address, "ui_copy_link", address.get),
             # Without the space, which is there only to make it easier to read.
@@ -784,7 +861,7 @@ class Window:
             row.pack(fill="x")
             field.pack(in_=row, side=self.start)
             field.lift()
-            copier = self._button(row, text(button), "plain", lambda value=value: copy(value()))
+            copier = self._button(row, text(button), "plain", lambda value=value: self._copy(value(), copied))
             copier.pack(side=self.end, padx=self._before(12))
             field.copier = copier
 
@@ -916,8 +993,21 @@ class Window:
             self.write(plain_text("ui_saved"), "good")
 
         show(config.GROUPS[0])
-        self._dialog_buttons(box, 3, save)
+        self._about(box).grid(row=3, column=0, sticky="ew", padx=self.px(6), pady=(self.px(12), 0))
+        self._dialog_buttons(box, 4, save)
         self._place(box)
+
+    def _about(self, parent):
+        """Which version this is, and where its code and new versions are."""
+        row = tk.Frame(parent, bg=COLORS["card"])
+        self._label(row, text("ui_version", version=__version__), SMALL, "dim").pack(side=self.start)
+        copied = self._label(row, "", SMALL, "good")
+        copy = self._button(row, text("ui_copy_link"), "plain", lambda: self._copy(updates.PAGE, copied))
+        visit = self._button(row, text("ui_open_github"), "plain", lambda: webbrowser.open(updates.PAGE))
+        for button in (copy, visit):
+            button.pack(side=self.end, padx=self._before(8))
+        copied.pack(side=self.end)
+        return row
 
     def _field(self, page, f, value):
         """The right widget for a setting, and a function that reads it."""

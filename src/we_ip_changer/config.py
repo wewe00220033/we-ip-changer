@@ -22,6 +22,7 @@ class Settings:
     attempts: int = _setting(3, "change", low=1, high=10)
     attempt_pause: int = _setting(10, "change", low=0, high=600)
     offline_seconds: int = _setting(10, "change", low=0, high=300)
+    ask_change: bool = _setting(True, "change")
 
     heal: bool = _setting(True, "watcher")
     heal_after: int = _setting(3, "watcher", low=1, high=60)
@@ -49,7 +50,7 @@ class Settings:
     phone: bool = _setting(False, "phone")
     phone_port: int = _setting(8765, "phone", low=1024, high=65535)
 
-    text_size: int = _setting(100, "interface", low=70, high=200)
+    text_size: int = _setting(100, "interface", low=50, high=200)
     window_language: str = _setting("ar", "interface", options=languages)
     terminal_language: str = _setting("en", "interface", options=languages)
     update_check: bool = _setting(True, "interface")

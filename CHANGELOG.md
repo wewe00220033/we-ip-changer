@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.1
+
+- The questions before an action have buttons in colours: green goes on, red restarts the router or deletes, and Cancel is what Enter and Escape mean.
+- `ask_change` turns off the question before a change of the IP in the window.
+- **History** opens in a window of its own with every event, and can be copied or cleared. The steps on the screen can be copied from there too, to send them when something goes wrong.
+- The settings show the version and the link to GitHub, to open or to copy.
+- Text can be as small as 50%.
+- Fixed: closing the phone dialog right after copying could show an error message.
+
 ## 0.5.0
 
 - Updates from inside the program: a button in the window, or `we-ip update`. It downloads the newest release, checks its SHA-256 sum, tries it, and only then replaces the program's files. The saved password, the settings and the history are not touched, and the replaced files stay in `previous-version`.

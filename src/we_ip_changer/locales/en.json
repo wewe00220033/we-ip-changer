@@ -272,5 +272,16 @@
   "ui_update": "Check for updates",
   "ui_update_to": "Update to {version}",
   "setting_update_check": "look for a new version once a day",
-  "hint_update_check": "When the window opens. Nothing is installed without asking."
+  "hint_update_check": "When the window opens. Nothing is installed without asking.",
+  "ui_cancel": "Cancel",
+  "ui_clear_history": "Clear history",
+  "ui_copy_history": "Copy history",
+  "ui_copy_steps": "Copy the steps on the screen",
+  "ui_open_github": "Open on GitHub",
+  "ui_version": "Version {version}",
+  "ask_clear_history": "Every event in the history will be deleted for good. Clear it?",
+  "history_cleared": "the history is empty now",
+  "history_line": "{time}  {event}: {before} → {after}",
+  "setting_ask_change": "ask before changing the IP",
+  "hint_ask_change": "Only for this window."
 }

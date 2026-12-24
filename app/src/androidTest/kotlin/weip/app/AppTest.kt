@@ -14,10 +14,10 @@ import java.net.HttpURLConnection
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
@@ -244,6 +244,17 @@ class AppTest {
             null
         }
         assumeTrue("no Wi-Fi on this system", wifi != null)
-        wifi!!.use { assertNotNull(PublicLookup(fetch = PublicLookup.fetcher(it)).ask().ip) }
+        wifi!!.use { net ->
+            // The only test that needs the real internet, so one bad moment there is not a failure.
+            val tries = (1..4).map { number ->
+                if (number > 1) Thread.sleep(8_000)
+                val fetch = PublicLookup.fetcher(net)
+                val answered = java.util.Collections.synchronizedList(mutableListOf<String>())
+                val found = PublicLookup(fetch = { url -> fetch(url)?.also { answered += url } }).ask()
+                if (found.ip != null) return
+                "answered: $answered"
+            }
+            fail(tries.joinToString("\n"))
+        }
     }
 }

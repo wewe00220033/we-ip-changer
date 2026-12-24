@@ -750,7 +750,10 @@ class Window:
         box.update_idletasks()
         x = root.winfo_rootx() - (box.winfo_rootx() - box.winfo_x())
         y = root.winfo_rooty() - (box.winfo_rooty() - box.winfo_y())
-        box.geometry(f"{root.winfo_width()}x{root.winfo_height()}+{x}+{y}")
+        width, height = root.winfo_width(), root.winfo_height()
+        most = box.maxsize()  # by default a little less than the screen with some versions of Tk
+        box.maxsize(max(width, most[0]), max(height, most[1]))
+        box.geometry(f"{width}x{height}+{x}+{y}")
         return True
 
     def _menu_look(self):

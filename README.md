@@ -1,3 +1,5 @@
+<div dir="rtl">
+
 # مبدّل IP للأندرويد
 
 [English](README.en.md)
@@ -64,3 +66,5 @@ gradle :app:connectedReleaseAndroidTest  # على محاكي أو موبايل
 - لمفتاح توقيع ثابت: ضيف في أسرار المستودع `ANDROID_KEYSTORE_BASE64` و`ANDROID_KEYSTORE_PASSWORD` و`ANDROID_KEY_ALIAS`.
 
 الرخصة [MIT](LICENSE). قواعد اختيار الاتصال مأخوذة من [huawei-wan-reconnect](licenses/huawei-wan-reconnect-LICENSE.txt).
+
+</div>

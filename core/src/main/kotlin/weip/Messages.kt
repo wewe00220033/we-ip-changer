@@ -1,0 +1,37 @@
+package weip
+
+/** Everything the program can say. The words are in the app's strings.xml files. */
+enum class Text {
+    CANCELLED, UNEXPECTED, NO_WIFI,
+    PASSWORD_EMPTY, HOST_NOT_LOCAL, NOT_LINKED, SETUP_DONE, SAVE_FAILED, SAVED_UNREADABLE, SAVED_WRONG,
+    LOGIN_WRONG, LOGIN_LOCKED, LOGIN_DUPLICATE, LOGIN_CROWDED, LOGIN_UNEXPECTED,
+    SESSION_EXPIRED, SESSION_RENEWED, LOGOUT_UNCONFIRMED,
+    ROUTER_UNREACHABLE, ROUTER_HTTP_ERROR, ROUTER_UNSUPPORTED, ROUTER_DENIED, ROUTER_REFUSED,
+    REPLY_UNREADABLE, CERTIFICATE_CHANGED, REBOOTING,
+    WAN_EMPTY, WAN_NONE, WAN_SEVERAL, ACTIVE_CONNECTION, CONNECTION, CONNECTIONS_HIDDEN,
+    KIND_PUBLIC, KIND_CGNAT, KIND_PRIVATE,
+    CHECKING_IP, IP_NOW, IP_SAME, IP_UNCONFIRMED, IP_UNKNOWN_BEFORE, WARP_ON,
+    ATTEMPT, NO_REPLY_CHECKING, DROPPED, DROP_NOT_SEEN, BACK_ONLINE, DID_NOT_COME_BACK,
+    RESULT_CHANGED, RESULT_SAME, RESULT_CGNAT, RESULT_UNCONFIRMED,
+}
+
+class Message(val text: Text, vararg args: Any) {
+    val args: List<String> = args.map { it.toString() }
+
+    override fun toString() = "$text$args"
+}
+
+/** An expected failure that a person can act on. */
+open class AppError(val problem: Message) : Exception(problem.toString()) {
+    constructor(text: Text, vararg args: Any) : this(Message(text, *args))
+}
+
+/** The router ignored the request because our login ended, so repeating it is safe. */
+class SessionExpired : AppError(Text.SESSION_EXPIRED)
+
+/** The connection broke, so we don't know whether the router got the request. */
+class NoReply(host: String, reason: String) : AppError(Text.ROUTER_UNREACHABLE, host, reason)
+
+class LoginRefused(text: Text, val wrongPassword: Boolean, answer: String) : AppError(text, answer)
+
+class Cancelled : AppError(Text.CANCELLED)

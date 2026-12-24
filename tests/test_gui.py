@@ -7,7 +7,7 @@ import pytest
 from fake_router import PASSWORD, USER
 
 from we_ip_changer import (
-    autostart, config, credentials, editing, gui, i18n, network, phone, routers, shortcuts,
+    autostart, config, credentials, editing, gui, i18n, network, phone, routers, shortcuts, watcher,
 )  # fmt: skip
 from we_ip_changer.service import Service
 
@@ -259,7 +259,9 @@ def test_phone_dialog(window, monkeypatch):
 
     def shown():
         window.root.update()
-        return " ".join(c["text"] for c in walk(box) if isinstance(c, tk.Label) and placed(c))
+        found = [c for c in walk(box) if placed(c)]
+        labels = [c["text"] for c in found if isinstance(c, tk.Label)]
+        return " ".join(labels + [c.get() for c in found if isinstance(c, tk.Entry)])
 
     assert "192.168.1.7" not in shown()
     switch = next(c for c in walk(box) if isinstance(c, tk.Checkbutton))
@@ -273,6 +275,42 @@ def test_phone_dialog(window, monkeypatch):
     switch.invoke()
     window.settle()
     assert not config.load().phone and "192.168.1.7" not in shown()
+
+
+def test_link_and_code_can_be_copied(window, monkeypatch):
+    monkeypatch.setattr(network, "own_address", lambda: "192.168.1.7")
+    config.update({"phone": True})
+    window.open_phone()
+    box = dialog(window)
+    link, code = (c for c in walk(box) if isinstance(c, tk.Entry))
+    press(box, "ui_copy_link")
+    assert window.root.clipboard_get() == link.get() == "http://192.168.1.7:8765"
+    assert any(c["text"] == gui.text("ui_copied") for c in walk(box) if isinstance(c, tk.Label))
+    press(box, "ui_copy_code")
+    assert window.root.clipboard_get() == phone.access().code == code.get().replace(" ", "")
+    press(box, "phone_new_code")
+    press(box, "ui_copy_code")
+    assert window.root.clipboard_get() == phone.access().code
+
+    # They can be selected and copied by hand, but not changed.
+    link.select_range(0, "end")
+    link.event_generate("<<Copy>>")
+    assert window.root.clipboard_get() == link.get()
+    menu = editing.menu_for(link, i18n.text, {})
+    assert labels(menu, "normal") == [i18n.text("edit_copy"), i18n.text("edit_all")]
+    assert labels(menu, "disabled") == []
+    copied(window, "other")
+    link.event_generate("<<Paste>>")
+    assert link.get() == "http://192.168.1.7:8765"
+
+
+def test_no_link_to_copy_without_a_home_network(window, monkeypatch):
+    monkeypatch.setattr(network, "own_address", lambda: None)
+    config.update({"phone": True})
+    window.open_phone()
+    box = dialog(window)
+    button = next(c for c in walk(box) if isinstance(c, tk.Button) and c["text"] == gui.text("ui_copy_link"))
+    assert button["state"] == "disabled"
 
 
 def one_line(label):
@@ -352,6 +390,72 @@ def test_window_stays_on_the_screen_when_it_grows(window):
     root = window.root
     assert root.winfo_x() + root.winfo_width() <= root.winfo_screenwidth()
     assert root.winfo_y() + root.winfo_height() <= root.winfo_screenheight()
+
+
+def turn(window, *directions):
+    for direction in directions:
+        window.zoom(direction)
+    time.sleep(gui.ZOOM_PAUSE_MS / 1000)
+    window.settle()
+    window.root.update()
+
+
+def test_zoom_keys_and_wheel(window):
+    """Windows' numbers of the keys, so the keyboard language does not matter."""
+    window.space = 9999, 9999
+    seen = []
+    bound = {}
+
+    class Root:
+        bind_all = staticmethod(lambda event, action: bound.setdefault(event, action))
+
+    editing.on_zoom(Root, seen.append)
+
+    def event(**values):
+        return type("Event", (), {"state": 0x4, "keysym": "??", "keycode": 0, **values})
+
+    if sys.platform == "win32":
+        keys = [{"keycode": code} for code in (187, 107, 189, 109, 48, 96)]
+    else:
+        names = "equal", "KP_Add", "minus", "KP_Subtract", "0", "KP_0"
+        keys = [{"keysym": name} for name in names]
+    for key in keys:
+        bound["<Control-KeyPress>"](event(**key))
+    assert seen == [1, 1, -1, -1, 0, 0]
+    bound["<Control-KeyPress>"](event(keycode=ord("V"), keysym="v"))
+    bound["<Control-KeyPress>"](event(**keys[0], state=0x4 | editing.ALT))
+    assert len(seen) == 6
+    seen.clear()
+    for delta in (120, -240, 60, 60, -40, -40):
+        bound["<Control-MouseWheel>"](event(delta=delta))
+    assert seen == [1, -1, -1, 1]  # small parts add up to whole steps
+
+
+def test_zoom_goes_both_ways_and_back(window):
+    window.space = 9999, 9999
+    turn(window, 1, 1, 1)
+    assert window.text_size == config.load().text_size == 130
+    turn(window, -1)
+    assert window.text_size == 120
+    turn(window, 0)
+    assert window.text_size == config.load().text_size == 100
+    turn(window, *[-1] * 20)
+    assert window.text_size == config.FIELDS["text_size"].metadata["low"]
+
+
+def test_zoom_never_closes_a_dialog_with_something_typed_in_it(window, monkeypatch):
+    monkeypatch.setattr(network, "own_address", lambda: "192.168.1.7")
+    config.update({"phone": True})
+    window.space = 9999, 9999
+    window.open_setup()
+    box = dialog(window)
+    turn(window, 1)
+    assert box.winfo_exists() and window.text_size == 100
+    box.destroy()
+    window.open_phone()
+    turn(window, 1)
+    assert window.text_size == 110
+    assert any(isinstance(c, tk.Entry) for c in walk(dialog(window)))  # open again, bigger
 
 
 # --- the pointer must not scramble the log ---
@@ -538,6 +642,17 @@ def test_window_says_whether_the_watcher_interrupts_the_internet(window):
     assert safe not in said(rotate_minutes=45) and "45" in said()
     assert safe not in said(rotate_minutes=0, change_on_start=True)
     assert i18n.text("ui_watcher_looks", seconds=0) in said(change_on_start=False, heal=False)
+
+
+@pytest.mark.parametrize("running", [True, False])
+@pytest.mark.parametrize("auto", [True, False])
+def test_running_now_and_starting_with_windows_are_told_apart(window, monkeypatch, running, auto):
+    monkeypatch.setattr(watcher, "is_running", lambda: running)
+    monkeypatch.setattr(autostart, "state", lambda: autostart.ON if auto else autostart.OFF)
+    window._rebuild()
+    key = f"ui_watcher_{'running' if running else 'stopped'}_{'auto' if auto else 'manual'}"
+    assert one_line(window.watcher_now) == i18n.text(key)
+    assert window.watching["text"] == gui.text("ui_running" if running else "ui_stopped")
 
 
 def test_every_watcher_setting_is_explained(window):

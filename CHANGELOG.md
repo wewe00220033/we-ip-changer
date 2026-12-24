@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+- Phone dialog: buttons to copy the link and the code, a QR code for the phone's camera, and both texts can be selected.
+- Text size from the keyboard and the mouse: `Ctrl` with `+`, `-`, `0` or the wheel, also on the number pad and with an Arabic keyboard.
+- The window tells apart whether the watcher is running now and whether it starts by itself with Windows.
+
 ## 0.4.0
 
 - Tried for the first time on a real Huawei HG630 V2 and WE line: the IP changed at the first attempt, in 28 seconds, without a reboot.

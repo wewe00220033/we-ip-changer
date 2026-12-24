@@ -12,8 +12,8 @@ import tkinter.font as tkfont
 from tkinter import messagebox
 
 from we_ip_changer import (
-    autostart, config, credentials, doctor, editing, history, paths, phone, routers, shortcuts,
-    vault, watcher,
+    autostart, config, credentials, doctor, editing, history, paths, phone, qr, routers,
+    shortcuts, vault, watcher,
 )  # fmt: skip
 from we_ip_changer.errors import AppError, Cancelled
 from we_ip_changer.i18n import has, is_rtl, language_name, languages, set_language
@@ -30,6 +30,8 @@ COLORS = {
 FONT = "Segoe UI"
 SMALL, BODY, VALUE, TITLE, BIG = 12, 13, 14, 20, 24  # points, at 100% text size
 TEXT_STEP = 10  # per cent
+ZOOM_PAUSE_MS = 60  # quick steps of the wheel are drawn once
+NOTICE_MS = 2500
 HELD = 0x100  # Tk's sign that the left mouse button is down
 EMPTY = "—"
 IP_WIDTH = 14  # characters; enough room for 255.255.255.255
@@ -86,6 +88,8 @@ class Window:
         root.protocol("WM_DELETE_WINDOW", self.close)
         _dress(root)
         editing.install(root, text, self._menu_look)
+        self.wanted_size = self.zooming = None
+        editing.on_zoom(root, self.zoom)
         self._build()
         self._widen(min(self.px(1040), self.space[0]), min(self.px(780), self.space[1]))
         self.root.update_idletasks()
@@ -188,6 +192,8 @@ class Window:
         if self._autostart_state() != autostart.UNSUPPORTED:
             switch = self._check(guard, "ui_autostart", self.autostart, self.toggle_autostart)
             switch.pack(anchor=self.anchor)
+        self.watcher_now = self._paragraph(guard, 520, "text")
+        self.watcher_now.pack(anchor=self.anchor)
         self.about_watcher = self._paragraph(guard, 520)
         self.about_watcher.pack(anchor=self.anchor)
 
@@ -438,6 +444,9 @@ class Window:
     def _show_facts(self):
         """Is the router linked, and what does the watcher do? Without this it is not clear
         that the password need not be typed again, or whether something interrupts the internet."""
+        now = "running" if watcher.is_running() else "stopped"
+        later = "auto" if self.autostart.get() else "manual"
+        self.watcher_now.say(plain_text(f"ui_watcher_{now}_{later}"))
         self.about_watcher.say(" ".join(self._watcher_facts()))
         saved = self._saved_login()
         title = self._model(saved).title
@@ -546,15 +555,38 @@ class Window:
         self._rebuild()
 
     def resize_text(self, step):
-        """Bigger or smaller text, as far as the screen allows. Kept for the next start."""
+        self.set_text_size(self._possible_size(self.text_size + step))
+
+    def _possible_size(self, size):
         rules = config.FIELDS["text_size"].metadata
-        wanted = min(max(self.text_size + step, rules["low"]), rules["high"])
+        return min(max(size, rules["low"]), rules["high"])
+
+    def zoom(self, direction):
+        """From the keyboard or the wheel: 1 is bigger, -1 is smaller and 0 is the normal size."""
+        size = (self.wanted_size or self.text_size) + direction * TEXT_STEP
+        self.wanted_size = self._possible_size(size) if direction else config.FIELDS["text_size"].default
+        if not self.zooming:
+            self.zooming = self.root.after(ZOOM_PAUSE_MS, self._finish_zoom)
+
+    def _finish_zoom(self):
+        wanted, self.wanted_size, self.zooming = self.wanted_size, None, None
+        boxes = [c for c in self.root.winfo_children() if isinstance(c, tk.Toplevel)]
+        reopen = [getattr(box, "reopen", None) for box in boxes]
+        # Drawing again closes the dialogs. One with something typed in it is left alone.
+        if wanted != self.text_size and all(reopen):
+            self.set_text_size(wanted)
+            for action in reopen:
+                action()
+
+    def set_text_size(self, wanted):
+        """As far as the screen allows. Kept for the next start."""
         try:
             self.settings = config.update({"text_size": wanted})
             self._rebuild()
             if self.text_size < wanted:
                 self.settings = config.update({"text_size": self.text_size})
-                self.write(text("ui_text_biggest"), "warn")
+                if not (self.log_lines and plain_text("ui_text_biggest") in self.log_lines[-1][0]):
+                    self.write(plain_text("ui_text_biggest"), "warn")
         except AppError as e:
             self.write(e, "bad")
 
@@ -585,6 +617,8 @@ class Window:
         """Stop the current work. The thread finishes its logout after the window is gone."""
         self.cancel.set()
         self.root.after_cancel(self._ticker)
+        if self.zooming:
+            self.root.after_cancel(self.zooming)
         self.root.destroy()
 
     # --- dialogs -------------------------------------------------------------------
@@ -691,14 +725,35 @@ class Window:
     def open_phone(self):
         """The switch, and what to type on the phone. The watcher runs the page."""
         box, problem = self._dialog("ui_phone")
+        box.reopen = self.open_phone
         on = tk.BooleanVar(box, self._load_settings().phone)
         details = tk.Frame(box, bg=COLORS["card"])
-        address = self._label(details, "", VALUE + 3, "good", bold=True)
-        code = self._label(details, "", BIG, "text", bold=True)
-        for key, value in (("phone_open_label", address), ("phone_code_label", code)):
-            label = self._label(details, text(key), SMALL, "dim")
-            label.pack(anchor=self.anchor, pady=(self.px(10), 0))
-            value.pack(anchor=self.anchor)
+        words = tk.Frame(details, bg=COLORS["card"])
+        words.pack(side=self.start, anchor="n")
+        picture = tk.Label(details, bd=0)
+        address, code = self._shown(words, VALUE + 3, "good"), self._shown(words, BIG, "text")
+        copied = self._label(words, "", SMALL, "good")
+
+        def copy(value):
+            self.root.clipboard_clear()
+            self.root.clipboard_append(value)
+            copied.configure(text=text("ui_copied"))
+            copied.after(NOTICE_MS, lambda: copied.configure(text=""))
+
+        for label, field, button, value in (
+            ("phone_open_label", address, "ui_copy_link", address.get),
+            # Without the space, which is there only to make it easier to read.
+            ("phone_code_label", code, "ui_copy_code", lambda: phone.access().code),
+        ):
+            title = self._label(words, text(label), SMALL, "dim")
+            title.pack(anchor=self.anchor, pady=(self.px(10), 0))
+            row = tk.Frame(words, bg=COLORS["card"])
+            row.pack(fill="x")
+            field.pack(in_=row, side=self.start)
+            field.lift()
+            copier = self._button(row, text(button), "plain", lambda value=value: copy(value()))
+            copier.pack(side=self.end, padx=self._before(12))
+            field.copier = copier
 
         def renew():
             phone.renew()
@@ -707,8 +762,11 @@ class Window:
         def show():
             settings = self._load_settings()
             if settings.phone:
-                address.configure(text=phone.url(settings) or text("phone_no_network"))
-                code.configure(text=phone.access().shown_code)
+                url = phone.url(settings)
+                self._fill(address, url or text("phone_no_network"))
+                address.copier.configure(state="normal" if url else "disabled")
+                self._fill(code, phone.access().shown_code)
+                self._show_qr(picture, url)
                 details.grid(row=1, column=0, sticky=self.anchor)
             else:
                 details.grid_remove()
@@ -725,9 +783,11 @@ class Window:
             show()
 
         self._check(box, "setting_phone", on, switch).grid(row=0, column=0, sticky=self.anchor)
-        self._button(details, text("phone_new_code"), "plain", renew).pack(
-            anchor=self.anchor, pady=(self.px(10), 0)
-        )
+        last = tk.Frame(words, bg=COLORS["card"])
+        last.pack(fill="x", pady=(self.px(10), 0))
+        self._button(last, text("phone_new_code"), "plain", renew).pack(side=self.start)
+        copied.pack(in_=last, side=self.start, padx=self._before(12))
+        copied.lift()
         note = self._paragraph(box, 420)
         note.say(plain_text("phone_note"))
         note.grid(row=2, column=0, sticky=self.anchor, pady=(self.px(12), 0))
@@ -736,6 +796,33 @@ class Window:
         close.grid(row=4, column=0, pady=(self.px(12), 0))
         show()
         self._place(box)
+
+    def _shown(self, parent, size, color):
+        """Text that cannot be changed, but can be selected and copied."""
+        return tk.Entry(parent, state="readonly", readonlybackground=parent["bg"], fg=COLORS[color],
+                        relief="flat", bd=0, highlightthickness=0, justify=self.start,
+                        font=self.font(size, "bold"))  # fmt: skip
+
+    def _fill(self, field, value):
+        field.configure(state="normal", width=len(value))
+        field.delete(0, "end")
+        field.insert(0, value)
+        field.configure(state="readonly")
+
+    def _show_qr(self, label, value):
+        """For the phone's camera: dark on white, with a white edge, or cameras do not see it."""
+        rows = qr.matrix(value) if value else None
+        if not rows:
+            return label.pack_forget()
+        dot, size = self.px(5), len(rows) + 2 * qr.QUIET
+        label.image = tk.PhotoImage(master=label, width=size * dot, height=size * dot)
+        label.image.put("white", to=(0, 0, size * dot, size * dot))
+        for y, row in enumerate(rows, qr.QUIET):
+            for x, dark in enumerate(row, qr.QUIET):
+                if dark:
+                    label.image.put("black", to=(x * dot, y * dot, (x + 1) * dot, (y + 1) * dot))
+        label.configure(image=label.image)
+        label.pack(side=self.end, anchor="n", padx=self._before(20), pady=(self.px(10), 0))
 
     def _menu(self, parent, variable, names, action=None):
         menu = tk.OptionMenu(parent, variable, *names, command=action)

@@ -17,15 +17,15 @@ You need [Python](https://www.python.org/downloads/) 3.10 or newer. There are no
 3. Choose **Change IP**. The internet drops briefly for the whole home; Wi-Fi stays up.
 
 - **Icon:** choose **Desktop icon** to get `WE IP Changer` on the desktop and in the Start menu. If you move the project folder, make it again from the new place.
-- **Text size:** use **A+** and **A-** at the top, or the settings.
-- **With Windows:** turn on **Start the watcher with Windows**.
+- **Text size:** use **A+** and **A-** at the top, or `Ctrl` with `+`, `-` or the mouse wheel. `Ctrl+0` brings back the normal size.
+- **With Windows:** turn on **Start the watcher automatically with Windows**.
 
 ## From a phone
 
 <img src="docs/phone-en.jpg" width="240" alt="The page on a phone">
 
 1. In the program, choose **Control from a phone** and turn it on. If Windows asks about the firewall, choose **Allow**.
-2. Open the address it shows in the phone's browser and type the code once.
+2. Point the phone's camera at the QR code, or open the address in its browser. Then type the code once.
 
 The phone must be on the same Wi-Fi and the computer must be on. To have the page back after a restart, start the watcher with Windows.
 

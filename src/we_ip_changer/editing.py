@@ -1,4 +1,4 @@
-"""Copy and paste that work whatever the keyboard language is, and a right-click menu.
+"""Keys that work whatever the keyboard language is, and a right-click menu.
 
 Tk looks for the letters v, c, x and a. With an Arabic keyboard those keys send other
 letters, so here the key itself is recognised.
@@ -9,6 +9,11 @@ import tkinter as tk
 
 PASTE, COPY, CUT, ALL = "<<Paste>>", "<<Copy>>", "<<Cut>>", "<<SelectAll>>"
 KEYS = {0x56: PASTE, 0x43: COPY, 0x58: CUT, 0x41: ALL}  # Windows' numbers for V, C, X and A
+# Bigger, smaller and normal text: next to Backspace, and on the number pad.
+ZOOM = {0xBB: 1, 0x6B: 1, 0xBD: -1, 0x6D: -1, 0x30: 0, 0x60: 0}
+ZOOM_NAMES = {"plus": 1, "equal": 1, "KP_Add": 1, "minus": -1, "underscore": -1,
+              "KP_Subtract": -1, "0": 0, "KP_0": 0}  # fmt: skip
+NOTCH = 120  # what one step of a mouse wheel counts
 ALT = 0x20000  # AltGr counts as Ctrl+Alt and types characters
 # Direction marks that chats and web pages add; in a password they would be wrong characters.
 INVISIBLE = dict.fromkeys([*range(0x200B, 0x2010), *range(0x202A, 0x202F), *range(0x2066, 0x206A), 0xFEFF])
@@ -45,9 +50,10 @@ def replace(entry):
 
 def menu_for(widget, text, look):
     """What a right click offers here."""
-    typing = isinstance(widget, tk.Entry)
-    chosen = widget.selection_present() if typing else bool(widget.tag_ranges("sel"))
-    readable = chosen and not (typing and widget["show"])  # a hidden password stays hidden
+    field = isinstance(widget, tk.Entry)
+    typing = field and widget["state"] == "normal"
+    chosen = widget.selection_present() if field else bool(widget.tag_ranges("sel"))
+    readable = chosen and not (field and widget["show"])  # a hidden password stays hidden
     menu = tk.Menu(widget, tearoff=False, bd=0, **look)
     items = [("edit_copy", COPY, readable), ("edit_all", ALL, True)]
     if typing:
@@ -56,6 +62,27 @@ def menu_for(widget, text, look):
         menu.add_command(label=text(key), state="normal" if usable else "disabled",
                          command=lambda event=event: widget.event_generate(event))  # fmt: skip
     return menu
+
+
+def on_zoom(root, action):
+    """Calls `action` with 1 for bigger, -1 for smaller and 0 for the normal size."""
+    turned = 0
+
+    def by_key(event):
+        known, key = (ZOOM, event.keycode) if sys.platform == "win32" else (ZOOM_NAMES, event.keysym)
+        if key in known and not event.state & ALT:
+            action(known[key])
+
+    def by_wheel(event):
+        nonlocal turned
+        turned += event.delta  # fine wheels send small parts of a step
+        steps = int(turned / NOTCH)
+        turned -= steps * NOTCH
+        for _ in range(abs(steps)):
+            action(1 if steps > 0 else -1)
+
+    root.bind_all("<Control-KeyPress>", by_key)
+    root.bind_all("<Control-MouseWheel>", by_wheel)
 
 
 def install(root, text, look):

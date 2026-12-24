@@ -28,6 +28,7 @@ def computed_keys():
     yield from ("kind_public", "kind_cgnat", "kind_private", "router_busy", "watcher_busy")
     yield from ("group_" + group for group in config.GROUPS)
     yield from ("choice_" + method for method in METHODS)
+    yield from (f"ui_watcher_{now}_{later}" for now in ("running", "stopped") for later in ("auto", "manual"))
     yield from ("hint_" + name for name in config.FIELDS if i18n.has("hint_" + name))
     yield from LOGIN_ERRORS.values()
 

@@ -48,7 +48,7 @@ class AppTest {
 
     @After fun close() {
         if (onScreen { Work.busy }) onScreen { Work.stop() }
-        finish()
+        waitForWork()
         Work.connect = realConnect
         vault.forget()
         router.close()
@@ -87,7 +87,7 @@ class AppTest {
 
     private fun MainActivity.read(id: Int) = onScreen { findViewById<TextView>(id).text.toString() }
 
-    private fun finish() {
+    private fun waitForWork() {
         val end = System.currentTimeMillis() + 60_000
         while (onScreen { Work.busy }) {
             assertTrue("the job is stuck", System.currentTimeMillis() < end)
@@ -102,7 +102,7 @@ class AppTest {
             dialog!!.findViewById<EditText>(R.id.password).setText(password)
             dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
         }
-        finish()
+        waitForWork()
         val expected = if (password == FakeRouter.PASSWORD) R.string.setup_done else R.string.login_wrong
         assertEquals("router: ${router.problems}", getString(expected), read(R.id.headline))
     }
@@ -118,14 +118,14 @@ class AppTest {
         app.link()
         assertEquals(app.getString(R.string.linked), app.read(R.id.badge))
         app.press(R.id.check)
-        finish()
+        waitForWork()
         assertEquals("203.0.113.10", app.read(R.id.ip))
         picture("$language-3-checked")
         app.press(R.id.change)
         Thread.sleep(1500)
         assertTrue(onScreen { app.findViewById<View>(R.id.stop).isShown })
         picture("$language-4-changing")
-        finish()
+        waitForWork()
         assertEquals("203.0.113.77", app.read(R.id.ip))
         picture("$language-5-changed")
         app.press(R.id.settings)
@@ -173,7 +173,7 @@ class AppTest {
         Thread.sleep(2000)
         assertTrue("${app.read(R.id.headline)} ${router.problems}", onScreen { Work.stoppable })
         app.press(R.id.stop)
-        finish()
+        waitForWork()
         assertEquals(app.getString(R.string.cancelled), app.read(R.id.headline))
         assertNull(router.session)
         onScreen { app.finish() }
@@ -185,7 +185,7 @@ class AppTest {
         app.press(R.id.reboot)
         assertEquals(0, router.count(FakeRouter.REBOOT))
         onScreen { app.dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
-        finish()
+        waitForWork()
         assertEquals(1, router.count(FakeRouter.REBOOT))
         onScreen { app.finish() }
     }

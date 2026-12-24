@@ -47,6 +47,8 @@ class AppTest {
     }
 
     @After fun close() {
+        if (onScreen { Work.busy }) onScreen { Work.stop() }
+        finish()
         Work.connect = realConnect
         vault.forget()
         router.close()
@@ -93,7 +95,7 @@ class AppTest {
         }
     }
 
-    private fun MainActivity.link(password: String) {
+    private fun MainActivity.link(password: String = FakeRouter.PASSWORD) {
         press(R.id.link)
         onScreen {
             dialog!!.findViewById<EditText>(R.id.host).setText(router.host)
@@ -101,6 +103,8 @@ class AppTest {
             dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
         }
         finish()
+        val expected = if (password == FakeRouter.PASSWORD) R.string.setup_done else R.string.login_wrong
+        assertEquals("router: ${router.problems}", getString(expected), read(R.id.headline))
     }
 
     // --- the app -----------------------------------------------------------------------
@@ -111,7 +115,7 @@ class AppTest {
         picture("$language-1-start")
         app.press(R.id.link)
         picture("$language-2-link")
-        app.link(FakeRouter.PASSWORD)
+        app.link()
         assertEquals(app.getString(R.string.linked), app.read(R.id.badge))
         app.press(R.id.check)
         finish()
@@ -158,16 +162,16 @@ class AppTest {
         app.link("wrong")
         assertEquals(1, router.failures)
         assertFalse(vault.linked)
-        assertEquals(app.getString(R.string.login_wrong), app.read(R.id.headline))
         onScreen { app.finish() }
     }
 
     @Test fun stopEndsTheChange() {
         router.pollsWhenDown = 1000
         val app = open("en")
-        app.link(FakeRouter.PASSWORD)
+        app.link()
         app.press(R.id.change)
         Thread.sleep(2000)
+        assertTrue("${app.read(R.id.headline)} ${router.problems}", onScreen { Work.stoppable })
         app.press(R.id.stop)
         finish()
         assertEquals(app.getString(R.string.cancelled), app.read(R.id.headline))
@@ -177,7 +181,7 @@ class AppTest {
 
     @Test fun restartNeedsAnAnswer() {
         val app = open("en")
-        app.link(FakeRouter.PASSWORD)
+        app.link()
         app.press(R.id.reboot)
         assertEquals(0, router.count(FakeRouter.REBOOT))
         onScreen { app.dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }

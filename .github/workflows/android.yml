@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  GRADLE: gradle --no-daemon --stacktrace
+  GRADLE: gradle --no-daemon
 
 jobs:
   core:

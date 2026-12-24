@@ -36,6 +36,8 @@ class FakeRouter : AutoCloseable {
     val extraWans = mutableListOf<Map<String, Any>>()
     val calls: MutableList<Call> = java.util.Collections.synchronizedList(mutableListOf())
 
+    val problems: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+
     private var downPolls = 0
     private var csrf = Csrf("p0", "t0")
     private val server = secureServer()
@@ -53,7 +55,7 @@ class FakeRouter : AutoCloseable {
                     try {
                         socket.use(::serve)
                     } catch (e: Exception) {
-                        // The other side hung up, for example over the certificate.
+                        problems += e.toString() // for example, the other side refused the certificate
                     }
                 }
             }

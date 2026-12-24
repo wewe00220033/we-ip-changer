@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timedelta
 
 import pytest
-from fake_router import GUEST, MADE_UP, PC, PC_IP, PHONE, TV, WAN_ID, host
+from fake_router import GUEST, MADE_UP, PC, PC_IP, PHONE, TV, WAN_ID, host, real_wans
 
 from we_ip_changer import cli, config, credentials, history, household, i18n, network, watcher
 from we_ip_changer.control import Control, shape
@@ -144,7 +144,7 @@ def test_cuts_with_the_same_end_share_a_rule(control, fake):
 
 
 def test_own_and_protected_devices_need_a_second_yes(control, fake):
-    household.protect(PHONE, True)
+    household.protect([PHONE], True)
     for key in (PC, PHONE):
         assert problem(lambda key=key: control.cut([key], HOUR)) == "device_guarded"
     assert fake.rules == []
@@ -229,11 +229,75 @@ def test_an_unreadable_rule_of_somebody_else_does_no_harm(control, fake):
     assert PHONE in fake.offline()
 
 
+# --- what a real router showed ---------------------------------------------------------
+
+
+def test_an_old_row_with_the_same_ip_is_not_this_computer(control, fake, monkeypatch):
+    fake.hosts.append(host(GUEST, "old", PC_IP, active=False))
+    assert [r.device.key for r in control.look().rows if r.mine] == [PC]
+    # The card's own address counts, even when an IP address says otherwise.
+    monkeypatch.setattr(network, "own_macs", lambda: {TV.replace(":", ""), "0A0000000001"})
+    assert [r.device.key for r in control.look().rows if r.mine] == [TV]
+    assert problem(lambda: control.cut([TV], HOUR)) == "device_guarded"
+
+
+def test_the_cards_of_this_computer_are_readable():
+    cards = network.own_macs()
+    assert cards and all(mac_key(mac) for mac in cards)
+
+
+def test_names_and_ports(control, fake):
+    fake.hosts.append(host(GUEST, "given-by-itself", "192.168.1.20", port="LAN4", actual="Chosen"))
+    home = control.look()
+    assert home.row(GUEST).name == "Chosen" and home.row(GUEST).device.wired
+    assert not home.row(PHONE).device.wired and home.row(PHONE).name == "phone"
+
+
+def two_access_points(fake):
+    """One phone on the router's Wi-Fi and, under another address, behind a second access point."""
+    fake.hosts = [host(PC, "desktop", PC_IP), host(PHONE, "Phone-Wireless", "192.168.1.8"),
+                  host(GUEST, "Phone-Ethernet", "192.168.1.20", port="LAN4", active=False),
+                  host(TV, "tv", "192.168.1.9")]  # fmt: skip
+
+
+def test_one_phone_in_two_rows(control, fake):
+    two_access_points(fake)
+    home = control.look()
+    assert home.row(PHONE).looks_like == "Phone-Ethernet" and home.row(TV).looks_like is None
+    control.cut([PHONE], None)
+    assert fake.offline() == {PHONE}, "a likeness alone never cuts another device"
+    control.restore([PHONE])
+    household.rename(PHONE, "Kid")
+    household.rename(GUEST, "kid")
+    home = control.cut([PHONE], HOUR)
+    assert fake.offline() == {PHONE, GUEST} and home.row(PHONE).looks_like is None
+    control.restore([GUEST])
+    assert fake.offline() == set() and fake.rules == []
+
+
+def test_protecting_one_row_guards_the_other(control, fake):
+    two_access_points(fake)
+    household.rename(PHONE, "Mine")
+    household.rename(GUEST, "Mine")
+    household.protect([GUEST], True)
+    assert problem(lambda: control.cut([PHONE], HOUR)) == "device_guarded"
+    control.cut_others(HOUR)
+    assert fake.offline() == {TV}
+
+
+def test_the_right_line_among_those_of_a_real_router(control, fake):
+    fake.extra_wans = real_wans()
+    control.cut_line(None)
+    assert fake.stay_down
+    control.restore_line()
+    assert not fake.stay_down
+
+
 # --- everyone else -------------------------------------------------------------------------
 
 
 def test_everyone_except_mine(control, fake, pace):
-    household.protect(PHONE, True)
+    household.protect([PHONE], True)
     home = control.cut_others(3 * HOUR)
     assert fake.offline() == {TV, MADE_UP} and len(fake.rules) == 1
     fake.hosts.append(host(GUEST, "guest", "192.168.1.20"))
@@ -345,7 +409,7 @@ def test_the_watcher_deletes_ended_rules(control, fake, pace, monkeypatch, emitt
 
 def test_names_and_protection(control):
     household.rename(PHONE, "  my   phone ")
-    household.protect(PHONE, True)
+    household.protect([PHONE], True)
     row = control.look().row(PHONE)
     assert row.name == "my phone" and row.protected
     household.rename(PHONE, "")
@@ -353,10 +417,10 @@ def test_names_and_protection(control):
 
 
 def test_a_damaged_file_never_drops_the_protection(control, fake, home):
-    household.protect(PHONE, True)
+    household.protect([PHONE], True)
     (home / "devices.json").write_text("{")
     assert problem(lambda: control.cut([PHONE], HOUR)) == "devices_file_damaged"
-    assert problem(lambda: household.protect(TV, True)) == "devices_file_damaged"
+    assert problem(lambda: household.protect([TV], True)) == "devices_file_damaged"
     assert fake.rules == []
 
 

@@ -120,7 +120,7 @@ def _device_rows(home):
             end = home.end(row.cut)
             marks.append(text("device_cut_until", time=when(end)) if end else text("device_cut_open"))
         state = "*" if row.device.active else " "
-        yield f"{state} {row.name:28} {row.device.ip or '-':16} {row.device.key}  {', '.join(marks)}"
+        yield f"{state} {row.name:28} {row.device.port or '-':6} {row.device.ip or '-':16} {row.device.key}  {', '.join(marks)}"
 
 
 def _show_home(home, as_json=False):
@@ -140,7 +140,7 @@ def devices(args):
 def _find(home, wanted):
     """One device by its name or address."""
     found = [r for r in home.rows if wanted.casefold() in (r.name.casefold(), r.device.key.casefold())]
-    if len(found) != 1:
+    if not found or any(r.device.key not in found[0].mates for r in found):
         raise AppError("device_unknown" if not found else "device_several", name=wanted)
     return found[0]
 

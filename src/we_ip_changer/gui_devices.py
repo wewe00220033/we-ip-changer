@@ -10,8 +10,8 @@ from we_ip_changer.control import Control
 from we_ip_changer.errors import AppError
 from we_ip_changer.i18n import is_rtl, text, when
 
-COLUMNS = "name", "ip", "mac", "state"
-MOST_ROWS, FEWEST_ROWS = 8, 3
+COLUMNS = "name", "via", "ip", "mac", "state"
+MOST_ROWS, USUAL_ROWS, FEWEST_ROWS = 20, 8, 3
 PRESETS = (
     ("minutes", 5), ("minutes", 30), ("hours", 1), ("hours", 2), ("hours", 6), ("hours", 12), ("days", 1),
 )  # fmt: skip
@@ -23,11 +23,11 @@ class DevicesDialog:
     def __init__(self, window, directed, colors, home=None):
         self.window, self.directed, self.colors = window, directed, colors
         self.home = home
-        self.box, self.problem = window._dialog("ui_devices")
+        self.fitted = None  # the rows and names that the size was made for
+        self.box, self.problem = window._dialog("ui_devices", resizable=True)
         self.box.reopen = lambda: DevicesDialog(window, directed, colors, self.home)
         self._draw()
-        self._shrink()
-        window._place(self.box)
+        self._fit()
         if home:
             self._fill()
         if window.worker:  # drawn again in another size while something was running
@@ -71,15 +71,31 @@ class DevicesDialog:
         self.copied = w._label(last, "", 12, "good")
         self.copied.pack(side=w.start)
 
-    def _shrink(self):
-        """Fewer rows on a small screen, where the buttons at the bottom would be lost."""
-        self.details.configure(text="\n" * 3)  # the longest explanation
-        for rows in range(MOST_ROWS, FEWEST_ROWS - 1, -1):
-            self.table.configure(height=rows)
+    def _fit(self):
+        """Room for every device and its whole name, as far as the screen allows. Too many rows
+        would push the buttons at the bottom off a small screen."""
+        w, rows = self.window, self.home.rows if self.home else ()
+        names = [self.directed(row.name) for row in rows]
+        if self.fitted == names:
+            return  # the user may have moved the dialog or changed its size
+        self.fitted = names
+        wanted = self.widths | {"name": max(map(self.measure, [*names, "M" * 14])) + w.px(24)}
+        edges = self.bar.winfo_reqwidth() + 2 * w.px(20) + w.px(8)
+        wanted["name"] -= max(sum(wanted.values()) + edges - w.space[0], 0)
+        # A table that is already shown never asks for more width, so its frame does.
+        self.room.configure(width=sum(wanted.values()) + self.bar.winfo_reqwidth())
+        self.box.update()
+        for name, width in wanted.items():
+            self.table.column(name, width=width)
+        shown = self.details["text"]
+        self.details.configure(text="\n" * 4)  # the longest explanation
+        for height in range(min(max(len(rows), USUAL_ROWS), MOST_ROWS), FEWEST_ROWS - 1, -1):
+            self.table.configure(height=height)
             self.box.update_idletasks()
-            if self.box.winfo_reqheight() <= self.window.space[1]:
+            if self.box.winfo_reqheight() <= w.space[1]:
                 break
-        self.details.say("")
+        self.details.configure(text=shown)
+        w._place(self.box)
 
     def _button(self, parent, label, color, action):
         return self.window._button(parent, self.directed(label), color, action)
@@ -100,6 +116,7 @@ class DevicesDialog:
     def _table(self, parent):
         w, colors = self.window, self.colors
         font = tkfont.Font(parent, w.font(12))
+        self.measure = font.measure
         look = ttk.Style(parent)
         look.configure("Devices.Treeview", background=colors["back"], fieldbackground=colors["back"],
                        foreground=colors["text"], borderwidth=0, font=w.font(12),
@@ -113,19 +130,23 @@ class DevicesDialog:
         # The longest text of each column. Fonts differ, so a fixed width would cut some off.
         longest = (text("device_cut_until", time=text("time_date", time="00:00", date="00/00")),
                    text("device_protected"), text("device_made_up"))  # fmt: skip
-        samples = "M" * 14, "000.000.000.000", "DD:DD:DD:DD:DD:DD", " · ".join(longest)
+        samples = "M" * 14, text("via_wifi"), "000.000.000.000", "DD:DD:DD:DD:DD:DD", " · ".join(longest)
         self.table = ttk.Treeview(
             parent, columns=names, displaycolumns=names[::-1] if is_rtl() else names, show="headings",
             height=8, selectmode="browse", style="Devices.Treeview",
         )  # fmt: skip
-        for name, sample in zip(COLUMNS, samples, strict=True):
+        self.widths = {n: font.measure(s) + w.px(24) for n, s in zip(COLUMNS, samples, strict=True)}
+        for name, width in self.widths.items():
             self.table.heading(name, text=self.directed(text("column_" + name)), anchor=w.anchor)
-            self.table.column(name, width=font.measure(sample) + w.px(24), anchor=w.anchor)
+            self.table.column(name, width=width, anchor=w.anchor,
+                              stretch=name in ("name", "state"))  # fmt: skip
         for tag in ("text", "dim", "title", "bad"):
             self.table.tag_configure(tag, foreground=colors[tag])
-        bar = ttk.Scrollbar(parent, command=self.table.yview)
-        self.table.configure(yscrollcommand=bar.set)
-        bar.pack(side=w.end, fill="y")
+        self.room = tk.Frame(parent, bg=colors["card"], height=0)
+        self.room.pack()
+        self.bar = ttk.Scrollbar(parent, command=self.table.yview)
+        self.table.configure(yscrollcommand=self.bar.set)
+        self.bar.pack(side=w.end, fill="y")
         self.table.pack(side=w.start, fill="both", expand=True)
         self.table.bind("<<TreeviewSelect>>", lambda _: self._selected())
 
@@ -157,9 +178,12 @@ class DevicesDialog:
         for row in self.home.rows:
             plain = "text" if row.device.active else "dim"
             color = "bad" if row.cut else "title" if row.guarded else plain
-            shown = row.name, row.device.ip or "—", row.device.key, " · ".join(self._state(row))
-            self.table.insert("", "end", iid=row.device.key, tags=(color,),
-                              values=(self.directed(shown[0]), *shown[1:3], self.directed(shown[3])))  # fmt: skip
+            d = row.device
+            via = d.port if d.wired else self.directed(text("via_wifi")) if d.port else "—"
+            state = self.directed(" · ".join(self._state(row)))
+            shown = self.directed(row.name), via, d.ip or "—", d.key, state
+            self.table.insert("", "end", iid=d.key, tags=(color,), values=shown)
+        self._fit()
         if chosen and self.table.exists(chosen[0]):
             self.table.selection_set(chosen[0])
         self.status.say(" ".join(self._summary()))
@@ -190,7 +214,7 @@ class DevicesDialog:
         cut = bool(row and row.cut)
         self._set("ui_cut", free and row, text("ui_restore" if cut else "ui_cut"), "main" if cut else "stop")
         self._set("ui_rename", free and row)
-        guarded = bool(row and row.protected)
+        guarded = bool(row and self._any_protected(row))
         self._set("ui_protect", free and row, text("ui_unprotect" if guarded else "ui_protect"))
         self._set("ui_copy_ip", row and row.device.ip)
         self._set("ui_copy_mac", row)
@@ -211,6 +235,12 @@ class DevicesDialog:
             yield text("device_lease", hours=hours, minutes=minutes)
         elif d.source:
             yield text("device_static")
+        if len(row.mates) > 1:
+            yield text("device_mates", count=len(row.mates))
+        if row.looks_like:
+            yield text("device_looks_like", name=row.looks_like)
+        if d.wired:
+            yield text("device_wired", port=d.port)
         if row.cut:
             yield text("device_cut_note")
         if row.other_rule:
@@ -330,7 +360,11 @@ class DevicesDialog:
 
     def protect(self):
         row = self.row
-        self._remember(lambda: household.protect(row.device.key, not row.protected))
+        on = not self._any_protected(row)
+        self._remember(lambda: household.protect(row.mates, on))
+
+    def _any_protected(self, row):
+        return any(self.home.row(key).protected for key in row.mates)
 
     def _remember(self, change):
         """These are kept on this computer, so the router is not asked again."""

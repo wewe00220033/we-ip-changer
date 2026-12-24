@@ -29,10 +29,9 @@ class Row:
     new: bool
     cut: Rule | None
     other_rule: str | None  # the name of a rule that somebody else made for it
-
-    @property
-    def guarded(self):
-        return self.mine or self.protected
+    mates: tuple = ()  # all addresses that the user gave this name, its own included
+    guarded: bool = False  # one of these is this computer or protected
+    looks_like: str | None = None  # the name of another row that may be the same device
 
 
 @dataclass(frozen=True)
@@ -63,23 +62,50 @@ class Home:
 
     def with_book(self, book):
         """The same devices after a name or a protection has changed."""
-        return replace(self, rows=tuple(
-            replace(r, name=book.names.get(r.device.key) or r.device.name or r.device.key,
-                    protected=r.device.key in book.protected)
-            for r in self.rows
-        ))  # fmt: skip
+        return replace(self, rows=_named(self.rows, book))
 
     def to_dict(self):
         return {
             "devices": [
                 {"name": r.name, "mac": r.device.key, "ip": r.device.ip, "online": r.device.active,
-                 "source": r.device.source, "lease": r.device.lease, "mine": r.mine,
+                 "port": r.device.port, "source": r.device.source, "lease": r.device.lease, "mine": r.mine,
                  "protected": r.protected, "made_up_mac": r.device.made_up_mac, "cut": bool(r.cut),
                  "until": r.cut and r.cut.until and self.end(r.cut).isoformat()}
                 for r in self.rows
             ],
             "line": self.line and asdict(self.line),
         }  # fmt: skip
+
+
+def _base_name(name):
+    """The router adds how a device is connected, so one phone appears under two names."""
+    return re.sub(r"-(wireless|ethernet)$", "", name.casefold())
+
+
+def _named(rows, book):
+    """Names and protection from the book. Rows that the user gave the same name are one device
+    with several addresses, as with a phone that uses two access points: they are cut, restored
+    and protected together."""
+    rows = [
+        replace(r, name=book.names.get(r.device.key) or r.device.name or r.device.key,
+                protected=r.device.key in book.protected)
+        for r in rows
+    ]  # fmt: skip
+    groups, alike = {}, {}
+    for row in rows:
+        own_name = book.names.get(row.device.key)
+        groups.setdefault(own_name.casefold() if own_name else row.device.key, []).append(row)
+        if row.name != row.device.key:
+            alike.setdefault(_base_name(row.name), []).append(row)
+    done = []
+    for group in groups.values():
+        mates = tuple(row.device.key for row in group)
+        guarded = any(row.mine or row.protected for row in group)
+        for row in group:
+            others = [r.name for r in alike.get(_base_name(row.name), ()) if r.device.key not in mates]
+            done.append(replace(row, mates=mates, guarded=guarded, looks_like=next(iter(others), None)))
+    done.sort(key=lambda r: (not r.mine, not r.device.active, r.name.casefold()))
+    return tuple(done)
 
 
 def _whole_minute(moment):
@@ -111,7 +137,7 @@ class Control:
         clock = session.do(lambda r: r.clock())
         rules = self._tidy(session, clock)
         devices = {d.key: d for d in session.do(lambda r: r.devices())}
-        book, own_ip = household.book(), network.own_address()
+        book, own = household.book(), self._own(devices.values())
         new = household.meet(devices)
         offset = self._offset(clock)
         ends = [rule.until + offset for rule in rules if rule.kind and rule.until]
@@ -125,14 +151,20 @@ class Control:
         for key, device in devices.items():
             its = [rule for rule in rules if key in rule.keys and rule.enabled]
             rows.append(Row(
-                device, book.names.get(key) or device.name or key,
-                mine=bool(own_ip) and device.ip == own_ip,
-                protected=key in book.protected, new=key in new,
+                device, "", mine=key in own, protected=False, new=key in new,
                 cut=next((rule for rule in its if rule.kind), None),
                 other_rule=next((rule.name or "-" for rule in its if not rule.kind), None),
             ))  # fmt: skip
-        rows.sort(key=lambda r: (not r.mine, not r.device.active, r.name.casefold()))
-        return Home(tuple(rows), clock, offset, household.cuts().line, tuple(left_out))
+        return Home(_named(rows, book), clock, offset, household.cuts().line, tuple(left_out))
+
+    def _own(self, devices):
+        """Which of these is this computer. An address that it has now may have belonged to
+        another device before, and the router still lists that one."""
+        cards = {mac_key(mac) for mac in network.own_macs()}
+        if found := {d.key for d in devices if d.key in cards}:
+            return found
+        ip = network.own_address()
+        return {d.key for d in devices if d.active and ip and d.ip == ip}
 
     def _offset(self, clock):
         return datetime.fromtimestamp(self.pace.clock()) - clock.now
@@ -162,9 +194,9 @@ class Control:
         `sure` is needed for this computer and for protected devices."""
         with self._session() as session:
             home = self._look(session)
-            rows = [home.row(key) for key in keys]
-            if None in rows:
+            if any(home.row(key) is None for key in keys):
                 raise AppError("device_gone")
+            rows = [home.row(key) for key in self._with_mates(home, keys)]
             for row in rows:
                 if row.guarded and not sure:
                     raise AppError("device_guarded", name=row.name)
@@ -172,6 +204,10 @@ class Control:
                     raise AppError("device_other_rule", name=row.name, rule=row.other_rule)
             self._cut(session, DEVICE, rows, self._end(home, length), home)
             return self._look(session)
+
+    @staticmethod
+    def _with_mates(home, keys):
+        return dict.fromkeys(mate for key in keys if home.row(key) for mate in home.row(key).mates)
 
     def cut_others(self, length):
         """Everyone except this computer and the protected devices."""
@@ -244,18 +280,21 @@ class Control:
             raise AppError("restore_unconfirmed")
 
     def restore(self, keys):
-        return self._restore(frozenset(keys), {DEVICE, HOME})
+        with self._session() as session:
+            mates = self._with_mates(self._look(session), keys)
+            self._drop(session, frozenset(keys) | frozenset(mates), {DEVICE, HOME})
+            return self._look(session)
 
     def restore_others(self):
         """End the cut of everyone else. A device that was cut on its own stays cut."""
-        return self._restore(None, {HOME})
+        return self._restore({HOME})
 
     def restore_all(self):
-        return self._restore(None, {DEVICE, HOME})
+        return self._restore({DEVICE, HOME})
 
-    def _restore(self, keys, kinds):
+    def _restore(self, kinds):
         with self._session() as session:
-            self._drop(session, keys, kinds)
+            self._drop(session, None, kinds)
             return self._look(session)
 
     # --- the line of the whole home --------------------------------------------------
@@ -332,8 +371,7 @@ class Control:
         devices, rules, clock = parts["devices"], parts["rules"], parts["clock"]
         fine = not any(isinstance(part, AppError) for part in parts.values())
         if fine:
-            own = network.own_address()
-            mine = bool(own) and any(d.ip == own for d in devices)
+            mine = bool(self._own(devices))
             yield "report_devices", {"count": len(devices), "online": sum(d.active for d in devices)}
             yield "report_mine" if mine else "own_device_unknown", {}
             yield "report_rules", {"count": len(rules), "own": sum(bool(r.kind) for r in rules)}

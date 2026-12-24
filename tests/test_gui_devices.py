@@ -3,10 +3,10 @@ import tkinter.font as tkfont
 from datetime import timedelta
 
 import pytest
-from fake_router import MADE_UP, PC, PC_IP, PHONE, TV
+from fake_router import MADE_UP, PC, PC_IP, PHONE, TV, host
 from test_gui import colors_of, one_line, press, walk, window  # noqa: F401
 
-from we_ip_changer import autostart, gui, gui_devices, household, i18n, network, watcher
+from we_ip_changer import autostart, config, gui, gui_devices, household, i18n, network, watcher
 from we_ip_changer.control import Control
 from we_ip_changer.service import Service
 
@@ -75,7 +75,7 @@ def test_an_open_cut_says_so(devices, fake):
 @pytest.mark.parametrize("key", [PC, TV])
 @pytest.mark.parametrize("no_at", [0, 1, 2, None])
 def test_own_and_protected_devices_have_two_red_questions_first(devices, fake, key, no_at):
-    household.protect(TV, True)
+    household.protect([TV], True)
     devices.refresh()
     devices.window.settle()
     devices.choose(key)
@@ -245,14 +245,14 @@ def test_the_report(devices, window, fake):  # noqa: F811
 def test_everything_fits(devices, window, fake, language):  # noqa: F811
     window.speak(language)
     window.settle()
-    household.protect(MADE_UP, True)
+    household.protect([MADE_UP], True)
     Control(Service(pace=window_pace(window))).cut([MADE_UP], timedelta(days=3), sure=True)
     dialog = gui_devices.DevicesDialog(window, gui.directed, gui.COLORS)
     window.settle()
     dialog.table.selection_set(MADE_UP)
     window.root.update()
     font = tkfont.Font(window.root, window.font(12))
-    for name, value in zip(("name", "ip", "mac", "state"), dialog.table.item(MADE_UP)["values"], strict=True):
+    for name, value in zip(gui_devices.COLUMNS, dialog.table.item(MADE_UP)["values"], strict=True):
         assert font.measure(value) < dialog.table.column(name)["width"], value
     for c in walk(dialog.box):
         if isinstance(c, tk.Label | tk.Button) and c["text"]:
@@ -267,10 +267,46 @@ def window_pace(window):  # noqa: F811
     return FakePace()
 
 
+def test_long_names_and_many_devices_are_visible(devices, window, fake):  # noqa: F811
+    long = "Somebodys-Very-Long-Phone-Name-Wireless"
+    fake.hosts += [host(f"00:00:5E:00:53:{n:02}", f"{long}{n}", f"192.168.1.{n}") for n in range(20, 31)]
+    window.space = window.root.winfo_screenwidth(), 5000
+    devices.refresh()
+    window.settle()
+    assert int(devices.table["height"]) == 15
+    font = tkfont.Font(window.root, window.font(12))
+    shown = devices.table.item("00:00:5E:00:53:20")["values"][0]
+    assert font.measure(shown) < devices.table.column("name")["width"]
+    assert devices.box.resizable() == (True, True)
+
+
+def test_the_window_opens_at_full_size_unless_told_otherwise(monkeypatch):
+    calls = []
+
+    class Root:
+        def mainloop(self):
+            calls.append("loop")
+
+    class Stub:
+        worker = None
+
+        def __init__(self, root):
+            self.settings = config.load()
+
+    monkeypatch.setattr(gui, "_sharp_text", lambda: None)
+    monkeypatch.setattr(gui, "new_root", Root)
+    monkeypatch.setattr(gui, "Window", Stub)
+    monkeypatch.setattr(gui, "fill_screen", lambda root: calls.append("full"))
+    gui.main()
+    config.update({"full_window": False})
+    gui.main()
+    assert calls == ["full", "loop", "loop"]
+
+
 def test_a_small_screen_gets_fewer_rows(devices, window):  # noqa: F811
     window.space = window.space[0], devices.box.winfo_reqheight() - 40
     small = gui_devices.DevicesDialog(window, gui.directed, gui.COLORS, devices.home)
-    assert int(small.table["height"]) < gui_devices.MOST_ROWS
+    assert int(small.table["height"]) < gui_devices.USUAL_ROWS
     assert small.box.winfo_reqheight() <= window.space[1]
     small.box.destroy()
 

@@ -55,9 +55,9 @@ def rename(key, name):
     _save(Book(names, old.protected, old.known))
 
 
-def protect(key, on):
+def protect(keys, on):
     old = book()
-    protected = [k for k in old.protected if k != key] + ([key] if on else [])
+    protected = [k for k in old.protected if k not in keys] + (list(keys) if on else [])
     _save(Book(old.names, tuple(protected), old.known))
 
 

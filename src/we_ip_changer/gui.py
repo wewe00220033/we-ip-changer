@@ -720,12 +720,12 @@ class Window:
 
     # --- dialogs -------------------------------------------------------------------
 
-    def _dialog(self, key, color="bad"):
+    def _dialog(self, key, color="bad", resizable=False):
         """A new dialog, and a paragraph for problems that is not placed yet."""
         box = tk.Toplevel(self.root, bg=COLORS["card"], padx=self.px(20), pady=self.px(16))
         box.title(text(key))
         box.transient(self.root)
-        box.resizable(False, False)
+        box.resizable(resizable, resizable)  # before the dark title bar, which this would undo
         _dress(box)
         box.bind("<Escape>", lambda _: box.destroy())
         return box, self._paragraph(box, 460, color)
@@ -1095,6 +1095,15 @@ def new_root(tries=5):
             time.sleep(0.3)
 
 
+def fill_screen(root):
+    """Maximised, with its title bar and the taskbar. Made smaller, it has its usual size."""
+    with contextlib.suppress(tk.TclError):  # not every window manager can
+        if sys.platform == "win32":
+            root.state("zoomed")
+        else:
+            root.attributes("-zoomed", True)
+
+
 def main():
     _sharp_text()
     root = new_root()
@@ -1105,6 +1114,8 @@ def main():
 
     root.report_callback_exception = crashed
     window = Window(root)
+    if window.settings.full_window:
+        fill_screen(root)
     root.mainloop()
     if window.worker:
         # Let it log out of the router. Tk objects must also be freed by this thread.

@@ -3,7 +3,7 @@ from datetime import datetime
 import pytest
 from fake_router import PASSWORD, USER, FakeRouter
 
-from we_ip_changer import cli, credentials, i18n, publicip, updates
+from we_ip_changer import cli, credentials, i18n, network, publicip, updates
 from we_ip_changer.errors import Cancelled
 from we_ip_changer.pace import Pace
 from we_ip_changer.routers import DEFAULT
@@ -84,6 +84,7 @@ def linked(fake, monkeypatch, pace):
     fake.log.clear()
     fake.now = lambda: datetime.fromtimestamp(pace.clock()) + fake.clock_error
     monkeypatch.setattr(publicip, "lookup", lambda *a: publicip.PublicIP(fake.ip))
+    monkeypatch.setattr(network, "own_macs", frozenset)  # not those of the real computer
     monkeypatch.setattr(cli, "Service", lambda emit: Service(emit, pace))
     return login
 

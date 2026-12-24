@@ -36,10 +36,16 @@ class Device:
     active: bool
     source: str  # "DHCP" or "Static"
     lease: int  # seconds
+    port: str = ""  # how it reaches the router: "SSID1", "LAN4"
 
     @property
     def key(self):
         return mac_key(self.mac)
+
+    @property
+    def wired(self):
+        """By cable, or through another access point that hangs on this cable."""
+        return self.port.upper().startswith("LAN")
 
     @property
     def made_up_mac(self):

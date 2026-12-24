@@ -138,11 +138,12 @@ def parse_devices(reply):
     return [
         Device(
             mac=str(item["MACAddress"]),
-            name=str(item.get("FriendlyName") or item.get("HostName") or "").strip(),
+            name=str(item.get("ActualName") or item.get("HostName") or "").strip(),
             ip=clean_ipv4(item.get("IPAddress")),
             active=_yes(item.get("Active46", item.get("Active"))),
             source=str(item.get("AddressSource") or ""),
             lease=int(item["LeaseTime"]) if str(item.get("LeaseTime")).isdigit() else 0,
+            port=str(item.get("Layer2Interface") or ""),
         )
         for item in _items(reply)
         if mac_key(item.get("MACAddress"))

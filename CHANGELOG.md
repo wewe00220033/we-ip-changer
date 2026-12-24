@@ -7,6 +7,8 @@ Tested against a fake router only. Not yet tried on a real one.
 - **Devices**: a list of everything at home with IP and MAC address, your own names, copying, and a mark on this computer and on random MAC addresses.
 - Cut the internet of one device, for a time or until you restore it. The router ends a timed cut by itself, even while the computer is off. Wi-Fi stays connected.
 - Cut everyone except this computer and the protected devices, or the line of the whole home.
+- Rows with the same name are one device: cut, restored and protected together. The list shows whether a device comes in by Wi-Fi or through a cable port, and points out rows that look alike.
+- The window opens at full size (`full_window` turns that off).
 - Protected devices and this computer need two more confirmations.
 - The watcher does not repair a line that you cut, brings it back on time, and deletes ended rules from the router.
 - **Check the router** reads how the router answers without changing anything. Its report contains no address, name or password.

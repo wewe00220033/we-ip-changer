@@ -18,6 +18,7 @@ You need [Python](https://www.python.org/downloads/) 3.10 or newer. There are no
 
 - **Icon:** choose **Desktop icon** to get `WE IP Changer` on the desktop and in the Start menu. If you move the project folder, make it again from the new place.
 - **Text size:** use **A+** and **A-** at the top, or `Ctrl` with `+`, `-` or the mouse wheel. `Ctrl+0` brings back the normal size.
+- **Full size:** the window opens maximised. **Settings** can turn that off.
 - **History:** every change of the IP, to copy or to clear. **Copy the steps on the screen** is there too, to send them when something goes wrong. These copies contain your IP.
 - **The question before a change** can be turned off in **Settings**, which also show the version and the link to GitHub.
 - **With Windows:** turn on **Start the watcher automatically with Windows**.
@@ -47,6 +48,7 @@ The phone must be on the same Wi-Fi and the computer must be on. To have the pag
 - **Cut everyone else** covers the devices known at that moment, except this computer and the protected ones. Devices that join later are not cut, and the program names them.
 - **Cut everyone and me** disconnects the router's own line. The same button brings it back without a reset. A timed one is ended by this program, so it stays cut while the computer is off.
 - **Protection:** your own and protected devices need two more confirmations.
+- **One device in two rows?** That happens with a second access point on a cable: a phone appears once on the router's Wi-Fi and once on a `LAN` port. Use **Rename** to give both rows the same name, and they are cut, restored and protected together.
 - **Random MAC:** a phone can change its address and escape a cut. The list marks such devices.
 - The router allows a cut device one minute a day, at 4 am. Rules made on the router's own page are never touched.
 

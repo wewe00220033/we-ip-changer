@@ -29,11 +29,27 @@ MADE_UP = "02:00:5E:00:53:05"
 PC_IP = "192.168.1.7"
 
 
-def host(mac, name, ip, active=True, source="DHCP"):
-    return {"ID": f"InternetGatewayDevice.LANDevice.1.Hosts.Host.{mac[-1]}.", "FriendlyName": "",
+def host(mac, name, ip, active=True, source="DHCP", port="SSID1", actual=""):
+    """The fields of a real HG630 V2, from the report of 0.6.0 (which has no values in it)."""
+    return {"ID": f"InternetGatewayDevice.LANDevice.1.Hosts.Host.{mac[-1]}.", "ActualName": actual,
             "HostName": name, "MACAddress": mac, "IPAddress": ip, "Active46": active, "Active": active,
-            "AddressSource": source, "LeaseTime": 7260 if source == "DHCP" else 0, "IconType": "",
-            "V6Active": False, "Ipv6Addrs": []}  # fmt: skip
+            "AddressSource": source, "LeaseTime": "7260" if source == "DHCP" else "0", "IconType": "",
+            "V6Active": False, "Ipv6Addrs": [], "IPv6Address": "", "ParentControl": False,
+            "ParentControlEnable": False, "MacFilterID": "", "Layer2Interface": port,
+            "WlanActive": active and port.startswith("SSID"), "VendorClassID": "", "domain": ip}  # fmt: skip
+
+
+def real_wans():
+    """What the same report shows besides the active line: another default one that is down, one
+    that is turned off although its cable is up, and one that is no PPPoE at all."""
+    def wan(number, **changes):
+        return {"ID": f"InternetGatewayDevice.WANDevice.1.WANConnectionDevice.{number}.WANPPPConnection.1.",
+                "Name": f"SPARE_{number}", "ConnectionType": "PPP_Routed", "IPv4Addr": "",
+                "ConnectionStatus": "PendingDisconnect", "AccessStatus": "Down", "IsDefault": 0,
+                "Enable": False, "PPPTrigger": "AlwaysOn", "ServiceList": "INTERNET"} | changes  # fmt: skip
+
+    return [wan(1, IsDefault=1, Enable=True), wan(2), wan(3, ConnectionType="Bridged"),
+            wan(4, AccessStatus="Up")]  # fmt: skip
 
 
 @functools.cache

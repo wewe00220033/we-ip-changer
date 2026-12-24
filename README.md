@@ -63,7 +63,7 @@ gradle :app:connectedReleaseAndroidTest  # على محاكي أو موبايل
 - `core/`: كل حاجة مش أندرويد: الراوتر، والفحص، وخطوات التغيير.
 - `app/`: الشاشة، والتشفير، والواي فاي.
 - لإصدار جديد: زوّد `versionCode` و`versionName`، وارفع tag زي `android-v0.1.0`.
-- لمفتاح توقيع ثابت: ضيف في أسرار المستودع `ANDROID_KEYSTORE_BASE64` و`ANDROID_KEYSTORE_PASSWORD` و`ANDROID_KEY_ALIAS`.
+- لمفتاح توقيع ثابت: اعمله بـ `tools/make_key.py`، وحط بصمته في `.github/signer.sha256`، وضيف في أسرار المستودع `ANDROID_KEYSTORE_BASE64` و`ANDROID_KEYSTORE_PASSWORD`. أي إصدار بمفتاح تاني بيترفض.
 
 الرخصة [MIT](LICENSE). قواعد اختيار الاتصال مأخوذة من [huawei-wan-reconnect](licenses/huawei-wan-reconnect-LICENSE.txt).
 

@@ -40,11 +40,10 @@ jobs:
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          if [ -z "$KEYSTORE" ]; then echo "::notice title=signature::temporary key"; exit; fi
+          if [ -z "$KEYSTORE" ]; then exit; fi
           echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/own.keystore"
-          { echo "KEYSTORE_FILE=$RUNNER_TEMP/own.keystore"; echo "KEYSTORE_PASSWORD=$PASSWORD"; echo "KEY_ALIAS=$ALIAS"; } >> "$GITHUB_ENV"
+          { echo "KEYSTORE_FILE=$RUNNER_TEMP/own.keystore"; echo "KEYSTORE_PASSWORD=$PASSWORD"; } >> "$GITHUB_ENV"
       - name: Build the APK
         shell: bash
         run: $GRADLE :app:assembleRelease 2>&1 | tee build.log
@@ -55,7 +54,15 @@ jobs:
         run: |
           mkdir out && cp app/build/outputs/apk/release/app-release.apk out/we-ip-changer.apk
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$tools/apksigner" verify --min-sdk-version 26 out/we-ip-changer.apk
+          "$tools/apksigner" verify --print-certs --min-sdk-version 26 out/we-ip-changer.apk > signature.txt
+          signer=$(grep -m1 -oE "SHA-256 digest: [0-9a-f]{64}" signature.txt | cut -d" " -f3)
+          if [ "$signer" = "$(cat .github/signer.sha256)" ]; then
+            echo "::notice title=signature::our permanent key"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "::error title=signature::A release must be signed with the permanent key"; exit 1
+          else
+            echo "::notice title=signature::temporary key"
+          fi
           about=$("$tools/aapt2" dump badging out/we-ip-changer.apk | grep -E "^(package|sdkVersion|minSdk|targetSdk|uses-permission|application-label)" | cut -c1-150)
           (cd out && sha256sum we-ip-changer.apk > we-ip-changer.apk.sha256)
           text=$(printf '%s\n%s bytes\n%s' "$(cat out/we-ip-changer.apk.sha256)" "$(stat -c %s out/we-ip-changer.apk)" "$about")

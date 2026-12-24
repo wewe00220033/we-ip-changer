@@ -56,6 +56,6 @@ gradle :app:connectedReleaseAndroidTest  # on an emulator or a phone
 - `core/`: everything that is not Android: the router, the checks and the steps of a change.
 - `app/`: the screen, the encryption and the Wi-Fi.
 - For a release: raise `versionCode` and `versionName`, and push a tag such as `android-v0.1.0`.
-- For a permanent signing key: add `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS` to the repository's secrets.
+- For a permanent signing key: make one with `tools/make_key.py`, put its fingerprint in `.github/signer.sha256`, and add `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` to the repository's secrets. A release signed with any other key is refused.
 
 [MIT](LICENSE) licence. The rules for choosing the connection are adapted from [huawei-wan-reconnect](licenses/huawei-wan-reconnect-LICENSE.txt).

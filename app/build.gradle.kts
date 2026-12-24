@@ -22,7 +22,7 @@ android {
         create("own") {
             storeFile = ownKey?.let { file(it) }
             storePassword = System.getenv("KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("KEY_ALIAS")
+            keyAlias = "release"
             keyPassword = System.getenv("KEYSTORE_PASSWORD")
         }
     }

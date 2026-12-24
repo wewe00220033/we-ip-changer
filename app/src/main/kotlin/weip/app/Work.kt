@@ -1,14 +1,11 @@
 package weip.app
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import java.io.File
 import kotlin.concurrent.thread
 import weip.AppError
 import weip.Cancelled
@@ -21,6 +18,8 @@ import weip.Net
 import weip.Pace
 import weip.PublicLookup
 import weip.Text
+import weip.Updates
+import weip.isNewer
 
 enum class Tone { PLAIN, GOOD, WARN, BAD }
 
@@ -36,6 +35,10 @@ class Line(val net: Net, val lookup: Lookup, private val end: () -> Unit = {}) :
 object Work {
     private val main = Handler(Looper.getMainLooper())
     private var pace = Pace()
+    private var looking = false
+
+    /** What a job works with. */
+    private class Job(val app: Context, val net: Net, val changer: Changer)
 
     var busy = false
         private set
@@ -45,8 +48,8 @@ object Work {
         private set
     val lines = mutableListOf<Message>()
 
-    /** The screen, while there is one. */
-    var onChange: () -> Unit = {}
+    /** The screen, while it can be seen. */
+    var onChange: (() -> Unit)? = null
 
     /** Replaced by the tests. */
     var connect: (Context) -> Line = { context ->
@@ -55,11 +58,11 @@ object Work {
     }
 
     fun link(context: Context, host: String, user: String, password: String) = start(context, false) {
-        it.link(host, user, password)
+        changer.link(host, user, password)
         Result(Message(Text.SETUP_DONE), Tone.GOOD)
     }
 
-    fun check(context: Context) = start(context, false) { changer ->
+    fun check(context: Context) = start(context, false) {
         val status = changer.status()
         for (one in status.shown) {
             val text = if (one == status.active) Text.ACTIVE_CONNECTION else Text.CONNECTION
@@ -78,8 +81,8 @@ object Work {
     }
 
     fun change(context: Context) = start(context, true) {
-        val outcome = it.change()
-        History(context.applicationContext).add(outcome)
+        val outcome = changer.change()
+        History(app).add(outcome)
         val after = outcome.after
         when {
             outcome.changed -> Result(Message(outcome.reason, outcome.before, after!!), Tone.GOOD, after, outcome.before)
@@ -89,38 +92,87 @@ object Work {
     }
 
     fun reboot(context: Context) = start(context, false) {
-        it.reboot()
+        changer.reboot()
         Result(Message(Text.REBOOTING), Tone.WARN)
+    }
+
+    /** Looks for a newer version, and when there is one, downloads it and has Android ask about it. */
+    fun update(context: Context) = start(context, false) {
+        say(Message(Text.UPDATE_CHECKING))
+        val updates = Updates(net)
+        val release = updates.newest()
+        Settings(app).found(release?.version)
+        if (release == null || !isNewer(release.version, BuildConfig.VERSION_NAME)) {
+            Result(Message(Text.UPDATE_NONE, BuildConfig.VERSION_NAME), Tone.GOOD)
+        } else {
+            say(Message(Text.UPDATE_DOWNLOADING, release.version))
+            val file = File(app.cacheDir, "update.apk")
+            try {
+                updates.download(release, file)
+                Installer(app).run { check(file); install(file) }
+            } finally {
+                file.delete()
+            }
+            Result(Message(Text.UPDATE_CONFIRM, release.version), Tone.PLAIN)
+        }
+    }
+
+    /** Once a day when the app is opened, without a word unless there is something new. */
+    fun lookForUpdate(context: Context) {
+        val app = context.applicationContext
+        val settings = Settings(app)
+        if (busy || looking || !settings.lookDue) return
+        looking = true
+        thread {
+            try {
+                settings.found(connect(app).use { Updates(it.net).newest() }?.version)
+            } catch (e: Exception) {
+                // No Wi-Fi or no internet. It is tried again when the app is next opened.
+            }
+            main.post {
+                looking = false
+                onChange?.invoke()
+            }
+        }
     }
 
     fun stop() {
         stoppable = false
         pace.cancel()
-        onChange()
+        onChange?.invoke()
     }
 
     /** Forgets the last result, when it no longer describes the linked router. */
     fun clear() {
         result = null
         lines.clear()
-        onChange()
+        onChange?.invoke()
     }
 
-    private fun start(context: Context, canStop: Boolean, job: (Changer) -> Result) {
+    /** For news that no job is waiting for. */
+    fun show(news: Result) {
+        if (busy) return
+        result = news
+        lines.clear()
+        onChange?.invoke()
+    }
+
+    private fun start(context: Context, canStop: Boolean, job: Job.() -> Result) {
         if (busy) return
         val app = context.applicationContext
+        app.startService(Intent(app, WorkService::class.java))
+        Notices(app).clear()
         val now = Pace()
         pace = now
         busy = true
         stoppable = canStop
         result = null
         lines.clear()
-        app.startService(Intent(app, WorkService::class.java))
-        onChange()
+        onChange?.invoke()
         thread {
             val found = try {
                 val limits = Limits(attempts = Settings(app).attempts)
-                connect(app).use { job(Changer(Vault(app), it.net, it.lookup, limits, now, ::say)) }
+                connect(app).use { Job(app, it.net, Changer(Vault(app), it.net, it.lookup, limits, now, emit = ::say)).job() }
             } catch (e: Cancelled) {
                 Result(e.problem, Tone.WARN)
             } catch (e: AppError) {
@@ -134,7 +186,7 @@ object Work {
                 result = found
                 lines.removeAll { it.text == found.message.text } // it is shown above them
                 app.stopService(Intent(app, WorkService::class.java))
-                onChange()
+                onChange?.invoke() ?: Notices(app).show(found)
             }
         }
     }
@@ -142,7 +194,7 @@ object Work {
     private fun say(message: Message) {
         main.post {
             lines += message
-            onChange()
+            onChange?.invoke()
         }
     }
 }
@@ -152,22 +204,7 @@ class WorkService : Service() {
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val words = Settings(this).apply(this)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, words.getString(R.string.working), NotificationManager.IMPORTANCE_LOW),
-        )
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
-        )
-        startForeground(
-            1,
-            Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.icon_front)
-                .setContentTitle(words.getString(R.string.working)).setContentIntent(open).build(),
-        )
+        startForeground(Notices.WORKING, Notices(this).working())
         return START_NOT_STICKY
-    }
-
-    private companion object {
-        const val CHANNEL = "work"
     }
 }

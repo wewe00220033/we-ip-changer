@@ -1,7 +1,13 @@
 package weip
 
 /** How to log in, saved once it has worked. */
-class Login(val host: String, val user: String, val password: String, val fingerprint: String?) {
+class Login(
+    val host: String,
+    val user: String,
+    val password: String,
+    val fingerprint: String?,
+    val model: String = ROUTERS.first().id,
+) {
     override fun toString() = "Login($host)" // never the password
 }
 
@@ -38,13 +44,15 @@ class Changer(
     private val lookup: Lookup,
     private val limits: Limits = Limits(),
     private val pace: Pace = Pace(),
+    private val routers: List<RouterModel> = ROUTERS,
     private val emit: (Message) -> Unit = {},
 ) {
     private fun say(text: Text, vararg args: Any) = emit(Message(text, *args))
 
     /** A logged-in router. It is always logged out at the end, whatever happens. */
     private inner class Session(private val login: Login) {
-        private val router = HuaweiHG630(login.host, login.fingerprint, net, limits.requestSeconds)
+        private val model = routers.firstOrNull { it.id == login.model } ?: throw AppError(Text.SAVED_UNREADABLE)
+        private val router = model.open(login.host, login.fingerprint, net, limits.requestSeconds)
         private var renewals = 2
 
         fun signIn() = try {
@@ -60,7 +68,7 @@ class Changer(
         }
 
         /** If the login had ended, log in and run the action again. */
-        fun <T> ask(action: (HuaweiHG630) -> T): T {
+        fun <T> ask(action: (Router) -> T): T {
             while (true) {
                 try {
                     return action(router)
@@ -84,20 +92,20 @@ class Changer(
     }
 
     /** Try the login once and save it only if it works. */
-    fun link(host: String, user: String, password: String) {
+    fun link(host: String, user: String, password: String, model: RouterModel = routers.first()) {
         if (password.isEmpty()) throw AppError(Text.PASSWORD_EMPTY)
         if (!isHome(host)) throw AppError(Text.HOST_NOT_LOCAL, host) // the login must never leave the house
-        val router = HuaweiHG630(host, null, net, limits.requestSeconds)
+        val router = model.open(host, null, net, limits.requestSeconds)
         try {
             router.login(user, password)
         } finally {
             router.logout()
         }
-        logins.save(Login(host, user, password, router.fingerprint))
+        logins.save(Login(host, user, password, router.fingerprint, model.id))
         say(Text.SETUP_DONE)
     }
 
-    fun status() = Status(session { it.ask(HuaweiHG630::connections) }, lookup.ask())
+    fun status() = Status(session { it.ask(Router::connections) }, lookup.ask())
 
     /** Dial until the public IP is proven to be different. */
     fun change(): Outcome {
@@ -106,7 +114,7 @@ class Changer(
         val before = confirmedIp(0) ?: throw AppError(Text.IP_UNKNOWN_BEFORE)
         say(Text.IP_NOW, before)
         return session { session ->
-            val target = pick(session.ask(HuaweiHG630::connections))
+            val target = pick(session.ask(Router::connections))
             say(Text.CONNECTION, target.name, target.ipv4)
             change(session, target, before)
         }
@@ -153,7 +161,7 @@ class Changer(
         while (pace.now() < deadline) {
             pace.sleep(every)
             val connections = try {
-                session.ask(HuaweiHG630::connections)
+                session.ask(Router::connections)
             } catch (e: NoReply) {
                 continue // busy dialing
             }
@@ -177,7 +185,7 @@ class Changer(
         session { session ->
             pace.stopIfCancelled()
             try {
-                session.ask(HuaweiHG630::reboot)
+                session.ask(Router::reboot)
             } catch (e: NoReply) {
                 // It often restarts before answering.
             }

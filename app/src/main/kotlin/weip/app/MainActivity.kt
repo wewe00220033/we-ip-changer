@@ -1,9 +1,13 @@
 package weip.app
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.text.method.HideReturnsTransformationMethod
 import android.text.method.PasswordTransformationMethod
@@ -13,7 +17,8 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
-import weip.HuaweiHG630
+import android.widget.Toast
+import weip.ROUTERS
 
 class MainActivity : Activity() {
     /** The dialog that is open, if any. */
@@ -29,7 +34,9 @@ class MainActivity : Activity() {
         window.decorView.layoutDirection = resources.configuration.layoutDirection
         setTitle(R.string.app_name)
         setContentView(R.layout.main)
-        onClick(R.id.change) { Work.change(this) }
+        onClick(R.id.change) { change() }
+        onClick(R.id.copy) { copyIp() }
+        onClick(R.id.update) { Work.update(this) }
         onClick(R.id.stop) { Work.stop() }
         onClick(R.id.check) { Work.check(this) }
         onClick(R.id.link) { openLink() }
@@ -42,10 +49,17 @@ class MainActivity : Activity() {
         super.onStart()
         Work.onChange = ::draw
         draw()
+        Notices(this).clear()
+        Work.lookForUpdate(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (ChangeTile.take() && Vault(this).linked) change()
     }
 
     override fun onStop() {
-        Work.onChange = {}
+        Work.onChange = null
         super.onStop()
     }
 
@@ -58,6 +72,22 @@ class MainActivity : Activity() {
 
     private fun label(id: Int) = findViewById<TextView>(id)
 
+    private fun change() {
+        if (Build.VERSION.SDK_INT >= 33 && !settings.askedNotices) {
+            settings.askedNotices = true
+            val notices = Manifest.permission.POST_NOTIFICATIONS
+            if (checkSelfPermission(notices) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(notices), 0)
+        }
+        Work.change(this)
+    }
+
+    private fun copyIp() {
+        val ip = Work.result?.ip ?: return
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("IP", ip))
+        // From Android 13 on, the system shows what was copied.
+        if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
+    }
+
     private fun draw() {
         val linked = Vault(this).linked
         val result = Work.result
@@ -67,6 +97,12 @@ class MainActivity : Activity() {
         }
         label(R.id.ip_label).setText(if (result?.previous != null) R.string.new_ip else R.string.current_ip)
         label(R.id.ip).text = result?.ip ?: "—"
+        findViewById<View>(R.id.copy).visibility = if (result?.ip != null) View.VISIBLE else View.GONE
+        label(R.id.update).run {
+            val version = settings.update
+            text = version?.let { getString(R.string.update_offer, isolated(it)) }
+            visibility = if (version == null) View.GONE else View.VISIBLE
+        }
         label(R.id.previous).run {
             text = result?.previous?.let { getString(R.string.previous_ip, isolated(it)) }
             visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
@@ -87,7 +123,7 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.stop).visibility = if (Work.stoppable) View.VISIBLE else View.GONE
         findViewById<View>(R.id.change).visibility = if (Work.stoppable) View.GONE else View.VISIBLE
         for (id in listOf(R.id.change, R.id.check, R.id.reboot)) enable(id, linked && !Work.busy)
-        for (id in listOf(R.id.link, R.id.settings)) enable(id, !Work.busy)
+        for (id in listOf(R.id.link, R.id.settings, R.id.update)) enable(id, !Work.busy)
         window.run {
             val stayOn = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
             if (Work.busy) addFlags(stayOn) else clearFlags(stayOn)
@@ -122,8 +158,8 @@ class MainActivity : Activity() {
         val host = form.findViewById<EditText>(R.id.host)
         val user = form.findViewById<EditText>(R.id.user)
         val password = form.findViewById<EditText>(R.id.password)
-        host.setText(HuaweiHG630.DEFAULT_HOST)
-        user.setText(HuaweiHG630.DEFAULT_USER)
+        host.setText(ROUTERS.first().defaultHost)
+        user.setText(ROUTERS.first().defaultUser)
         form.findViewById<Button>(R.id.paste).setOnClickListener {
             val copied = getSystemService(ClipboardManager::class.java).primaryClip
             val text = copied?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)
@@ -164,6 +200,15 @@ class MainActivity : Activity() {
         show(R.string.history) {
             setMessage(events.ifEmpty { getString(R.string.history_empty) })
             setPositiveButton(R.string.close, null)
+            if (events.isNotEmpty()) setNeutralButton(R.string.clear_history) { _, _ -> askClearHistory() }
+        }
+    }
+
+    private fun askClearHistory() {
+        show(R.string.clear_history) {
+            setMessage(R.string.ask_clear_history)
+            setPositiveButton(R.string.clear_history) { _, _ -> History(this@MainActivity).clear() }
+            setNegativeButton(R.string.close, null)
         }
     }
 
@@ -177,6 +222,7 @@ class MainActivity : Activity() {
 
     private fun openSettings() {
         val pages = mutableListOf(
+            getString(R.string.check_update, isolated(BuildConfig.VERSION_NAME)) to { Work.update(this) },
             getString(R.string.language, Settings.LANGUAGES[settings.language]) to {
                 val tags = Settings.LANGUAGES.keys.toList()
                 choose(R.string.language_title, Settings.LANGUAGES.values.toList(), tags.indexOf(settings.language)) {

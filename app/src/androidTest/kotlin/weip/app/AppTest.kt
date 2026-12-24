@@ -1,9 +1,14 @@
 package weip.app
 
 import android.app.AlertDialog
+import android.app.NotificationManager
+import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.content.pm.PackageManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.view.View
 import android.widget.Button
@@ -14,6 +19,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.KeyStore
+import javax.crypto.Cipher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,11 +34,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import weip.AppError
 import weip.FakeRouter
+import weip.FakeWeb
 import weip.Login
 import weip.Net
 import weip.PublicIp
 import weip.PublicLookup
+import weip.ROUTERS
 import weip.Text
+import weip.toJson
 
 /** The whole app on a real Android system, against a pretend router inside the same phone. The
  * encryption of the connection and of the password is Android's own. */
@@ -49,6 +59,9 @@ class AppTest {
         router.nextIps += "203.0.113.77"
         Work.connect = { Line({ it.openConnection() as HttpURLConnection }, { PublicIp(router.ip, true) }) }
         shell("mkdir -p /sdcard/weip")
+        if (Build.VERSION.SDK_INT >= 33) shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
+        Settings(context).run { askedNotices = true; found(null) } // so nothing looks for updates by itself
+        History(context).clear()
         onScreen { Work.clear() }
     }
 
@@ -96,7 +109,9 @@ class AppTest {
     /** A press from code also works on a button that nobody could see or read. */
     private fun MainActivity.checkButtons() = onScreen {
         val density = resources.displayMetrics.density
-        for (id in listOf(R.id.change, R.id.stop, R.id.check, R.id.link, R.id.settings, R.id.history, R.id.reboot)) {
+        for (id in listOf(
+            R.id.update, R.id.copy, R.id.change, R.id.stop, R.id.check, R.id.link, R.id.settings, R.id.history, R.id.reboot,
+        )) {
             val button = findViewById<Button>(id)
             if (button.visibility != View.VISIBLE) continue
             val name = resources.getResourceEntryName(id)
@@ -140,6 +155,7 @@ class AppTest {
         app.press(R.id.check)
         waitForWork()
         assertEquals("203.0.113.10", app.read(R.id.ip))
+        app.checkButtons()
         picture("$language-3-checked")
         app.press(R.id.change)
         Thread.sleep(1500)
@@ -216,6 +232,8 @@ class AppTest {
         assertEquals("203.0.113.77", onScreen { Work.result!!.ip })
         assertNull(router.session)
         assertFalse("isForeground=true" in shell("dumpsys activity services ${context.packageName}"))
+        val shown = context.getSystemService(NotificationManager::class.java).activeNotifications
+        assertTrue("the result is told", shown.any { it.id == Notices.RESULT })
         onScreen { app.finish() }
     }
 
@@ -227,6 +245,126 @@ class AppTest {
         onScreen { app.dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
         waitForWork()
         assertEquals(1, router.count(FakeRouter.REBOOT))
+        onScreen { app.finish() }
+    }
+
+    @Test fun addressIsCopied() {
+        val app = open("en")
+        assertFalse(onScreen { app.findViewById<View>(R.id.copy).isShown })
+        app.link()
+        app.press(R.id.check)
+        waitForWork()
+        app.press(R.id.copy)
+        val clip = onScreen { app.getSystemService(ClipboardManager::class.java).primaryClip }
+        assertEquals("203.0.113.10", clip!!.getItemAt(0).text.toString())
+        onScreen { app.finish() }
+    }
+
+    @Test fun historyIsClearedAfterAnAnswer() {
+        val app = open("en")
+        app.link()
+        app.press(R.id.change)
+        waitForWork()
+        app.press(R.id.history)
+        onScreen { app.dialog!!.getButton(AlertDialog.BUTTON_NEUTRAL).performClick() }
+        assertEquals(1, History(context).read().size)
+        onScreen { app.dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
+        assertTrue(History(context).read().isEmpty())
+        onScreen { app.finish() }
+    }
+
+    @Test fun quickSettingsButtonChangesTheAddress() {
+        open("en").run { link(); onScreen { finish() } }
+        shell("input keyevent KEYCODE_HOME")
+        val tile = ComponentName(context, ChangeTile::class.java).flattenToString()
+        try {
+            shell("cmd statusbar add-tile $tile")
+            Thread.sleep(3_000)
+            shell("cmd statusbar expand-settings")
+            Thread.sleep(3_000)
+            picture("en-8-tile")
+            shell("cmd statusbar click-tile $tile")
+            Thread.sleep(3_000)
+            waitForWork()
+            assertEquals(1, router.resets)
+            assertEquals("203.0.113.77", onScreen { Work.result!!.ip })
+            assertNull(router.session)
+        } finally {
+            shell("cmd statusbar remove-tile $tile")
+            shell("cmd statusbar collapse")
+        }
+        shell("input keyevent KEYCODE_HOME")
+    }
+
+    // --- updates -----------------------------------------------------------------------
+
+    private val apk = File(context.applicationInfo.sourceDir)
+
+    @Suppress("DEPRECATION")
+    private val signer = Installer.signerOf(context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES))!!
+
+    private fun offer(version: String) {
+        val web = FakeWeb.offering(version, apk.readBytes())
+        Work.connect = { Line(web, { PublicIp(null, false) }) }
+    }
+
+    @Test fun updateIsOfferedOnceItExists() {
+        offer(BuildConfig.VERSION_NAME)
+        val app = open("ar")
+        assertFalse(onScreen { app.findViewById<View>(R.id.update).isShown })
+        onScreen { Work.update(app) }
+        waitForWork()
+        assertEquals(Text.UPDATE_NONE, onScreen { Work.result!!.message.text })
+        onScreen { app.finish() }
+
+        offer("99.0")
+        context.getSharedPreferences("settings", 0).edit().remove("looked_at").commit()
+        val again = open("ar") // the daily look
+        val end = System.currentTimeMillis() + 10_000
+        while (!onScreen { again.findViewById<View>(R.id.update).isShown }) {
+            assertTrue("no offer", System.currentTimeMillis() < end)
+            Thread.sleep(100)
+        }
+        again.checkButtons()
+        picture("ar-10-update")
+        // This copy is not a newer one, and here it is not signed with the permanent key either.
+        again.press(R.id.update)
+        waitForWork()
+        assertEquals(Text.UPDATE_REFUSED, onScreen { Work.result!!.message.text })
+        assertFalse(File(context.cacheDir, "update.apk").exists())
+        onScreen { again.finish() }
+    }
+
+    @Test fun onlyANewerAppWithTheRightKeyIsAccepted() {
+        val code = BuildConfig.VERSION_CODE
+        fun refused(installer: Installer, file: File) =
+            assertEquals(Text.UPDATE_REFUSED, assertThrows(AppError::class.java) { installer.check(file) }.problem.text)
+        Installer(context, signer, code - 1).check(apk)
+        refused(Installer(context, signer, code), apk)
+        refused(Installer(context, "0".repeat(64), code - 1), apk)
+        refused(Installer(context, signer, code - 1), File(tests.context.applicationInfo.sourceDir)) // another app
+        val broken = File(context.cacheDir, "broken.apk")
+        broken.writeBytes(apk.readBytes().also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() })
+        refused(Installer(context, signer, code - 1), broken)
+        broken.delete()
+    }
+
+    @Test fun androidAsksBeforeInstalling() {
+        shell("appops set ${context.packageName} REQUEST_INSTALL_PACKAGES allow")
+        val app = open("en")
+        Installer(context).install(apk)
+        fun asking() = "packageinstaller" in shell("dumpsys window").lines().filter { "mCurrentFocus" in it }.joinToString()
+        val end = System.currentTimeMillis() + 30_000
+        while (!asking()) {
+            assertTrue("Android did not ask: ${onScreen { Work.result?.message }}", System.currentTimeMillis() < end)
+            Thread.sleep(500)
+        }
+        picture("en-9-install")
+        shell("input keyevent KEYCODE_BACK")
+        while (onScreen { Work.result?.message?.text } != Text.CANCELLED) {
+            assertTrue("the answer did not arrive", System.currentTimeMillis() < end)
+            Thread.sleep(500)
+        }
         onScreen { app.finish() }
     }
 
@@ -244,6 +382,18 @@ class AppTest {
         }
         vault.forget()
         assertNull(vault.load())
+    }
+
+    /** Version 0.1.1 did not save the router's model. Its users must not have to link again. */
+    @Test fun loginSavedByAnOlderVersionIsRead() {
+        vault.save(Login("192.168.1.1", "admin", secret, "ab")) // makes the key
+        val key = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey("router-login", null)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key) }
+        val old = toJson(mapOf("host" to "192.168.1.1", "user" to "admin", "password" to secret, "fingerprint" to "ab"))
+        File(context.filesDir, "login.bin").writeBytes(cipher.iv + cipher.doFinal(old.toByteArray()))
+        val login = vault.load()!!
+        assertEquals(secret, login.password)
+        assertEquals(ROUTERS.first().id, login.model)
     }
 
     @Test fun damagedOrMovedFileIsRefused() {

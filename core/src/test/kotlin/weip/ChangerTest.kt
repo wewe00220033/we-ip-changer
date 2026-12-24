@@ -94,6 +94,21 @@ class ChangerTest {
         assertEquals(router.ip, changer.status().public.ip)
     }
 
+    @Test fun `another model needs only an entry in the list`() {
+        val opened = mutableListOf<String>()
+        val other = RouterModel("other", "Other", "192.168.1.1", "admin") { host, fingerprint, net, seconds ->
+            opened += host
+            HuaweiHG630(host, fingerprint, net, seconds)
+        }
+        val both = Changer(logins, { it.openConnection() as HttpURLConnection }, { seen() }, routers = ROUTERS + other)
+        both.link(router.host, FakeRouter.USER, FakeRouter.PASSWORD, other)
+        assertEquals("other", logins.saved!!.model)
+        both.status()
+        assertEquals(2, opened.size)
+        assertEquals(Text.SAVED_UNREADABLE, problem { changer.status() }) // a model this one does not know
+        assertLoggedOut()
+    }
+
     // --- status ------------------------------------------------------------------------
 
     @Test fun `status shows the active connection and hides the PPPoE login`() {

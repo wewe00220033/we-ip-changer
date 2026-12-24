@@ -88,4 +88,19 @@
     <string name="attempts_title">Most attempts</string>
     <string name="forget">Delete the saved password</string>
     <string name="ask_forget">You will need to link the router again afterwards.</string>
+    <string name="update_checking">Looking for a new version</string>
+    <string name="update_none">You have the newest version (%1$s).</string>
+    <string name="update_downloading">Downloading version %1$s</string>
+    <string name="update_confirm">Version %1$s is downloaded and its signature is right. Agree to install it in Android’s window. The password stays saved.</string>
+    <string name="update_unreachable">Cannot reach the releases page on GitHub: %1$s</string>
+    <string name="update_damaged">The file arrived incomplete or changed, so it was not installed. Try again.</string>
+    <string name="update_refused">The downloaded file is not a newer version signed by us, so it was not installed.</string>
+    <string name="update_failed">Android did not install the update: %1$s</string>
+    <string name="update_offer">New version %1$s: download and install</string>
+    <string name="check_update">Check for updates (you have %1$s)</string>
+    <string name="copy_ip">Copy IP</string>
+    <string name="copied">Copied</string>
+    <string name="clear_history">Clear history</string>
+    <string name="ask_clear_history">Every event in the history will be deleted for good.</string>
+    <string name="notices_results">Results</string>
 </resources>

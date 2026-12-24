@@ -59,6 +59,14 @@ private fun id(text: Text) = when (text) {
     Text.DROP_NOT_SEEN -> R.string.drop_not_seen
     Text.BACK_ONLINE -> R.string.back_online
     Text.DID_NOT_COME_BACK -> R.string.did_not_come_back
+    Text.UPDATE_CHECKING -> R.string.update_checking
+    Text.UPDATE_NONE -> R.string.update_none
+    Text.UPDATE_DOWNLOADING -> R.string.update_downloading
+    Text.UPDATE_CONFIRM -> R.string.update_confirm
+    Text.UPDATE_UNREACHABLE -> R.string.update_unreachable
+    Text.UPDATE_DAMAGED -> R.string.update_damaged
+    Text.UPDATE_REFUSED -> R.string.update_refused
+    Text.UPDATE_FAILED -> R.string.update_failed
     Text.RESULT_CHANGED -> R.string.result_changed
     Text.RESULT_SAME -> R.string.result_same
     Text.RESULT_CGNAT -> R.string.result_cgnat

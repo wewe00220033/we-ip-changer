@@ -15,6 +15,8 @@
             android:textColor="@color/title" android:textSize="28sp" android:textStyle="bold" />
         <TextView android:id="@+id/badge" style="@style/Words" android:layout_marginTop="4dp" android:textSize="16sp" />
 
+        <Button android:id="@+id/update" style="@style/Action" android:backgroundTint="@color/main" android:visibility="gone" />
+
         <LinearLayout style="@style/Card">
             <TextView android:id="@+id/ip_label" style="@style/Words" android:textColor="@color/dim" />
             <TextView android:id="@+id/ip" style="@style/Words" android:layout_marginTop="4dp"
@@ -22,6 +24,7 @@
                 android:layout_height="54dp" android:gravity="center_vertical|start" android:maxLines="1"
                 android:textColor="@color/title" android:textStyle="bold" />
             <TextView android:id="@+id/previous" style="@style/Words" android:textColor="@color/dim" />
+            <Button android:id="@+id/copy" style="@style/Action" android:text="@string/copy_ip" android:visibility="gone" />
         </LinearLayout>
 
         <LinearLayout style="@style/Card">

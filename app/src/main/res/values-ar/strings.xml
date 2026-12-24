@@ -30,8 +30,8 @@
     <string name="wan_empty">الراوتر ما عرضش أي اتصال إنترنت.</string>
     <string name="wan_none">مفيش اتصال إنترنت PPPoE شغال.</string>
     <string name="wan_several">فيه أكتر من اتصال إنترنت شغال (%1$s)، ومش واضح نعيد مين فيهم.</string>
-    <string name="active_connection">الاتصال النشط: %1$s، عنوان الراوتر %2$s</string>
-    <string name="connection">الاتصال %1$s، عنوان الراوتر %2$s</string>
+    <string name="active_connection">الاتصال النشط: %1$s\nعنوان الراوتر: %2$s</string>
+    <string name="connection">الاتصال: %1$s\nعنوان الراوتر: %2$s</string>
     <string name="connections_hidden">اتصالات تانية مقفولة ومش معروضة: %1$s</string>
     <string name="kind_public">مفيش CGNAT: الـ IP العام على الراوتر نفسه.</string>
     <string name="kind_cgnat">فيه CGNAT: إنت مشارك الـ IP مع غيرك. ممكن يتغيّر، بس مش هتقدر تفتح بورتات.</string>
@@ -88,4 +88,19 @@
     <string name="attempts_title">أقصى عدد محاولات</string>
     <string name="forget">مسح الباسورد المحفوظ</string>
     <string name="ask_forget">هتحتاج تربط الراوتر من جديد بعدها.</string>
+    <string name="update_checking">بندوّر على إصدار جديد</string>
+    <string name="update_none">عندك آخر إصدار (%1$s).</string>
+    <string name="update_downloading">بننزّل الإصدار %1$s</string>
+    <string name="update_confirm">الإصدار %1$s نزل وتوقيعه سليم. وافق على التثبيت في نافذة أندرويد، والباسورد هيفضل محفوظ.</string>
+    <string name="update_unreachable">مش قادرين نوصل لصفحة الإصدارات على GitHub: %1$s</string>
+    <string name="update_damaged">الملف نزل ناقص أو متغيّر، فما اتثبتش. جرّب تاني.</string>
+    <string name="update_refused">الملف اللي نزل مش إصدار أحدث بتوقيعنا، فما اتثبتش.</string>
+    <string name="update_failed">أندرويد ما ثبّتش التحديث: %1$s</string>
+    <string name="update_offer">فيه إصدار جديد %1$s: نزّله وثبّته</string>
+    <string name="check_update">تحقق من التحديث (عندك %1$s)</string>
+    <string name="copy_ip">نسخ الـ IP</string>
+    <string name="copied">اتنسخ</string>
+    <string name="clear_history">مسح السجل</string>
+    <string name="ask_clear_history">كل أحداث السجل هتتمسح ومش هترجع.</string>
+    <string name="notices_results">نتيجة العملية</string>
 </resources>

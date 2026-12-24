@@ -25,15 +25,14 @@ class HuaweiHG630(
     private val host: String,
     fingerprint: String?,
     private val net: Net,
-    private val timeoutSeconds: Int = 10,
-) {
+    private val timeoutSeconds: Int,
+) : Router {
     private val tls = PinnedTls(fingerprint)
     private val cookies = mutableMapOf<String, String>()
     private var csrf = Csrf("", "")
     private var loggedIn = false
 
-    /** Identifies the device last contacted, so a different one is noticed. */
-    val fingerprint get() = tls.seen
+    override val fingerprint get() = tls.seen
 
     // --- transport ---------------------------------------------------------------------
 
@@ -131,7 +130,7 @@ class HuaweiHG630(
     // --- session -----------------------------------------------------------------------
 
     /** Never tries a wrong password again: the router locks after three. */
-    fun login(user: String, password: String) {
+    override fun login(user: String, password: String) {
         loggedIn = false
         loadCsrf("/")
         fun attempt() = exchange(
@@ -154,7 +153,7 @@ class HuaweiHG630(
     }
 
     /** True once the session is over. */
-    fun logout(): Boolean {
+    override fun logout(): Boolean {
         if (!loggedIn) return true
         try {
             command("/api/system/user_logout")
@@ -169,7 +168,7 @@ class HuaweiHG630(
 
     // --- actions -----------------------------------------------------------------------
 
-    fun connections(): List<Connection> {
+    override fun connections(): List<Connection> {
         val reply = unwrapJson(open(WAN_API))
         val items = if (reply is JSONArray) (0 until reply.length()).map { reply.opt(it) } else listOf(reply)
         return items.filterIsInstance<JSONObject>().filter { it.text("ID").isNotEmpty() }.map(::read)
@@ -189,9 +188,9 @@ class HuaweiHG630(
     )
 
     /** The PPP reset button: the router drops the connection and dials again immediately. */
-    fun pppReset(id: String) = command(WAN_API, mapOf("action" to "pppreset", "data" to mapOf("ID" to id)))
+    override fun pppReset(id: String) = command(WAN_API, mapOf("action" to "pppreset", "data" to mapOf("ID" to id)))
 
-    fun reboot() {
+    override fun reboot() {
         loadCsrf(ADMIN_PAGE)
         try {
             command("/api/service/reboot.cgi")
@@ -201,9 +200,8 @@ class HuaweiHG630(
     }
 
     companion object {
-        const val TITLE = "Huawei HG630 V2"
-        const val DEFAULT_HOST = "192.168.1.1"
-        const val DEFAULT_USER = "admin"
+        private const val TITLE = "Huawei HG630 V2"
+        val MODEL = RouterModel("huawei_hg630", TITLE, "192.168.1.1", "admin", ::HuaweiHG630)
         private const val ADMIN_PAGE = "/html/advance.html"
         private const val WAN_API = "/api/ntwk/wan"
         private const val CSRF_REJECTED = 1 // values of "errcode"

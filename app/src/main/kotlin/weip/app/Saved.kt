@@ -7,6 +7,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import weip.Outcome
+import weip.isNewer
 
 /** The user's choices. */
 class Settings(context: Context) {
@@ -24,6 +25,20 @@ class Settings(context: Context) {
         get() = store.getInt("attempts", ATTEMPTS.last()).coerceIn(ATTEMPTS.first(), ATTEMPTS.last())
         set(value) = store.edit().putInt("attempts", value).apply()
 
+    /** Whether the user was already asked to allow notifications. Once is enough. */
+    var askedNotices: Boolean
+        get() = store.getBoolean("asked_notices", false)
+        set(value) = store.edit().putBoolean("asked_notices", value).apply()
+
+    /** Remembers what the last look for a new version found. */
+    fun found(newest: String?) =
+        store.edit().putString("newest", newest).putLong("looked_at", System.currentTimeMillis()).apply()
+
+    val lookDue get() = System.currentTimeMillis() - store.getLong("looked_at", 0) !in 0 until DAY
+
+    /** The version to offer. It disappears by itself once it is installed. */
+    val update get() = store.getString("newest", null)?.takeIf { isNewer(it, BuildConfig.VERSION_NAME) }
+
     /** `base` with the chosen language, direction and text size. */
     fun apply(base: Context): Context = base.createConfigurationContext(
         Configuration(base.resources.configuration).also {
@@ -36,6 +51,7 @@ class Settings(context: Context) {
         val LANGUAGES = mapOf("ar" to "العربية", "en" to "English")
         val TEXT_SIZES = listOf(85, 100, 115, 130, 150)
         val ATTEMPTS = listOf(1, 2, 3)
+        private const val DAY = 24 * 60 * 60 * 1000L
     }
 }
 
@@ -49,6 +65,10 @@ class History(context: Context) {
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date())
         val line = listOf(time, outcome.changed, outcome.before, outcome.after ?: "?").joinToString("\t")
         file.writeText((listOf(line) + lines()).take(100).joinToString("\n"))
+    }
+
+    fun clear() {
+        file.delete()
     }
 
     fun read() = lines().map { it.split("\t") }.filter { it.size == 4 }

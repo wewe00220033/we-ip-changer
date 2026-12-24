@@ -14,6 +14,7 @@ import org.json.JSONObject
 import weip.AppError
 import weip.Login
 import weip.Logins
+import weip.ROUTERS
 import weip.Text
 import weip.text
 import weip.toJson
@@ -36,6 +37,7 @@ class Vault(context: Context) : Logins {
             return Login(
                 saved.getString("host"), saved.getString("user"), saved.getString("password"),
                 saved.text("fingerprint").ifEmpty { throw IllegalStateException("no fingerprint") },
+                saved.text("model").ifEmpty { ROUTERS.first().id }, // 0.1.1 and older knew only one
             )
         } catch (e: Exception) {
             throw AppError(Text.SAVED_UNREADABLE)
@@ -50,7 +52,7 @@ class Vault(context: Context) : Logins {
             val text = toJson(
                 mapOf(
                     "host" to login.host, "user" to login.user, "password" to login.password,
-                    "fingerprint" to login.fingerprint!!,
+                    "fingerprint" to login.fingerprint!!, "model" to login.model,
                 ),
             )
             val data = cipher.iv + cipher.doFinal(text.toByteArray())

@@ -18,7 +18,7 @@ The pictures come from the app's tests, and the addresses in them are examples.
 4. Tap **Link router** and type or paste the password from the router's sticker.
 5. Tap **Change IP**. The internet drops for a moment for the whole home.
 
-Releases are signed with a temporary key until a permanent one is added. If Android refuses to update an older copy, remove it first and link the router again.
+From 0.1.1 on, releases are signed with a permanent key and install over the older copy. If you have 0.1.0, remove it first and link the router again, because it had a temporary key.
 
 ## What it does
 
@@ -55,7 +55,7 @@ gradle :app:connectedReleaseAndroidTest  # on an emulator or a phone
 
 - `core/`: everything that is not Android: the router, the checks and the steps of a change.
 - `app/`: the screen, the encryption and the Wi-Fi.
-- For a release: raise `versionCode` and `versionName`, and push a tag such as `android-v0.1.0`.
+- For a release: raise `versionCode` and `versionName`, and push a tag such as `android-v0.1.1`.
 - For a permanent signing key: make one with `tools/make_key.py`, put its fingerprint in `.github/signer.sha256`, and add `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` to the repository's secrets. A release signed with any other key is refused.
 
 [MIT](LICENSE) licence. The rules for choosing the connection are adapted from [huawei-wan-reconnect](licenses/huawei-wan-reconnect-LICENSE.txt).

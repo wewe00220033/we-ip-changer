@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -131,20 +132,30 @@ class AppTest {
 
     /** The buttons of the open question: its colour, and whether both can be read and touched. */
     private fun MainActivity.checkQuestion(colour: Int) = onScreen {
-        val (yes, no) = listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE).map { dialog!!.getButton(it) }
-        listOf(yes, no).forEach(::check)
+        val (yes, no) = listOf(R.id.yes, R.id.no).map { dialog!!.findViewById<Button>(it) }
+        for (button in listOf(yes, no)) {
+            check(button)
+            val seen = Rect()
+            assertTrue(button.getGlobalVisibleRect(seen))
+            assertEquals("${button.text} is cut", listOf(button.width, button.height), listOf(seen.width(), seen.height()))
+        }
         assertEquals(getColor(colour), yes.backgroundTintList!!.defaultColor)
         assertEquals(getColor(R.color.plain), no.backgroundTintList!!.defaultColor)
         assertEquals(getString(R.string.cancel), no.text.toString())
     }
 
-    private fun MainActivity.answer(button: Int) {
+    private fun MainActivity.answer(id: Int) {
+        assertTrue(onScreen { dialog!!.isShowing && dialog!!.findViewById<View>(id).performClick() })
+        assertFalse(onScreen { dialog!!.isShowing })
+    }
+
+    private fun MainActivity.pressBelow(button: Int) {
         assertTrue(onScreen { dialog!!.isShowing && dialog!!.getButton(button).performClick() })
     }
 
     private fun MainActivity.agreeToChange() {
         press(R.id.change)
-        answer(AlertDialog.BUTTON_POSITIVE)
+        answer(R.id.yes)
     }
 
     private fun copied(): String {
@@ -203,7 +214,7 @@ class AppTest {
         app.press(R.id.change)
         app.checkQuestion(R.color.main)
         picture("$language-ask")
-        app.answer(AlertDialog.BUTTON_POSITIVE)
+        app.answer(R.id.yes)
         Thread.sleep(1500)
         assertTrue(onScreen { app.findViewById<View>(R.id.stop).isShown })
         app.checkButtons()
@@ -259,7 +270,7 @@ class AppTest {
         val app = open("en")
         app.link()
         app.press(R.id.change)
-        app.answer(AlertDialog.BUTTON_NEGATIVE)
+        app.answer(R.id.no)
         assertFalse(onScreen { Work.busy })
         assertEquals(0, router.resets)
         app.press(R.id.settings)
@@ -292,11 +303,11 @@ class AppTest {
         assertTrue(steps, BuildConfig.VERSION_NAME in steps && app.read(R.id.headline) in steps && app.read(R.id.lines) in steps)
         assertFalse(FakeRouter.PASSWORD in steps)
         app.press(R.id.history)
-        app.answer(AlertDialog.BUTTON_NEGATIVE)
+        app.pressBelow(AlertDialog.BUTTON_NEGATIVE)
         assertTrue(copied(), "203.0.113.10 → 203.0.113.77" in copied())
         app.press(R.id.settings)
         app.pressLine(app.getString(R.string.about))
-        app.answer(AlertDialog.BUTTON_NEUTRAL)
+        app.pressBelow(AlertDialog.BUTTON_NEUTRAL)
         assertEquals("https://github.com/wewe00220033/we-ip-changer/tree/android", copied())
         onScreen { app.finish() }
     }
@@ -348,7 +359,7 @@ class AppTest {
         app.link()
         app.press(R.id.reboot)
         assertEquals(0, router.count(FakeRouter.REBOOT))
-        onScreen { app.dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
+        app.answer(R.id.yes)
         waitForWork()
         assertEquals(1, router.count(FakeRouter.REBOOT))
         onScreen { app.finish() }
@@ -373,7 +384,7 @@ class AppTest {
         app.press(R.id.history)
         onScreen { app.dialog!!.getButton(AlertDialog.BUTTON_NEUTRAL).performClick() }
         assertEquals(1, History(context).read().size)
-        onScreen { app.dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
+        app.answer(R.id.yes)
         assertTrue(History(context).read().isEmpty())
         onScreen { app.finish() }
     }
@@ -394,7 +405,7 @@ class AppTest {
             assertTrue("the button did not open the app", app != null)
             Thread.sleep(1_000)
             assertEquals("a tap by mistake changes nothing", 0, router.resets)
-            (app as MainActivity).answer(AlertDialog.BUTTON_POSITIVE)
+            (app as MainActivity).answer(R.id.yes)
             waitForWork()
             onScreen { app.finish() } // or the next test would find it open and wait for ever
             assertEquals(1, router.resets)

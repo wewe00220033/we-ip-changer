@@ -15,7 +15,6 @@ import android.os.Bundle
 import android.text.method.HideReturnsTransformationMethod
 import android.text.method.PasswordTransformationMethod
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
@@ -171,24 +170,18 @@ class MainActivity : Activity() {
 
     /** A question before something that cannot be taken back. Red deletes or cuts for minutes. */
     private fun ask(title: Int, question: Int, colour: Int, action: () -> Unit) {
-        val box = show(title) {
-            setMessage(question)
-            setPositiveButton(title) { _, _ -> action() }
-            setNegativeButton(R.string.cancel, null)
+        val form = layoutInflater.inflate(R.layout.ask, null)
+        val box = show(title) { setView(form) }
+        form.findViewById<TextView>(R.id.question).setText(question)
+        form.findViewById<Button>(R.id.yes).run {
+            setText(title)
+            backgroundTintList = getColorStateList(colour)
+            setOnClickListener {
+                box.dismiss()
+                action()
+            }
         }
-        paint(box.getButton(AlertDialog.BUTTON_POSITIVE), colour)
-        paint(box.getButton(AlertDialog.BUTTON_NEGATIVE), R.color.plain)
-    }
-
-    private fun paint(button: Button, colour: Int) = button.run {
-        val gap = resources.getDimensionPixelSize(R.dimen.gap)
-        setBackgroundResource(R.drawable.button)
-        backgroundTintList = getColorStateList(colour)
-        setTextColor(getColor(R.color.text))
-        isAllCaps = false
-        minHeight = resources.getDimensionPixelSize(R.dimen.touch)
-        setPadding(2 * gap, gap, 2 * gap, gap)
-        layoutParams = (layoutParams as ViewGroup.MarginLayoutParams).apply { setMargins(gap / 2, gap / 2, gap / 2, gap / 2) }
+        form.findViewById<Button>(R.id.no).setOnClickListener { box.dismiss() }
     }
 
     private fun askChange() {

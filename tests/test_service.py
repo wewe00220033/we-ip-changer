@@ -116,6 +116,19 @@ def test_redial_stays_offline_then_connects(fake, service, pace):
     assert pace.time >= 25
 
 
+def test_cancel_during_the_first_check_leaves_the_internet_alone(fake, service, pace, monkeypatch):
+    lookup = service.public_ip
+
+    def cancel_and_look(*args):
+        pace.cancel.set()
+        return lookup(*args)
+
+    monkeypatch.setattr(service, "public_ip", cancel_and_look)
+    with pytest.raises(Cancelled):
+        service.change()
+    assert fake.count(*RESET) == 0 and fake.session is None
+
+
 def test_redial_always_reconnects_even_when_cancelled(fake, service, pace):
     config.update({"method": "redial"})
     fake.refuse_connects = 2

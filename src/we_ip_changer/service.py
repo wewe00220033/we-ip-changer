@@ -187,6 +187,7 @@ class Service:
 
     def redial(self, session, settings, connection):
         """One reconnect with the chosen method. Returns the connection once it is back."""
+        self.pace.sleep(0)  # a Stop from before this point leaves the internet alone
         METHODS[settings.method](session, connection.id, settings, self.emit, self.pace)
         dropped = self._wait(
             session, connection.id, settings.drop_timeout, 1,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Fixed: **Stop** pressed during the first check of the IP still interrupted the internet once.
+
 ## 0.4.1
 
 - Phone dialog: buttons to copy the link and the code, a QR code for the phone's camera, and both texts can be selected.

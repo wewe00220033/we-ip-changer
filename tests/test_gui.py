@@ -395,9 +395,12 @@ def test_window_stays_on_the_screen_when_it_grows(window):
 def turn(window, *directions):
     for direction in directions:
         window.zoom(direction)
-    time.sleep(gui.ZOOM_PAUSE_MS / 1000)
+    deadline = time.time() + 15
+    while window.zooming:
+        assert time.time() < deadline, "the new size was never drawn"
+        window.root.update()
+        time.sleep(0.01)
     window.settle()
-    window.root.update()
 
 
 def test_zoom_keys_and_wheel(window):

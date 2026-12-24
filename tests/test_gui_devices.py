@@ -280,6 +280,22 @@ def test_long_names_and_many_devices_are_visible(devices, window, fake):  # noqa
     assert devices.box.resizable() == (True, True)
 
 
+def test_a_narrow_screen_loses_other_columns_before_names(devices, window, fake):  # noqa: F811
+    fake.hosts.append(host("00:00:5E:00:53:20", "Somebodys-Very-Long-Phone-Name-Wireless", "192.168.1.20"))
+    widths = devices.widths
+    window.space = sum(widths.values()) + window.px(60), 5000  # enough only for short names
+    devices.refresh()
+    window.settle()
+    font = tkfont.Font(window.root, window.font(12))
+    shown = devices.table.item("00:00:5E:00:53:20")["values"][0]
+    assert font.measure(shown) < devices.table.column("name")["width"]
+    assert "mac" not in devices.table["displaycolumns"] and "state" in devices.table["displaycolumns"]
+    devices.table.selection_set("00:00:5E:00:53:20")
+    window.settle()
+    assert "00:00:5E:00:53:20" in devices.details["text"]
+    assert devices.box.winfo_reqwidth() <= window.space[0]
+
+
 def test_the_window_opens_at_full_size_unless_told_otherwise(monkeypatch):
     calls = []
 

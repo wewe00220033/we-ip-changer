@@ -81,7 +81,12 @@ class DevicesDialog:
         self.fitted = names
         wanted = self.widths | {"name": max(map(self.measure, [*names, "M" * 14])) + w.px(24)}
         edges = self.bar.winfo_reqwidth() + 2 * w.px(20) + w.px(8)
+        for spare in ("mac", "via"):  # the explanation and the copy button still have these
+            if sum(wanted.values()) + edges > w.space[0]:
+                del wanted[spare]
         wanted["name"] -= max(sum(wanted.values()) + edges - w.space[0], 0)
+        shown = [name for name in COLUMNS if name in wanted]
+        self.table.configure(displaycolumns=shown[::-1] if is_rtl() else shown)
         # A table that is already shown never asks for more width, so its frame does.
         self.room.configure(width=sum(wanted.values()) + self.bar.winfo_reqwidth())
         self.box.update()
@@ -235,6 +240,8 @@ class DevicesDialog:
             yield text("device_lease", hours=hours, minutes=minutes)
         elif d.source:
             yield text("device_static")
+        if "mac" not in map(str, self.table["displaycolumns"]):
+            yield f"MAC: {d.key}."
         if len(row.mates) > 1:
             yield text("device_mates", count=len(row.mates))
         if row.looks_like:

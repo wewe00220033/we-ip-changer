@@ -255,5 +255,22 @@
   "ui_watcher_stopped_manual": "واقفة دلوقتي، ومش بتبدأ لوحدها.",
   "ui_copy_link": "نسخ الرابط",
   "ui_copy_code": "نسخ الكود",
-  "ui_copied": "تم النسخ ✓"
+  "ui_copied": "تم النسخ ✓",
+  "command_update": "تثبيت آخر إصدار، والباسورد والإعدادات والسجل بيفضلوا",
+  "option_check": "يقول بس هل فيه إصدار جديد",
+  "update_none": "عندك آخر إصدار ({version})",
+  "update_available": "فيه إصدار جديد {version}، واللي عندك {now}",
+  "ask_update": "نثبّت الإصدار {version} دلوقتي؟ الباسورد والإعدادات والسجل هيفضلوا زي ما هم.",
+  "update_downloading": "بنجيب الإصدار {version}",
+  "update_done": "الإصدار {version} اتثبّت",
+  "update_unreachable": "مش قادرين نوصل لصفحة الإصدارات على GitHub: {reason}",
+  "update_damaged": "التحديث وصل ناقص أو متغيّر، فما اتثبتش حاجة",
+  "update_failed": "التحديث ما اتثبتش، والإصدار القديم زي ما هو: {reason}",
+  "update_local_changes": "فيه ملفات متعدّلة بالإيد في النسخة دي، فما اتحدّثتش. احفظ التعديلات في git أو الغيها الأول",
+  "update_with_pip": "النسخة دي متثبتة بـ pip. حدّثها بالأمر: {command}",
+  "update_watcher_old": "المراقبة لسه شغالة بالإصدار القديم، وهتتغيّر بعد إعادة التشغيل",
+  "ui_update": "تحقق من التحديث",
+  "ui_update_to": "تحديث إلى {version}",
+  "setting_update_check": "دوّر على إصدار جديد مرة في اليوم",
+  "hint_update_check": "لما النافذة تفتح. مفيش حاجة بتتثبّت من غير ما نسألك."
 }

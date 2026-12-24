@@ -12,13 +12,14 @@ Changes the public IP of a WE (Telecom Egypt) line through a **Huawei HG630 V2**
 
 You need [Python](https://www.python.org/downloads/) 3.10 or newer. There are no other dependencies.
 
-1. Download the project and double-click `we-ip.pyw`.
+1. Download `we-ip-changer.zip` from the [newest release](https://github.com/wewe00220033/we-ip-changer/releases/latest), unpack it, and double-click `we-ip.pyw`.
 2. Choose **Link router** and type the password of the router's web page. If you are not sure of it, don't guess: three mistakes lock the router for a few minutes.
 3. Choose **Change IP**. The internet drops briefly for the whole home; Wi-Fi stays up.
 
 - **Icon:** choose **Desktop icon** to get `WE IP Changer` on the desktop and in the Start menu. If you move the project folder, make it again from the new place.
 - **Text size:** use **A+** and **A-** at the top, or `Ctrl` with `+`, `-` or the mouse wheel. `Ctrl+0` brings back the normal size.
 - **With Windows:** turn on **Start the watcher automatically with Windows**.
+- **Updates:** press **Check for updates**. If there is a new version, the program asks, installs it and opens again. The password, the settings and the history stay as they are, and the replaced files are kept in `previous-version`. With a version older than 0.5.0, download the new one yourself once and move your `data` folder into it.
 
 ## From a phone
 
@@ -56,6 +57,7 @@ The commands, the watcher and the phone page also run on Linux: `python3 we-ip.p
 | `we-ip config` | show or change settings |
 | `we-ip history` | show past IP changes |
 | `we-ip reboot` | restart the router |
+| `we-ip update` | install the newest version. Add `--check` to only be told about it |
 
 From the project folder, type `.\we-ip.bat` instead of `we-ip`, or run `pip install .` to have the command everywhere.
 
@@ -77,7 +79,8 @@ WE may hand back the same IP. Wait a few minutes and try again, or use the secon
 - The router's certificate is remembered during setup. If another device answers in its place, nothing is sent.
 - A saved password that the router rejects is deleted at once, so it cannot lock you out.
 - The phone page is off by default, answers the home network only, and locks for a minute after five wrong codes. It never shows or asks for the router password. It is plain HTTP, so use it on a network you trust.
-- To learn your public IP, the program asks four public services such as `ipify`. You can change them in the settings. Nothing else leaves your computer.
+- To learn your public IP, the program asks four public services such as `ipify`. You can change them in the settings. Once a day it asks GitHub for a new version, which the settings can turn off. Nothing else leaves your computer.
+- An update comes only from this project's page on GitHub, its SHA-256 sum must match, and it must run on your computer before any file is replaced. That catches a damaged file, but it is not a signature: it is as safe as the project's GitHub account.
 
 ## Known limits
 

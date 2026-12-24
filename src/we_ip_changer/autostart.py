@@ -73,12 +73,5 @@ def start_now():
     """Start the watcher unless one is running."""
     if not watcher.finish_stopping():
         return False
-    paths.data_dir().mkdir(parents=True, exist_ok=True)
-    if sys.platform == "win32":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-        detached = {"creationflags": flags}
-    else:
-        detached = {"start_new_session": True}
-    quiet = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.DEVNULL)
-    subprocess.Popen(command(), close_fds=True, cwd=paths.data_dir(), **quiet, **detached)
+    paths.launch("watch")
     return True

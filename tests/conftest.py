@@ -1,7 +1,7 @@
 import pytest
 from fake_router import PASSWORD, USER, FakeRouter
 
-from we_ip_changer import cli, credentials, i18n, publicip
+from we_ip_changer import cli, credentials, i18n, publicip, updates
 from we_ip_changer.errors import Cancelled
 from we_ip_changer.pace import Pace
 from we_ip_changer.routers import DEFAULT
@@ -20,6 +20,10 @@ def home(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def no_internet(monkeypatch):
     """A test that forgets to fake the public IP must not reach real services."""
+    def unreachable(*_):
+        raise OSError("no internet in the tests")
+
+    monkeypatch.setattr(updates, "fetch", unreachable)
     monkeypatch.setattr(publicip, "fetch", lambda *a: None)
     monkeypatch.setattr(publicip.lookup, "__defaults__", (lambda *a: None,))
 

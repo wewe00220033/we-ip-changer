@@ -12,8 +12,8 @@ import tkinter.font as tkfont
 from tkinter import messagebox
 
 from we_ip_changer import (
-    autostart, config, credentials, doctor, editing, history, paths, phone, qr, routers,
-    shortcuts, vault, watcher,
+    __version__, autostart, config, credentials, doctor, editing, history, paths, phone, qr, routers,
+    shortcuts, updates, vault, watcher,
 )  # fmt: skip
 from we_ip_changer.errors import AppError, Cancelled
 from we_ip_changer.i18n import has, is_rtl, language_name, languages, set_language
@@ -79,6 +79,7 @@ class Window:
         self.cancel = threading.Event()
         self.started = 0.0
         self.log_lines = []
+        self.newer = None  # a version that can be installed
         self.settings = self._load_settings()
         set_language(self.settings.window_language)
         root.configure(bg=COLORS["back"])
@@ -96,6 +97,8 @@ class Window:
         self.write(plain_text("ui_hint_ready" if credentials.exist() else "ui_hint_link"), "dim")
         self._poll()
         self.refresh_ip()
+        if self.settings.update_check:
+            threading.Thread(target=self._look_for_update, daemon=True).start()
 
     def px(self, size):
         """Tk scales fonts for the display but not pixel sizes, so those go through here."""
@@ -184,6 +187,9 @@ class Window:
         extras = tk.Frame(page, bg=COLORS["back"])
         extras.pack(side="bottom", fill="x", pady=(self.px(8), 0))
         self._button(extras, text("ui_phone"), "plain", self.open_phone).pack(side=self.end)
+        self.updater = self._button(extras, "", "plain", self.update)
+        self.updater.pack(side=self.end, padx=self._after(8))
+        self._show_update()
         self.shortcut = self._button(extras, text("ui_shortcut"), "plain", self.make_shortcut)
         if shortcuts.supported() and not shortcuts.exist():
             self.shortcut.pack(side=self.end, padx=self._after(8))
@@ -531,6 +537,31 @@ class Window:
         if not events:
             self.write(text("history_empty"), "dim")
 
+    def _look_for_update(self):
+        """In a thread of its own, so the window never waits for GitHub."""
+        with contextlib.suppress(AppError, OSError):
+            self.inbox.put((self._show_update, updates.daily()))
+
+    def _show_update(self, *newer):
+        if newer:
+            self.newer = newer[0]
+        label = text("ui_update_to", version=self.newer) if self.newer else text("ui_update")
+        self.updater.configure(text=label, bg=COLORS["main" if self.newer else "plain"])
+
+    def update(self):
+        def offer(release):
+            self._show_update(release and release.version)
+            if not release:
+                self.write(plain_text("update_none", version=__version__), "good")
+            elif self._ask("ask_update", version=release.version):
+                self.run(lambda _: updates.install(release, self._emit), restart, quiet=True)
+
+        def restart(_):
+            paths.launch("gui")
+            self.close()
+
+        self.run(lambda _: updates.find(), offer, quiet=True)
+
     def _autostart_state(self):
         try:
             return autostart.state()
@@ -610,8 +641,8 @@ class Window:
         if not self.worker:
             self.refresh_ip()
 
-    def _ask(self, key):
-        return messagebox.askyesno(text("app_title"), text(key), parent=self.root)
+    def _ask(self, key, **params):
+        return messagebox.askyesno(text("app_title"), text(key, **params), parent=self.root)
 
     def close(self):
         """Stop the current work. The thread finishes its logout after the window is gone."""

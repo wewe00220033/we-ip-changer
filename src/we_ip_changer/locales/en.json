@@ -255,5 +255,22 @@
   "ui_watcher_stopped_manual": "Not running now, and does not start by itself.",
   "ui_copy_link": "Copy link",
   "ui_copy_code": "Copy code",
-  "ui_copied": "Copied ✓"
+  "ui_copied": "Copied ✓",
+  "command_update": "install the newest version; the saved password, the settings and the history stay",
+  "option_check": "only say whether there is a new version",
+  "update_none": "you have the newest version ({version})",
+  "update_available": "version {version} is available; you have {now}",
+  "ask_update": "Install version {version} now? Your password, settings and history stay as they are.",
+  "update_downloading": "getting version {version}",
+  "update_done": "version {version} is installed",
+  "update_unreachable": "cannot reach the releases page on GitHub: {reason}",
+  "update_damaged": "the update arrived incomplete or changed, so nothing was installed",
+  "update_failed": "the update was not installed, and the old version stays: {reason}",
+  "update_local_changes": "files of this copy were changed by hand, so it was not updated. Commit or undo the changes first",
+  "update_with_pip": "this copy was installed with pip. Update it with: {command}",
+  "update_watcher_old": "the watcher is still running the old version; it changes at the next restart",
+  "ui_update": "Check for updates",
+  "ui_update_to": "Update to {version}",
+  "setting_update_check": "look for a new version once a day",
+  "hint_update_check": "When the window opens. Nothing is installed without asking."
 }

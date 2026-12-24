@@ -52,6 +52,7 @@ class Settings:
     text_size: int = _setting(100, "interface", low=70, high=200)
     window_language: str = _setting("ar", "interface", options=languages)
     terminal_language: str = _setting("en", "interface", options=languages)
+    update_check: bool = _setting(True, "interface")
     history_limit: int = _setting(1000, "interface", low=10, high=100000)
 
 

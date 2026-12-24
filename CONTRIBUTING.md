@@ -24,7 +24,7 @@ cli.py   gui.py   phone.py   watcher.py      four ways to use it
 routers/ reconnect.py publicip.py   the router, the method, the proof
 ```
 
-The watcher hosts the page for phones (`phone.py`, `web/phone.html`). `network` knows the home network and `vault` protects saved secrets. `config`, `credentials`, `history`, `locks` and `paths` handle files; `pace` handles waiting and cancelling.
+The watcher hosts the page for phones (`phone.py`, `web/phone.html`). `network` knows the home network and `vault` protects saved secrets. `config`, `credentials`, `history`, `locks` and `paths` handle files; `pace` handles waiting and cancelling. `updates` replaces the program with a newer release.
 
 ## Rules that protect the user
 
@@ -34,6 +34,10 @@ The watcher hosts the page for phones (`phone.py`, `web/phone.html`). `network` 
 - Never call a change successful unless several sources agree on a different IP.
 - Never let the page for phones show or ask for the router password, and never answer an address outside the home network.
 - Never store or print the PPPoE user name and password that the router reports.
+
+## Releases
+
+Raise `__version__` in `src/we_ip_changer/__init__.py`, describe the version in `CHANGELOG.md`, and push a tag such as `v0.5.0`. GitHub runs the tests and then publishes `we-ip-changer.zip` and `SHA256SUMS.txt`. Every installed copy offers that release, so a tag is final: fix a mistake with a new version.
 
 ## Tests
 

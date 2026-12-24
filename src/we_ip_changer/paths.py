@@ -1,6 +1,7 @@
 """Where files live, and how to start this program again in the background."""
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -32,6 +33,18 @@ def background_command(*args):
     root = checkout_root()
     start = [str(root / "we-ip.pyw")] if root else ["-m", "we_ip_changer"]
     return [python, *start, *args]
+
+
+def launch(*args):
+    """Start this program again without a window of its own, to live longer than this one."""
+    data_dir().mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        detached = {"creationflags": flags}
+    else:
+        detached = {"start_new_session": True}
+    quiet = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.DEVNULL)
+    subprocess.Popen(background_command(*args), close_fds=True, cwd=data_dir(), **quiet, **detached)
 
 
 def write_atomic(path, data):

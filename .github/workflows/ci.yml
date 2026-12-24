@@ -30,3 +30,27 @@ jobs:
       - if: runner.os == 'Linux'
         run: xvfb-run -a python -m pytest -q --timeout 30
       - run: we-ip --version
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pack the files of this tag
+        run: |
+          mkdir out
+          git archive --format=zip --prefix=we-ip-changer/ -o out/we-ip-changer.zip HEAD
+          (cd out && sha256sum we-ip-changer.zip > SHA256SUMS.txt)
+      - name: The packed program must run and have the version of the tag
+        run: |
+          unzip -q out/we-ip-changer.zip -d "$RUNNER_TEMP"
+          test "v$(python3 "$RUNNER_TEMP/we-ip-changer/we-ip.pyw" --version)" = "$GITHUB_REF_NAME"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v v="## ${GITHUB_REF_NAME#v}" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          test -s notes.md
+          gh release create "$GITHUB_REF_NAME" out/* --latest --title "Windows ${GITHUB_REF_NAME#v}" --notes-file notes.md

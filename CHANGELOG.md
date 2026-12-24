@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- Updates from inside the program: a button in the window, or `we-ip update`. It downloads the newest release, checks its SHA-256 sum, tries it, and only then replaces the program's files. The saved password, the settings and the history are not touched, and the replaced files stay in `previous-version`.
+- A copy made with git moves forward to the release instead, and only when none of its files were changed.
+- Once a day the window looks for a new version and marks the button. `we-ip config update_check off` turns that off.
+- Releases on GitHub now have a file to download.
+
 ## 0.4.2
 
 - Fixed: **Stop** pressed during the first check of the IP still interrupted the internet once.

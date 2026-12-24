@@ -10,7 +10,7 @@ import time
 
 from we_ip_changer import (
     __version__, autostart, config, credentials, doctor, history, paths, phone, routers, shortcuts,
-    watcher,
+    updates, watcher,
 )  # fmt: skip
 from we_ip_changer.errors import AppError
 from we_ip_changer.i18n import set_language, text
@@ -206,6 +206,20 @@ def doctor_(args):
     return worst
 
 
+def update(args):
+    release = updates.find()
+    if not release:
+        print(text("update_none", version=__version__))
+        return EXIT_OK
+    print(text("update_available", version=release.version, now=__version__))
+    if args.check:
+        return EXIT_OK
+    if not confirm("ask_update", args.yes, version=release.version):
+        return EXIT_ERROR
+    updates.install(release, say)
+    return EXIT_OK
+
+
 def gui(args):
     from we_ip_changer.gui import main as run_window
 
@@ -240,6 +254,7 @@ COMMANDS = {
     )),
     "history": (history_, (("--limit", {"type": positive, "default": 20}), _JSON)),
     "doctor": (doctor_, ()),
+    "update": (update, (("--check", {"action": "store_true"}), _YES)),
 }  # fmt: skip
 
 

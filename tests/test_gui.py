@@ -7,7 +7,8 @@ import pytest
 from fake_router import PASSWORD, USER
 
 from we_ip_changer import (
-    autostart, config, credentials, editing, gui, i18n, network, phone, routers, shortcuts, watcher,
+    __version__, autostart, config, credentials, editing, gui, i18n, network, phone, routers, shortcuts,
+    updates, watcher,
 )  # fmt: skip
 from we_ip_changer.service import Service
 
@@ -77,6 +78,37 @@ def test_change(fake, linked, window):
     assert window.old_ip["text"] == "5.6.7.8"
     assert state(window, "ui_change") == "normal"
     assert fake.session is None
+
+
+def test_an_update_is_offered_and_installed_after_a_yes(window, monkeypatch):
+    release = updates.Release("99.0.0", "", 1, "")
+    done = []
+    monkeypatch.setattr(updates, "find", lambda: None)
+    window.update()
+    window.settle()
+    assert __version__ in window.log_lines[-1][0]
+    monkeypatch.setattr(updates, "find", lambda: release)
+    monkeypatch.setattr(updates, "install", lambda *a: done.append(a[0]))
+    monkeypatch.setattr(gui.paths, "launch", lambda *a: done.append(a))
+    real_close = window.close
+    monkeypatch.setattr(window, "close", lambda: done.append("closed"))
+    monkeypatch.setattr(gui.messagebox, "askyesno", lambda *a, **k: False)
+    window.update()
+    window.settle()
+    assert done == [] and "99.0.0" in window.updater["text"]
+    monkeypatch.setattr(gui.messagebox, "askyesno", lambda *a, **k: True)
+    window.update()
+    window.settle()
+    assert done == [release, ("gui",), "closed"]
+    monkeypatch.setattr(window, "close", real_close)  # the test's own cleaning up needs it
+
+
+def test_the_daily_look_marks_the_button(window, monkeypatch):
+    monkeypatch.setattr(updates, "daily", lambda: "99.0.0")
+    window._look_for_update()
+    window.settle()
+    assert "99.0.0" in window.updater["text"]
+    assert window.updater["bg"] == gui.COLORS["main"]
 
 
 def test_same_ip_and_errors_are_shown(fake, linked, window):

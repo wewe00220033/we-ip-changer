@@ -11,6 +11,8 @@
 
     <!-- To say how a change ended when another app is on the screen. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- To still say when the time for an open Wi-Fi is over after the phone was turned off. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- To hand an update to Android, which asks before it installs anything. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -51,5 +53,10 @@
         </service>
 
         <receiver android:name=".InstallAnswer" android:exported="false" />
+        <receiver android:name=".Reminder" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

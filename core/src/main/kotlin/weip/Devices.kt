@@ -92,7 +92,7 @@ data class Rule(val id: String, val name: String, val macs: List<String>, val we
 
 /** The addresses that one Wi-Fi network lets in, or keeps out, whatever the password. */
 data class WifiList(val id: String, val band: String, val enabled: Boolean, val policy: Int, val macs: List<String>) {
-    /** Is everyone who is not on it kept out? Only such a list is ever changed. */
+    /** Is everyone who is not on it kept out? */
     val letsIn get() = enabled && policy == ONLY_THESE
     val keys = macs.map(::macKey).toSet()
 
@@ -103,6 +103,14 @@ data class WifiList(val id: String, val band: String, val enabled: Boolean, val 
     }
 
     fun minus(gone: Collection<String>) = copy(macs = macs.filter { macKey(it) !in gone })
+
+    /** In use, or left alone so that everybody who has the password may join. */
+    fun switched(on: Boolean) = copy(enabled = on, policy = ONLY_THESE)
+
+    /** Is `now` what the router should make of this? While a list is not in use, it may forget who
+     * was on it, so that is kept on this phone. */
+    fun became(now: WifiList) =
+        if (enabled || now.enabled) now.sameAs(this) else now.id == id && (now.macs.isEmpty() || now.keys == keys)
 
     fun sameAs(other: WifiList) =
         id == other.id && enabled == other.enabled && policy == other.policy && keys == other.keys

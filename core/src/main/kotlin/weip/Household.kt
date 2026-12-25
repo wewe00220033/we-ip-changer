@@ -3,6 +3,7 @@ package weip
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.time.LocalDateTime
 
 /** What this phone remembers about the devices at home: the user's own choices. */
 data class Book(
@@ -47,6 +48,35 @@ data class Book(
     }
 }
 
+/** The Wi-Fi is open to everybody. `lists` let in only their own devices before, and should again
+ * `until` then. */
+data class WifiOpen(val lists: List<WifiList>, val until: LocalDateTime? = null) {
+    fun toText() = toJson(
+        mapOf(
+            "until" to until?.toString().orEmpty(),
+            "lists" to lists.map { mapOf("id" to it.id, "band" to it.band, "policy" to it.policy, "macs" to it.macs) },
+        ),
+    )
+
+    companion object {
+        /** Null for a damaged file: the router usually keeps the lists itself. */
+        fun of(text: String): WifiOpen? = try {
+            val saved = JSONObject(text)
+            val lists = saved.getJSONArray("lists").objects().map {
+                val macs = it.getJSONArray("macs")
+                WifiList(it.getString("id"), it.getString("band"), false, it.getInt("policy"), (0 until macs.length()).map(macs::getString))
+            }
+            WifiOpen(lists, saved.getString("until").takeIf { it.isNotEmpty() }?.let { LocalDateTime.parse(it) })
+        } catch (e: JSONException) {
+            null
+        } catch (e: java.time.DateTimeException) {
+            null
+        } catch (e: AppError) {
+            null
+        }
+    }
+}
+
 /** Where the book is kept. */
 interface Books {
     fun load(): Book
@@ -54,6 +84,12 @@ interface Books {
 
     /** The lists as they were before a change, to type them in again if a router loses them. */
     fun keepWifi(lists: List<WifiList>)
+
+    /** Null while the lists are in use, or when somebody else turned them off. */
+    fun wifiOpen(): WifiOpen?
+
+    /** Without any lists, the Wi-Fi is no longer open. */
+    fun noteWifiOpen(open: WifiOpen)
 }
 
 fun Books.edit(change: (Book) -> Book) {

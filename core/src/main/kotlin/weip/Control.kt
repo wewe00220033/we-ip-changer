@@ -25,6 +25,9 @@ data class Home(
     val clock: Clock,
     val offset: Duration, // this phone's time minus the router's
     val wifi: List<WifiList> = emptyList(), // those that keep strangers out
+    val wifiOff: List<WifiList> = emptyList(), // those that would, but are not in use: everybody may join
+    val wifiUntil: LocalDateTime? = null, // when to use them again, on this phone's clock
+    val wifiBlocks: Boolean = false, // the router keeps certain devices out instead
 ) {
     /** The rule for the home, while there is one. */
     val cut = rows.firstNotNullOfOrNull { row -> row.cut?.takeIf { it.use == Use.HOME } }
@@ -51,8 +54,14 @@ data class Home(
 
     fun mates(row: Row) = row.mates.mapNotNull(::row)
 
-    /** May this address join the router's own Wi-Fi? Null when everybody may. */
-    fun letsIn(key: String) = if (wifi.isEmpty()) null else wifi.all { key in it.keys }
+    /** Is there a list of those who may join the router's own Wi-Fi, in use or not? */
+    val hasList get() = wifi.isNotEmpty() || wifiOff.isNotEmpty()
+
+    /** Is this address on it? Null without a list. */
+    fun letsIn(key: String) = if (hasList) wifiOff.ifEmpty { wifi }.all { key in it.keys } else null
+
+    /** Those on the Wi-Fi now that would lose it when the lists are used again. */
+    val shutOut get() = if (wifiOff.isEmpty()) emptyList() else rows.filter { it.device.active && !it.device.wired && letsIn(it.device.key) == false }
 
     /** The end of a rule on this phone's clock, in whole minutes. */
     fun end(rule: Rule): LocalDateTime? = rule.until?.plus(offset)?.plusSeconds(30)?.truncatedTo(ChronoUnit.MINUTES)
@@ -166,14 +175,29 @@ class Control(
             )
         }
         val book = books.load()
-        return Home(Home.named(Home.listed(rows, book), book), clock, Duration.between(clock.now, pace.clock()), wifi(session))
+        return withWifi(session, Home(Home.named(Home.listed(rows, book), book), clock, Duration.between(clock.now, pace.clock())))
     }
 
     /** Extra knowledge: a router that does not tell still shows its devices. */
-    private fun wifi(session: Session) = try {
-        session.ask(Router::wifiLists).filter { it.letsIn }
-    } catch (e: AppError) {
-        emptyList()
+    private fun withWifi(session: Session, home: Home): Home {
+        val lists = try {
+            session.ask(Router::wifiLists).associateBy { it.id }
+        } catch (e: AppError) {
+            return home
+        }
+        val used = lists.values.filter { it.enabled }
+        val kept = books.wifiOpen()
+        val off = if (kept != null) {
+            val left = kept.lists.filter { lists[it.id]?.enabled == false }
+            if (left.size < kept.lists.size) books.noteWifiOpen(kept.copy(lists = left)) // brought back from somewhere else
+            left.map { old -> lists.getValue(old.id).let { now -> if (now.macs.isEmpty()) now.copy(macs = old.macs) else now } }
+        } else {
+            // Turned off by the Windows program, or on the router's page. A list that kept devices
+            // out must never become one that lets them in.
+            lists.values.filter { used.isEmpty() && it.macs.isNotEmpty() && it.policy == WifiList.ONLY_THESE }
+        }
+        val until = if (off.isEmpty()) null else kept?.until
+        return home.copy(wifi = used.filter { it.letsIn }, wifiOff = off, wifiUntil = until, wifiBlocks = used.any { !it.letsIn })
     }
 
     /** Deletes the rules that have ended: next week they would cut the same hours again. A guest
@@ -300,32 +324,74 @@ class Control(
 
     // --- the router's own Wi-Fi list -------------------------------------------------------
 
-    /** Puts addresses on it, or takes them off. Its mode never changes, and neither this phone, a
+    /** Puts addresses on it, or takes them off, whether it is in use or not. Neither this phone, a
      * protected device nor the last entry is ever taken off. */
     fun allow(keys: Collection<String>, on: Boolean): Home = sessions.open { session ->
         val home = look(session)
-        if (home.wifi.isEmpty()) throw AppError(Text.WIFI_OPEN)
+        if (!home.hasList) throw AppError(Text.WIFI_OPEN)
         if (!on) {
             home.rows.firstOrNull { it.guarded && it.device.key in keys }?.let { throw AppError(Text.WIFI_GUARDED, it.name) }
             if (home.rows.none { it.mine }) throw AppError(Text.OWN_DEVICE_UNKNOWN)
         }
-        val changes = home.wifi.map { it to if (on) it.plus(keys.distinct().sorted()) else it.minus(keys) }
+        val lists = home.wifi + home.wifiOff
+        val changes = lists.map { it to if (on) it.plus(keys.distinct().sorted()) else it.minus(keys) }
         for ((_, new) in changes) {
             if (new.macs.size > WifiList.MOST) throw AppError(Text.WIFI_FULL, WifiList.MOST)
             if (new.macs.isEmpty()) throw AppError(Text.WIFI_LAST)
         }
         for ((old, new) in changes.filterNot { (old, new) -> new.sameAs(old) }) {
-            books.keepWifi(home.wifi)
+            books.keepWifi(lists)
             saveWifi(session, old, new)
+            if (!new.enabled) noteOff(listOf(new), books.wifiOpen()?.until)
         }
+        look(session)
+    }
+
+    /** Remembers these lists for the time when they are used again. */
+    private fun noteOff(lists: List<WifiList>, until: LocalDateTime?) {
+        val others = books.wifiOpen()?.lists.orEmpty().filter { old -> lists.none { it.id == old.id } }
+        books.noteWifiOpen(WifiOpen(others + lists, until))
+    }
+
+    /** Lets in everybody who has the password. The router has no timer for it: `length` is only
+     * for the reminder on this phone, and null means none. */
+    fun openWifi(length: Duration?): Home = sessions.open { session ->
+        if (length != null && (length < Duration.ofMinutes(1) || length > MAX_CUT)) throw AppError(Text.CUT_LENGTH, MAX_CUT.toDays())
+        val home = look(session)
+        if (!home.hasList) throw AppError(Text.WIFI_NO_LIST)
+        if (home.wifi.isNotEmpty()) books.keepWifi(home.wifi)
+        // Before the router is told: a list that it forgets would otherwise be lost.
+        noteOff((home.wifi + home.wifiOff).map { it.switched(false) }, length?.let { pace.clock().plus(it) })
+        try {
+            for (list in home.wifi) saveWifi(session, list, list.switched(false))
+        } catch (e: AppError) {
+            try {
+                look(session) // nothing says "open" about a list that is still in use
+            } catch (again: AppError) {
+                // The first problem is the one to show.
+            }
+            throw e
+        }
+        look(session)
+    }
+
+    /** Lets in only the devices on the lists again. Never without this phone or a protected device
+     * that is on the Wi-Fi now. */
+    fun closeWifi(): Home = sessions.open { session ->
+        val home = look(session)
+        if (home.wifiOff.isEmpty()) throw AppError(Text.WIFI_NO_LIST)
+        if (home.rows.none { it.mine }) throw AppError(Text.OWN_DEVICE_UNKNOWN)
+        val locked = home.shutOut.filter { it.guarded }.map { it.name }.distinct()
+        if (locked.isNotEmpty()) throw AppError(Text.WIFI_LOCKOUT, locked.joinToString(" · "))
+        for (list in home.wifiOff) saveWifi(session, list, list.switched(true))
         look(session)
     }
 
     private fun saveWifi(session: Session, old: WifiList, new: WifiList) {
         session.send { it.saveWifiList(new) }
         val now = wifiList(session, new)
-        if (now?.sameAs(new) == true) return
-        if (now != null && !now.sameAs(old)) { // somebody was lost, or the mode changed
+        if (now != null && new.became(now)) return
+        if (now != null && !old.became(now)) { // somebody was lost, or the mode changed
             session.send { it.saveWifiList(old) }
             wifiList(session, old)
         }
@@ -343,7 +409,7 @@ class Control(
             } catch (e: NoReply) {
                 continue
             }
-            if (found?.sameAs(wanted) == true) break
+            if (found != null && wanted.became(found)) break
         }
         return found
     }

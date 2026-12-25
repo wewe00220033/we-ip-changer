@@ -1,13 +1,10 @@
 package weip.app
 
-import android.Manifest
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.text.method.HideReturnsTransformationMethod
 import android.text.method.PasswordTransformationMethod
@@ -49,11 +46,7 @@ class MainActivity : Screen() {
     }
 
     private fun change() {
-        if (Build.VERSION.SDK_INT >= 33 && !settings.askedNotices) {
-            settings.askedNotices = true
-            val notices = Manifest.permission.POST_NOTIFICATIONS
-            if (checkSelfPermission(notices) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(notices), 0)
-        }
+        askForNotices()
         Work.change(this)
     }
 
@@ -73,6 +66,11 @@ class MainActivity : Screen() {
         label(R.id.badge).run {
             setText(if (linked) R.string.linked else R.string.not_linked_badge)
             setTextColor(getColor(if (linked) R.color.good else R.color.warn))
+        }
+        label(R.id.wifi_open).run {
+            val open = Shelf(context).wifiOpen()
+            text = open?.let { wifiIsOpen(it.until) }
+            visibility = if (open == null) View.GONE else View.VISIBLE
         }
         label(R.id.ip_label).setText(if (result?.previous != null) R.string.new_ip else R.string.current_ip)
         label(R.id.ip).text = result?.ip ?: "—"

@@ -36,6 +36,7 @@ class DevicesActivity : Screen() {
         onClick(R.id.cut_others) { if (othersCut) restoreHome() else cutHome(all = false) }
         onClick(R.id.cut_all) { if (Work.home?.allCut == true) restoreHome() else cutHome(all = true) }
         onClick(R.id.restore_all) { Work.devices(this, Text.DONE_RESTORED_ALL) { restoreAll() } }
+        onClick(R.id.wifi_mode) { if (Work.home?.wifiOff.isNullOrEmpty()) openWifi() else closeWifi() }
         if (state == null) Work.devices(this) { look() } // not again when the phone was only turned
     }
 
@@ -54,10 +55,12 @@ class DevicesActivity : Screen() {
         }
         findViewById<View>(R.id.progress).visibility = if (Work.busy) View.VISIBLE else View.INVISIBLE
         enable(R.id.refresh, !Work.busy)
-        for (id in listOf(R.id.add, R.id.filter, R.id.cut_others, R.id.cut_all)) enable(id, home != null && !Work.busy)
+        for (id in listOf(R.id.add, R.id.filter, R.id.cut_others, R.id.cut_all, R.id.wifi_mode)) enable(id, home != null && !Work.busy)
         enable(R.id.restore_all, home?.rows.orEmpty().any { it.cut != null } && !Work.busy)
         toggle(R.id.cut_others, othersCut, R.string.cut_others, R.string.restore_others)
         toggle(R.id.cut_all, home?.allCut == true, R.string.cut_all, R.string.restore_everyone)
+        findViewById<View>(R.id.wifi_mode).visibility = if (home?.hasList == true) View.VISIBLE else View.GONE
+        toggle(R.id.wifi_mode, home?.wifiOff.orEmpty().isNotEmpty(), R.string.open_wifi, R.string.only_listed)
         val filter = Filter.of(settings.devicesShown)
         label(R.id.filter).text = getString(R.string.showing, getString(filter.label), count(home, filter))
         val list = findViewById<LinearLayout>(R.id.list)
@@ -89,7 +92,12 @@ class DevicesActivity : Screen() {
         }
         fun about(names: List<String>, words: Int) =
             if (names.isEmpty()) null else getString(words, names.joinToString(getString(R.string.comma)) { isolated(it) })
-        return listOfNotNull(cut, about(home.outside, R.string.device_joined), about(home.leftOut, R.string.device_left_out)).joinToString("\n")
+        val wifi = when {
+            home.wifiOff.isNotEmpty() -> wifiIsOpen(home.wifiUntil)
+            home.wifiBlocks -> getString(R.string.wifi_blocks)
+            else -> null
+        }
+        return listOfNotNull(wifi, cut, about(home.outside, R.string.device_joined), about(home.leftOut, R.string.device_left_out)).joinToString("\n")
     }
 
     /** A person with everything they have, or a single device. */
@@ -156,7 +164,8 @@ class DevicesActivity : Screen() {
         row.otherRule?.let { getString(R.string.device_rule, isolated(it)) },
         getString(R.string.device_away).takeIf { !row.device.active },
         getString(R.string.device_made_up).takeIf { row.device.madeUpMac },
-        getString(R.string.device_wifi_out).takeIf { home.letsIn(row.device.key) == false && row.device.port.isEmpty() },
+        getString(R.string.device_wifi_out).takeIf { home.wifiOff.isEmpty() && home.letsIn(row.device.key) == false && row.device.port.isEmpty() },
+        getString(R.string.device_not_listed).takeIf { row in home.shutOut },
     )
 
     private fun openFilters() = menu(
@@ -194,7 +203,7 @@ class DevicesActivity : Screen() {
         choices += Choice(getString(if (on) R.string.protect else R.string.unprotect), half = true) {
             edit { it.protect(rows.map { one -> one.device.key }, on) }
         }
-        if (home.wifi.isNotEmpty()) {
+        if (home.hasList) {
             val inside = rows.all { home.letsIn(it.device.key) == true }
             choices += Choice(getString(if (inside) R.string.wifi_off else R.string.wifi_on), half = true) { wifi(rows, title, !inside) }
         }
@@ -225,7 +234,7 @@ class DevicesActivity : Screen() {
             getString(R.string.device_made_up_note).takeIf { device.madeUpMac },
             when (home.letsIn(device.key)) {
                 true -> getString(R.string.device_wifi_in)
-                false -> getString(R.string.device_wifi_out_note)
+                false -> getString(if (home.wifiOff.isEmpty()) R.string.device_wifi_out_note else R.string.device_wifi_out_later)
                 null -> null
             },
         ).joinToString("\n\n")
@@ -445,7 +454,7 @@ class DevicesActivity : Screen() {
         form = menu(getString(R.string.add_device), getString(R.string.add_note), listOf(save, Choice(getString(R.string.cancel), half = true)))
         form.field(R.id.first_label, R.id.first, R.string.device_name)
         form.field(R.id.second_label, R.id.second, R.string.add_address)
-        if (home.wifi.isNotEmpty()) form.findViewById<View>(R.id.check_wifi).visibility = View.VISIBLE
+        if (home.hasList) form.findViewById<View>(R.id.check_wifi).visibility = View.VISIBLE
     }
 
     private fun forget(home: Home, rows: List<Row>, title: String) {
@@ -465,6 +474,41 @@ class DevicesActivity : Screen() {
         ask(name, question, name, if (on) R.color.main else R.color.stop) {
             Work.devices(this, if (on) Text.DONE_WIFI_ON else Text.DONE_WIFI_OFF, title) { allow(keys(rows), on) }
         }
+    }
+
+    /** Lets everybody with the password in, for a guest whose address is not known yet. */
+    private fun openWifi() {
+        askForNotices()
+        howLong(R.string.how_long_wifi, open = true) { length ->
+            val question = listOf(
+                when (length) {
+                    null -> getString(R.string.ask_open_wifi)
+                    else -> getString(R.string.ask_open_wifi_until, moment(LocalDateTime.now().plus(length)))
+                },
+                getString(R.string.ask_open_wifi_guest),
+                getString(
+                    when {
+                        length == null -> R.string.ask_open_wifi_no_end
+                        Notices(this).allowed -> R.string.ask_open_wifi_reminder
+                        else -> R.string.ask_open_wifi_silent
+                    },
+                ),
+            ).joinToString("\n\n")
+            ask(getString(R.string.open_wifi), question, getString(R.string.yes_open), R.color.stop) {
+                Work.devices(this, Text.DONE_WIFI_OPEN) { openWifi(length) }
+            }
+        }
+    }
+
+    /** Back to the devices on the list. */
+    private fun closeWifi() {
+        val out = Work.home?.shutOut ?: return
+        val locked = out.filter { it.guarded }.map { it.name }.distinct()
+        if (locked.isNotEmpty()) return Work.tell(Message(Text.WIFI_LOCKOUT, locked.joinToString(" · ")), Tone.BAD)
+        val names = out.map { it.name }.distinct().joinToString("\n") { "• " + isolated(it) }
+        val question = if (names.isEmpty()) getString(R.string.ask_only_listed) else getString(R.string.ask_only_listed_out, names)
+        val name = getString(R.string.only_listed)
+        ask(name, question, name, R.color.main) { Work.devices(this, Text.DONE_WIFI_ONLY) { closeWifi() } }
     }
 
     /** Which devices the list shows. One that is cut stays visible, so that nobody forgets it. */

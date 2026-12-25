@@ -15,6 +15,9 @@
             android:textColor="@color/title" android:textSize="28sp" android:textStyle="bold" />
         <TextView android:id="@+id/badge" style="@style/Words" android:layout_marginTop="4dp" android:textSize="16sp" />
 
+        <TextView android:id="@+id/wifi_open" style="@style/Words" android:layout_marginTop="10dp"
+            android:textColor="@color/warn" android:visibility="gone" />
+
         <Button android:id="@+id/update" style="@style/Action" android:backgroundTint="@color/main" android:visibility="gone" />
 
         <LinearLayout style="@style/Card">

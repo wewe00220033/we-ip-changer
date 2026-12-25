@@ -49,7 +49,8 @@ Tap **Devices**, and then any device:
 - **Cut everyone and me** is the same with this phone included. The router ends it on time, and the same button ends it earlier while you are on your home Wi-Fi. It does not touch the line itself.
 - **Protection:** this phone and protected devices need two more confirmations.
 - **Add a device** by its MAC address without the router's page, and remove it from the list. **No name** shows the devices that you have not recognised yet.
-- **Allow on Wi-Fi** is there when WLAN Access on the router's page is set to allow only specific computers. The mode of the list never changes, and this phone and protected devices stay on it.
+- **Allow on Wi-Fi** is there when WLAN Access on the router's page is set to allow only specific computers. This phone and protected devices stay on it.
+- **Open Wi-Fi to all**, at the bottom of the same screen, is for a guest whose address you do not know yet. Everybody who has the password may join. Tap **Allow on Wi-Fi** for the guest, then **Listed devices only** to go back. The app refuses that while this phone or a protected device is on the router's Wi-Fi without being on the list, and names everyone else who would lose the Wi-Fi. The router has no timer for this: the phone only reminds you at the time you chose, perhaps some minutes late, while the Windows program can go back by itself. This has not been tried on a real router yet.
 - **Random MAC:** a phone that changes its address escapes a cut. The list marks such devices.
 - Rules made on the router's own page are never touched. The app's own rules are the same as those of the Windows program, so you can cut here and restore there.
 

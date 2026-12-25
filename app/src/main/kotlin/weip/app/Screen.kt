@@ -1,10 +1,12 @@
 package weip.app
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -69,6 +71,14 @@ abstract class Screen : Activity() {
     protected fun keepScreenOn() = window.run {
         val stayOn = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         if (Work.busy) addFlags(stayOn) else clearFlags(stayOn)
+    }
+
+    /** Once, and only when there will be something to say. */
+    protected fun askForNotices() {
+        if (Build.VERSION.SDK_INT < 33 || settings.askedNotices) return
+        settings.askedNotices = true
+        val notices = Manifest.permission.POST_NOTIFICATIONS
+        if (checkSelfPermission(notices) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(notices), 0)
     }
 
     protected fun copy(text: String) {

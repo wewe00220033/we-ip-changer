@@ -24,6 +24,13 @@ fun Context.moment(at: LocalDateTime): String {
     }
 }
 
+/** That the Wi-Fi is open to everybody, for as long as it is. */
+fun Context.wifiIsOpen(until: LocalDateTime?) = when {
+    until == null -> getString(R.string.wifi_is_open)
+    until.isAfter(LocalDateTime.now()) -> getString(R.string.wifi_is_open_until, moment(until))
+    else -> getString(R.string.wifi_is_open_late)
+}
+
 /** Written out, so that a missing text stops the build and not the user. */
 private fun id(text: Text) = when (text) {
     Text.CANCELLED -> R.string.cancelled
@@ -107,11 +114,15 @@ private fun id(text: Text) = when (text) {
     Text.WIFI_FULL -> R.string.wifi_full
     Text.WIFI_LAST -> R.string.wifi_last
     Text.WIFI_UNCONFIRMED -> R.string.wifi_unconfirmed
+    Text.WIFI_NO_LIST -> R.string.wifi_no_list
+    Text.WIFI_LOCKOUT -> R.string.wifi_lockout
     Text.DONE_CUT -> R.string.done_cut
     Text.DONE_RESTORED -> R.string.done_restored
     Text.DONE_GUEST -> R.string.done_guest
     Text.DONE_WIFI_ON -> R.string.done_wifi_on
     Text.DONE_WIFI_OFF -> R.string.done_wifi_off
+    Text.DONE_WIFI_OPEN -> R.string.done_wifi_open
+    Text.DONE_WIFI_ONLY -> R.string.done_wifi_only
     Text.DONE_CUT_OTHERS -> R.string.done_cut_others
     Text.DONE_CUT_ALL -> R.string.done_cut_all
     Text.DONE_RESTORED_HOME -> R.string.done_restored_home

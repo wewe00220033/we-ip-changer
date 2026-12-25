@@ -380,4 +380,106 @@ class ControlTest {
         router.wifiFault = "no answer" // as when the Wi-Fi restarts
         assertEquals(true, control.allow(listOf(TV), true).letsIn(TV))
     }
+
+    /** On a router that keeps a list while it is not in use, and on one that forgets it. */
+    private fun eachRouter(test: () -> Unit) {
+        for (forgets in listOf(false, true)) {
+            router.wifiForgets = forgets
+            router.allowed = listOf(PHONE, PC, TV)
+            router.hosts.removeAll { it.mac == STRANGER }
+            books.book = Book()
+            test()
+            router.allowed = null
+            router.resting = emptyList()
+            control.look()
+            books.open = null
+        }
+    }
+
+    @Test fun `the Wi-Fi is opened to a guest and closed again`() = eachRouter {
+        var home = control.openWifi(hour)
+        assertNull(router.allowed)
+        assertEquals(pace.clock().plus(hour).withNano(0), home.wifiUntil?.withNano(0))
+        assertTrue(home.wifi.isEmpty() && home.hasList && home.letsIn(TV) == true && home.letsIn(STRANGER) == false)
+        router.hosts += FakeRouter.Host(STRANGER, "visitor", "192.168.1.60")
+        assertTrue(STRANGER in control.look().shutOut.map { it.device.key })
+        home = control.allow(listOf(STRANGER), true)
+        assertFalse(STRANGER in home.shutOut.map { it.device.key })
+        assertEquals("still set", pace.clock().plus(hour).withNano(0), home.wifiUntil?.withNano(0))
+        assertNull(router.allowed)
+        home = control.closeWifi()
+        assertEquals(listOf(PHONE, PC, TV, STRANGER), router.allowed)
+        assertTrue(home.wifiOff.isEmpty() && home.wifi.isNotEmpty() && books.open == null)
+    }
+
+    @Test fun `an open Wi-Fi never closes on this phone or a protected device`() = eachRouter {
+        router.allowed = listOf(PC, TV)
+        control.openWifi(null)
+        val sent = router.count(FakeRouter.WIFI)
+        assertEquals(Text.WIFI_LOCKOUT, problem { control.closeWifi() })
+        assertEquals(Text.OWN_DEVICE_UNKNOWN, problem { control(own = null).closeWifi() })
+        assertEquals(sent, router.count(FakeRouter.WIFI))
+        control.allow(listOf(PHONE), true)
+        control.allow(listOf(TV), false)
+        books.edit { it.protect(listOf(TV), true) }
+        assertEquals(Text.WIFI_LOCKOUT, problem { control.closeWifi() })
+        books.edit { it.protect(listOf(TV), false) }
+        assertEquals(listOf(TV), control.look().shutOut.map { it.device.key }.filter { it in listOf(PC, TV, PHONE) })
+        control.closeWifi()
+        assertEquals(listOf(PC, PHONE), router.allowed)
+    }
+
+    @Test fun `a list that keeps devices out is never used the other way round`() {
+        router.wifiPolicy = 0
+        router.allowed = listOf(PC)
+        assertTrue(control.look().run { wifiBlocks && !hasList })
+        for (on in listOf(true, false)) {
+            if (!on) {
+                router.resting = listOf(PC)
+                router.allowed = null
+            }
+            assertEquals(Text.WIFI_NO_LIST, problem { control.openWifi(null) })
+            assertEquals(Text.WIFI_NO_LIST, problem { control.closeWifi() })
+            assertEquals(Text.WIFI_OPEN, problem { control.allow(listOf(TV), true) })
+        }
+        assertEquals(0, router.count(FakeRouter.WIFI))
+    }
+
+    @Test fun `opening or closing that went wrong is undone`() {
+        val all = listOf(PHONE, PC, TV)
+        for (fault in listOf("loses", "ignored")) {
+            router.allowed = all
+            router.wifiFault = fault
+            assertEquals(fault, Text.WIFI_UNCONFIRMED, problem { control.openWifi(hour) })
+            assertEquals(fault, all, router.allowed)
+            assertNull(fault, books.open)
+        }
+        control.openWifi(hour)
+        for (fault in listOf("loses", "opens", "ignored")) {
+            router.wifiFault = fault
+            assertEquals(fault, Text.WIFI_UNCONFIRMED, problem { control.closeWifi() })
+            assertNull(fault, router.allowed)
+            assertEquals(fault, all, router.resting)
+        }
+        router.wifiFault = "no answer"
+        control.closeWifi()
+        assertEquals(all, router.allowed)
+        for (wrong in listOf(Duration.ZERO, Duration.ofDays(7))) assertEquals(Text.CUT_LENGTH, problem { control.openWifi(wrong) })
+    }
+
+    @Test fun `a list that is turned on or off from elsewhere`() {
+        router.allowed = listOf(PHONE, PC, TV)
+        control.openWifi(hour)
+        router.allowed = router.resting
+        assertTrue(control.look().run { wifiOff.isEmpty() && wifi.isNotEmpty() && wifiUntil == null })
+        assertNull(books.open)
+        router.resting = router.allowed!!
+        router.allowed = null
+        assertTrue("opened on the computer", control.look().wifiOff.isNotEmpty())
+        control.closeWifi()
+        assertEquals(listOf(PHONE, PC, TV), router.allowed)
+        control.openWifi(hour)
+        books.open = "{"
+        assertTrue("the router still has the list", control.look().run { wifiOff.isNotEmpty() && wifiUntil == null })
+    }
 }

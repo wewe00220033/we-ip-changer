@@ -50,6 +50,7 @@ import weip.PublicIp
 import weip.PublicLookup
 import weip.ROUTERS
 import weip.Text
+import weip.WifiOpen
 import weip.toJson
 
 /** The whole app on a real Android system, against a pretend router inside the same phone. The
@@ -74,6 +75,7 @@ class AppTest {
         Settings(context).run { askedNotices = true; askChange = true; found(null); devicesShown = null } // so nothing looks for updates by itself
         History(context).clear()
         Shelf(context).save(Book())
+        Shelf(context).noteWifiOpen(WifiOpen(emptyList()))
         onScreen { Work.clear() }
     }
 
@@ -558,11 +560,17 @@ class AppTest {
 
     @Test fun devicesWithTheBiggestText() {
         Settings(context).textSize = Settings.TEXT_SIZES.last()
+        router.allowed = listOf(FakeRouter.PHONE, FakeRouter.PC, FakeRouter.TV)
         try {
             atHome("ar") {
                 picture("ar-d11-biggest")
                 bottom()
                 picture("ar-d21-biggest-buttons")
+                press(R.id.wifi_mode)
+                choose(R.string.length_2h)
+                checkQuestion(R.color.stop)
+                picture("ar-d27-biggest-open")
+                answer(R.id.no)
                 tap("tv")
                 picture("ar-d12-biggest-menu")
                 choose(R.string.cut)
@@ -695,6 +703,91 @@ class AppTest {
             choose(R.string.copy_mac)
         }
         assertEquals(1 + 1, router.count(FakeRouter.WIFI))
+    }
+
+    private fun openWifi(language: String) {
+        router.allowed = listOf(FakeRouter.PHONE, FakeRouter.PC, FakeRouter.TV)
+        atHome(language) {
+            bottom()
+            picture("$language-d22-open-button")
+            press(R.id.wifi_mode)
+            choose(R.string.length_2h)
+            agree(R.color.stop, "$language-d23-open")
+            assertNull("${read(R.id.headline)} ${router.problems}", router.allowed)
+            assertEquals(getString(R.string.done_wifi_open), read(R.id.headline))
+            assertEquals(getString(R.string.only_listed), read(R.id.wifi_mode))
+            assertTrue(onScreen { findViewById<View>(R.id.notes).isShown })
+            router.hosts += FakeRouter.Host(FakeRouter.STRANGER, "Visitor-Phone", "192.168.1.60")
+            press(R.id.refresh)
+            waitForWork()
+            assertTrue(getString(R.string.device_not_listed) in state("Visitor-Phone"))
+            picture("$language-d24-opened")
+            press(R.id.wifi_mode)
+            checkQuestion(R.color.main)
+            picture("$language-d25-close")
+            answer(R.id.no)
+            tap("Visitor-Phone")
+            choose(R.string.wifi_on)
+            agree(R.color.main)
+        }
+        val main = open(language)
+        assertTrue(onScreen { main.findViewById<View>(R.id.wifi_open).isShown })
+        picture("$language-d26-main")
+        onScreen { main.finish() }
+        atHome(language) {
+            press(R.id.wifi_mode)
+            agree(R.color.main)
+            assertEquals(getString(R.string.done_wifi_only), read(R.id.headline))
+        }
+        assertTrue(FakeRouter.STRANGER in router.allowed!!)
+        assertNull(Shelf(context).wifiOpen())
+    }
+
+    @Test fun theWifiIsOpenedInArabic() = openWifi("ar")
+
+    @Test fun theWifiIsOpenedInEnglish() = openWifi("en")
+
+    @Test fun theWifiDoesNotCloseOnThisPhone() {
+        router.allowed = listOf(FakeRouter.PC)
+        atHome {
+            press(R.id.wifi_mode)
+            choose(R.string.until_i_restore)
+            agree(R.color.stop)
+            press(R.id.wifi_mode)
+            assertEquals(words(weip.Message(Text.WIFI_LOCKOUT, "my-phone")), read(R.id.headline))
+            assertNull(router.allowed)
+        }
+    }
+
+    private fun reminders() = context.getSystemService(NotificationManager::class.java).activeNotifications.count { it.id == Notices.REMINDER }
+
+    @Test fun thePhoneRemindsThatTheWifiIsOpen() {
+        val list = weip.WifiList("1", "2.4GHz", false, 1, listOf(FakeRouter.PHONE))
+        val shelf = Shelf(context)
+        fun alarms() = shell("dumpsys alarm").lines().count { "Alarm{" in it && context.packageName in it }
+        fun call() = tests.runOnMainSync { Reminder().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED)) }
+        shelf.noteWifiOpen(WifiOpen(listOf(list), LocalDateTime.now().plusHours(1)))
+        assertEquals(LocalDateTime.now().plusHours(1).hour, shelf.wifiOpen()!!.until!!.hour)
+        call()
+        assertTrue("set", alarms() > 0)
+        assertEquals("too early", 0, reminders())
+        shelf.noteWifiOpen(WifiOpen(listOf(list), LocalDateTime.now().plusSeconds(1)))
+        Thread.sleep(1500)
+        call() // Android itself may take minutes
+        waitFor { reminders() == 1 }
+        shelf.noteWifiOpen(WifiOpen(emptyList()))
+        waitFor { reminders() == 0 }
+        assertEquals("cancelled", 0, alarms())
+        call()
+        assertEquals("closed, so nothing to say", 0, reminders())
+    }
+
+    private fun waitFor(fine: () -> Boolean) {
+        val end = System.currentTimeMillis() + 10_000
+        while (!fine()) {
+            assertTrue("nothing happened", System.currentTimeMillis() < end)
+            Thread.sleep(100)
+        }
     }
 
     @Test fun aDamagedBookStopsEverything() {

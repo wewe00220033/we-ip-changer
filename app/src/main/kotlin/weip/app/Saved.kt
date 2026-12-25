@@ -6,6 +6,7 @@ import android.util.AtomicFile
 import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
+import java.time.LocalDateTime
 import java.util.Date
 import java.util.Locale
 import weip.AppError
@@ -15,6 +16,7 @@ import weip.Limits
 import weip.Outcome
 import weip.Text
 import weip.WifiList
+import weip.WifiOpen
 import weip.isNewer
 import weip.toJson
 
@@ -75,9 +77,10 @@ class Settings(context: Context) {
 }
 
 /** The names and protected devices. They stay on the phone. */
-class Shelf(context: Context) : Books {
+class Shelf(private val context: Context) : Books {
     private val file = AtomicFile(File(context.filesDir, "devices.json"))
     private val wifi = AtomicFile(File(context.filesDir, "wifi-lists.json"))
+    private val open = AtomicFile(File(context.filesDir, "wifi-open.json"))
 
     override fun load() = if (file.baseFile.exists()) Book.of(String(file.readFully())) else Book()
 
@@ -87,6 +90,14 @@ class Shelf(context: Context) : Books {
         wifi,
         toJson(lists.map { mapOf("id" to it.id, "band" to it.band, "enabled" to it.enabled, "policy" to it.policy, "macs" to it.macs) }),
     )
+
+    override fun wifiOpen() = if (open.baseFile.exists()) WifiOpen.of(String(open.readFully())) else null
+
+    override fun noteWifiOpen(open: WifiOpen) {
+        if (open.lists.isEmpty()) this.open.delete() else write(this.open, open.toText())
+        // One that is over has already been shown.
+        Reminder.set(context, open.until?.takeIf { open.lists.isNotEmpty() && it.isAfter(LocalDateTime.now()) })
+    }
 
     private fun write(target: AtomicFile, text: String) {
         val stream = target.startWrite()

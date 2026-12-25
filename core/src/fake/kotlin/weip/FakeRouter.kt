@@ -56,6 +56,9 @@ class FakeRouter : AutoCloseable {
     val lostReplies = mutableListOf<String>() // actions on rules that are carried out without an answer
     val ignored = mutableListOf<String>() // actions on rules that are accepted without any effect
     @Volatile var allowed: List<String>? = null // the Wi-Fi's allow list; null while everybody may join
+    @Volatile var resting = emptyList<String>() // who is still on that list while everybody may join
+    @Volatile var wifiForgets = false // a list that is not in use loses its devices
+    @Volatile var wifiPolicy = 1 // 0 keeps those on the list out instead
     @Volatile var wifiFault = "" // what goes wrong when it is saved: "ignored", "loses", "opens" or "no answer"
     private var nextRule = 1
 
@@ -116,7 +119,9 @@ class FakeRouter : AutoCloseable {
         if (fault != "no answer") wifiFault = ""
         if (fault == "ignored") return 0
         val on = data.getBoolean("MACAddressControlEnabled") && data.getInt("MacFilterPolicy") == 1 && fault != "opens"
-        allowed = if (!on) null else if (fault == "loses") macs.take(1) else macs
+        val kept = if (fault == "loses") macs.take(1) else macs
+        allowed = if (on) kept else null
+        resting = if (on || wifiForgets) emptyList() else kept
         return 0
     }
 
@@ -206,7 +211,7 @@ class FakeRouter : AutoCloseable {
             }
             path == WIFI -> list(
                 listOf(
-                    wifi(WIFI_ID, allowed != null, allowed.orEmpty()),
+                    wifi(WIFI_ID, allowed != null, allowed ?: resting, wifiPolicy),
                     wifi(WIFI_ID.replace("1.", "2."), false, emptyList()), // the guest network, turned off
                 ),
             )
@@ -222,9 +227,9 @@ class FakeRouter : AutoCloseable {
         "AddressSource" to "DHCP", "LeaseTime" to "7260", "Layer2Interface" to host.port, "ParentControl" to false,
     )
 
-    private fun wifi(id: String, on: Boolean, macs: List<String>) = mapOf(
+    private fun wifi(id: String, on: Boolean, macs: List<String>, policy: Int = 1) = mapOf(
         "ID" to id, "FrequencyBand" to "2.4GHz", "Name" to "x", "SSID" to "example", "MACAddressControlEnabled" to on,
-        "MacFilterPolicy" to 1, "MACAddresses" to macs.map { mapOf("MACAddress" to it) },
+        "MacFilterPolicy" to policy, "MACAddresses" to macs.map { mapOf("MACAddress" to it) },
     )
 
     private fun wans(): List<Map<String, Any>> {
@@ -344,6 +349,9 @@ class FakeBooks(var book: Book = Book()) : Books {
     override fun load() = book
     override fun save(book: Book) { this.book = book }
     override fun keepWifi(lists: List<WifiList>) { kept += lists }
+    var open: String? = null // as in the file
+    override fun wifiOpen() = open?.let(WifiOpen::of)
+    override fun noteWifiOpen(open: WifiOpen) { this.open = if (open.lists.isEmpty()) null else open.toText() }
 }
 
 /** Time that passes at once. `onSleep` can act in the middle of a job. */

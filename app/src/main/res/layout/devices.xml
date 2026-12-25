@@ -44,5 +44,7 @@
         <Button android:id="@+id/cut_all" style="@style/Action"
             android:backgroundTint="@color/stop" android:text="@string/cut_all" />
         <Button android:id="@+id/restore_all" style="@style/Action" android:text="@string/restore_all" />
+        <Button android:id="@+id/wifi_mode" style="@style/Action" android:layout_marginTop="28dp"
+            android:backgroundTint="@color/stop" android:text="@string/open_wifi" android:visibility="gone" />
     </LinearLayout>
 </ScrollView>

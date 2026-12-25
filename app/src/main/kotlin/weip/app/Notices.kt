@@ -23,6 +23,16 @@ class Notices(private val context: Context) {
 
     fun clear() = manager.cancel(RESULT)
 
+    /** The time for an open Wi-Fi is over. */
+    fun remind() = manager.notify(
+        REMINDER,
+        build("reminder", R.string.notices_reminders, NotificationManager.IMPORTANCE_HIGH, words.getString(R.string.wifi_reminder), DevicesActivity::class.java),
+    )
+
+    fun forgetReminder() = manager.cancel(REMINDER)
+
+    val allowed get() = manager.areNotificationsEnabled()
+
     private fun build(channel: String, name: Int, importance: Int, text: String, screen: Class<*> = MainActivity::class.java): Notification {
         manager.createNotificationChannel(NotificationChannel(channel, words.getString(name), importance))
         val open = PendingIntent.getActivity(
@@ -35,5 +45,6 @@ class Notices(private val context: Context) {
     companion object {
         const val WORKING = 1
         const val RESULT = 2
+        const val REMINDER = 3
     }
 }

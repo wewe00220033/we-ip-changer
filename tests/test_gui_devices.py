@@ -61,7 +61,7 @@ def test_it_can_be_closed_before_it_looked(devices, window):  # noqa: F811
 
 
 @pytest.mark.parametrize("name", ["ui_cut", "ui_guest", "ui_rename", "ui_link", "ui_add", "ui_forget", "ui_wifi",
-                                  "ui_cut_others", "ui_cut_line", "ui_wifi_open"])  # fmt: skip
+                                  "ui_cut_others", "ui_cut_line", "ui_wifi_open", "ui_daily"])  # fmt: skip
 def test_the_program_can_be_closed_while_it_asks(devices, window, monkeypatch, fake, name):  # noqa: F811
     monkeypatch.setattr(gui.Window, "_ask", REAL_ASK)
     monkeypatch.setattr(gui_devices.DevicesDialog, "_ask_length", REAL_LENGTH)
@@ -424,7 +424,7 @@ def test_the_link_column(devices, window, fake):  # noqa: F811
         return [devices.table.set(k, "via").strip("\u202a\u202b\u202c") for k in (PHONE, TV, GUEST)]
 
     wifi = i18n.text("via_wifi")
-    assert via("SSID1", "LAN2", "USB1") == [wifi, "LAN2", "USB1"]
+    assert via("SSID1", "LAN2", "USB1") == [wifi, i18n.text("via_cable", port="LAN2"), "USB1"]
     assert via("SSID1", "SSID2", "") == [f"{wifi} 1", f"{wifi} 2", "—"]
 
 

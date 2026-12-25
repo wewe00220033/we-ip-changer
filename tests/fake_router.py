@@ -99,6 +99,20 @@ class FakeRouter:
             {"ID": "InternetGatewayDevice.LANDevice.1.WLANConfiguration.2.", "Name": "SSID2", "SSID": "SPARE",
              "FrequencyBand": "2.4GHz", "MACAddressControlEnabled": False, "MacFilterPolicy": 0, "MACAddresses": []},
         ]  # fmt: skip
+        self.guest = {
+            "ID": "InternetGatewayDevice.LANDevice.1.WLANConfiguration.2.", "Name": "SSID2", "Ssid": "SPARE",
+            "Enable": False, "SecMode": "11i", "WpaPreSharedKey": "guest-key-1", "WpaEncModes": "TKIPEncryption",
+            "WpaIEEEEncModes": "AESEncryption", "WpaMixEncModes": "TKIPEncryption", "BasicAuthMode": "None",
+            "WepEncLevel": "104-bit", "WepKeyIndex": 1, "WepKeys": {str(n): f"wep-key-{n}-123" for n in range(1, 5)},
+            "IsolateControl": False, "HideBroadcast": False, "X_AssociateDeviceNum": 32, "Frequency": "2.4GHz",
+        }  # fmt: skip
+        self.lan = {
+            "ID": "InternetGatewayDevice.LANDevice.1.LANHostConfigManagement.", "ServerEnable": True,
+            "MinIP": "192.168.1.2", "MaxIP": "192.168.1.254", "DHCPLeaseTime": 60, "dnsmode": "false",
+            "DNSServerone": "192.168.1.1", "DNSServertwo": "192.168.1.1", "UseAllocatedWAN": "Normal",
+            "PassthroughMACAddress": "", "PassthroughLease": 60, "AssociatedConnection": "",
+        }  # fmt: skip
+        self.fault = None  # what goes wrong when the guest network or the DNS is saved
         self.wifi_fault = None  # what goes wrong when a list is saved
         self.wifi_forgets = False  # a list that is not in use loses its devices
         self.rules = []
@@ -196,6 +210,28 @@ class FakeRouter:
                   "MacFilterPolicy": data["MacFilterPolicy"], "MACAddresses": kept}  # fmt: skip
         return 0
 
+    def change_guest(self, data):
+        """The page sends every plain value, and one WEP key only while WEP is in use."""
+        plain = {k for k, v in self.guest.items() if not isinstance(v, dict)}
+        if set(data) != plain | ({"WepKey"} if self.guest["SecMode"] == "Basic" else set()):
+            return 9003
+        fault, self.fault = self.fault, None
+        if fault != "ignored":
+            self.guest |= {k: v for k, v in data.items() if k != "WepKey"}
+        if fault == "opens":
+            self.guest |= {"SecMode": "None"}
+        return 0
+
+    def change_lan(self, data):
+        if set(data) != set(self.lan) or data["dnsmode"] not in ("true", "false"):
+            return 9003
+        fault, self.fault = self.fault, None
+        if fault != "ignored":
+            self.lan |= data
+        if fault == "breaks":
+            self.lan |= {"MaxIP": "192.168.1.2"}
+        return 0
+
     def wans(self):
         up = not self.stay_down and self.down_polls <= 0
         self.down_polls -= 1
@@ -249,6 +285,11 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_json(r.rules)
         elif self.path == "/api/ntwk/wlanfilterone" and self.authed():
             self.send_json(r.wifi_lists)
+        elif self.path.startswith("/api/ntwk/wlan_ssids") and self.authed():
+            shown = self.path.endswith("?showpass=true")
+            self.send_json([r.guest | ({} if shown else {"WpaPreSharedKey": "********"})] if r.guest else [])
+        elif self.path == "/api/ntwk/lan_server" and self.authed():
+            self.send_json(r.lan)
         elif self.path == "/api/ntwk/sntp" and self.authed():
             self.send_json({"Enable": True, "CurrentLocalTime": f"{r.now():%Y-%m-%dT%H:%M:%S}",
                             "Status": r.clock_status, "TimeZone": "+02:00"})  # fmt: skip
@@ -297,6 +338,13 @@ class _Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/ntwk/wlanfilterone":
             lost = r.wifi_fault == "no answer"
             code = r.change_wifi(body["data"])
+            if lost:
+                self.close_connection = True
+                return self.connection.close()
+            return self.send_json({"errcode": code, **fresh})
+        elif self.path in ("/api/ntwk/wlan_ssids", "/api/ntwk/lan_server"):
+            lost = r.fault == "no answer"
+            code = (r.change_guest if self.path.endswith("ssids") else r.change_lan)(body["data"])
             if lost:
                 self.close_connection = True
                 return self.connection.close()

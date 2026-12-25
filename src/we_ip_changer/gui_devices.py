@@ -5,16 +5,18 @@ import tkinter.font as tkfont
 from datetime import datetime, timedelta
 from tkinter import ttk
 
-from we_ip_changer import __version__, config, household
+from we_ip_changer import __version__, config, gui_home, household
 from we_ip_changer.control import Control
+from we_ip_changer.daily import clock_text
 from we_ip_changer.errors import AppError
+from we_ip_changer.gui_home import GIVEN_UP, hours_text
 from we_ip_changer.i18n import is_rtl, listed, text, when
 
 COLUMNS = "name", "via", "ip", "mac", "state"
 FILTERS = {  # a device that is cut stays visible, so that nobody forgets it
-    "online": lambda row: row.device.active or row.cut or row.mine,
+    "online": lambda row: row.device.active or row.cut or row.resting or row.mine,
     "all": lambda row: True,
-    "cut": lambda row: row.cut,
+    "cut": lambda row: row.cut or row.resting,
     "new": lambda row: not (row.named or row.mine),
 }
 CARD = "+"  # begins the id of a line that stands for a whole person
@@ -23,7 +25,17 @@ PRESETS = (
     ("minutes", 5), ("minutes", 30), ("hours", 1), ("hours", 2), ("hours", 6), ("hours", 12), ("days", 1),
 )  # fmt: skip
 UNITS = "days", "hours", "minutes"
-GIVEN_UP = object()  # the user closed the question about the length
+# (text, background) of a line. Every pair is easy to read (WCAG AA), and each line also says in
+# words what its colour means.
+LOOKS = {
+    "cut": ("#fca5a5", "#3a141b"),
+    "rest": ("#d0c2fd", "#271d49"),  # offline now because of its daily hours
+    "own": ("#7dd3fc", "#0c2b40"),
+    "notice": ("#fcd34d", "#33270b"),  # a guest, a new one, or one whose address may change
+    "on": ("#ffffff", "#0b1020"),
+    "away": ("#93a0ba", "#0b1020"),
+}
+CARD_BACK, INSIDE_BACK = "#22335a", "#121c34"  # a person, and the devices below
 
 
 class DevicesDialog:
@@ -69,7 +81,7 @@ class DevicesDialog:
             ("ui_one_device", (
                 ("ui_cut", "main", self.cut_or_restore), ("ui_guest", "plain", self.guest),
                 ("ui_rename", "plain", self.rename), ("ui_link", "plain", self.link_or_part),
-                ("ui_protect", "plain", self.protect),
+                ("ui_protect", "plain", self.protect), ("ui_daily", "plain", self.daily),
             )),
             ("ui_the_list", (
                 ("ui_add", "plain", self.add), ("ui_forget", "plain", self.forget),
@@ -86,6 +98,7 @@ class DevicesDialog:
             row.pack_configure(pady=(w.px(8), 0))
         last = self._buttons((
             ("ui_refresh", "plain", self.refresh), ("ui_report", "plain", self.report),
+            ("ui_guest_wifi", "plain", self.guest_network), ("ui_dns", "plain", self.home_dns),
         ))  # fmt: skip
         last.pack_configure(pady=(w.px(12), 0))
         self._button(last, text("ui_close"), "plain", box.destroy).pack(side=w.end)
@@ -102,12 +115,14 @@ class DevicesDialog:
         names += [self._name(rows[0], len(rows)) for rows in people if len(rows) > 1]
         names += [self._inside(row) for row in rows if len(row.mates) > 1]
         links = [self._links(rows) for rows in people]
-        fitting = names, links, self.status["text"].count("\n")
+        states = [self.directed(" · ".join(self._state(row))) for row in rows]
+        fitting = names, links, states, self.status["text"].count("\n")
         if self.fitted == fitting:
             return  # the user may have moved the dialog or changed its size
         self.fitted = fitting
         wanted = self.widths | {"name": max(map(self.measure, [*names, "M" * 14])) + w.px(24)}
         wanted["via"] = max(wanted["via"], *(self.measure(link) + w.px(24) for link in links), 0)
+        wanted["state"] = max(wanted["state"], *(self.measure(state) + w.px(24) for state in states), 0)
         edges = self.bar.winfo_reqwidth() + 2 * w.px(20) + w.px(8)
         for spare in ("mac", "via"):  # the explanation and the copy button still have these
             if sum(wanted.values()) + edges > w.space[0]:
@@ -168,7 +183,8 @@ class DevicesDialog:
         # The longest text of each column. Fonts differ, so a fixed width would cut some off.
         longest = (text("device_cut_until", time=text("time_date", time="00:00", date="00/00")),
                    text("device_protected"), text("device_made_up"))  # fmt: skip
-        samples = "M" * 14, text("via_wifi") + " 0", "000.000.000.000", "DD:DD:DD:DD:DD:DD", " · ".join(longest)
+        via = max(text("via_wifi") + " 0", text("via_cable", port="LAN4"), key=font.measure)
+        samples = "M" * 14, via, "000.000.000.000", "DD:DD:DD:DD:DD:DD", " · ".join(longest)
         self.table = ttk.Treeview(
             parent, columns=names, displaycolumns=names[::-1] if is_rtl() else names, show="headings",
             height=8, selectmode="browse", style="Devices.Treeview",
@@ -178,8 +194,11 @@ class DevicesDialog:
             self.table.heading(name, text=self.directed(text("column_" + name)), anchor=w.anchor)
             self.table.column(name, width=width, anchor=w.anchor,
                               stretch=name in ("name", "state"))  # fmt: skip
-        for tag in ("text", "dim", "title", "bad", "good"):
-            self.table.tag_configure(tag, foreground=colors[tag])
+        for name, (fore, back) in LOOKS.items():
+            plain = back == colors["back"]
+            for place, other in (("", back), ("_inside", INSIDE_BACK), ("_card", CARD_BACK)):
+                self.table.tag_configure(name + place, foreground=fore, background=other if plain else back)
+            self.table.tag_configure(name + "_card", font=w.font(12, "bold"))
         self.room = tk.Frame(parent, bg=colors["card"], height=0)
         self.room.pack()
         self.bar = ttk.Scrollbar(parent, command=self.table.yview)
@@ -212,6 +231,9 @@ class DevicesDialog:
             yield text("device_cut_until", time=when(end)) if end else text("device_cut_open")
         if row.guest:
             yield text("device_guest", time=when(self.home.end(row.guest)))
+        if daily := self.home.hours(row):
+            times = {"start": clock_text(daily.start), "end": clock_text(daily.end)}
+            yield text("device_resting", **times) if row.resting else text("device_daily", **times)
         if row.mine:
             yield text("device_mine")
         if row.protected:
@@ -222,8 +244,8 @@ class DevicesDialog:
             yield text("device_not_listed")
         if row.device.made_up_mac:
             yield text("device_made_up")
-        if not (row.device.active or row.cut):
-            yield text("device_away")
+        if not (row.cut or row.resting):
+            yield text("device_online" if row.device.active else "device_away")
 
     def _fill(self):
         chosen = self.table.selection()
@@ -234,12 +256,13 @@ class DevicesDialog:
                 continue
             if len(rows) > 1:
                 shown = self._name(rows[0], len(rows)), self._links(rows), "", "", self._person_state(rows)
-                self.table.insert("", "end", iid=CARD + rows[0].device.key, tags=(self._color(rows),), values=shown)
+                self.table.insert("", "end", iid=CARD + rows[0].device.key, tags=(self._color(rows) + "_card",), values=shown)
             for row in rows:
                 d = row.device
                 name = self._inside(row) if len(rows) > 1 else self.directed(row.name)
                 state = self.directed(" · ".join(self._state(row)))
-                self.table.insert("", "end", iid=d.key, tags=(self._color((row,)),),
+                place = "_inside" if len(rows) > 1 else ""
+                self.table.insert("", "end", iid=d.key, tags=(self._color((row,)) + place,),
                                   values=(name, self._via(d), d.ip or "—", d.key, state))  # fmt: skip
         if chosen and self.table.exists(chosen[0]):
             self.table.selection_set(chosen[0])
@@ -255,12 +278,15 @@ class DevicesDialog:
     @staticmethod
     def _color(rows):
         if all(row.cut for row in rows):
-            return "bad"
-        if any(row.guest for row in rows):
-            return "good"
+            return "cut"
+        if all(row.cut or row.resting for row in rows):
+            return "rest"
         if rows[0].guarded:
-            return "title"
-        return "text" if any(row.device.active for row in rows) else "dim"
+            return "own"
+        active = [row for row in rows if row.device.active]
+        if any(row.guest or row.new and not row.named for row in rows) or any(r.device.made_up_mac for r in active):
+            return "notice"
+        return "on" if active else "away"
 
     def _name(self, row, count):
         return self.directed(text("person_line", name=row.name, count=count))
@@ -287,6 +313,8 @@ class DevicesDialog:
 
     def _via(self, device):
         """The number of a Wi-Fi network matters only when the router has several."""
+        if device.wired:
+            return self.directed(text("via_cable", port=device.port))
         if not device.wifi:
             return device.port or "—"
         several = len({r.device.port for r in self.home.rows if r.device.wifi}) > 1
@@ -334,6 +362,9 @@ class DevicesDialog:
         self._set("ui_rename", free and row)
         guarded = bool(row and self._any_protected(row))
         self._set("ui_protect", free and row, text("ui_unprotect" if guarded else "ui_protect"))
+        self._set("ui_daily", free and row)
+        for key in ("ui_guest_wifi", "ui_dns"):
+            self._set(key, free and home)
         one = len(rows) == 1  # a person has several addresses
         self._set("ui_copy_ip", one and row.device.ip)
         self._set("ui_copy_mac", one)
@@ -373,6 +404,8 @@ class DevicesDialog:
             yield text("device_unseen")
         if row.guest:
             yield text("device_guest_note")
+        if daily := self.home.hours(row):
+            yield hours_text(daily) + " " + text("daily_back" if row.cut else "daily_facts")
         if len(rows) > 1:
             return
         if self.home.lets_in(d.key) is not None and not d.wired:
@@ -550,6 +583,30 @@ class DevicesDialog:
             return None
         return self._run(lambda control: control.welcome(keys, length))
 
+    def daily(self):
+        """Hours without internet that come back by themselves, for a person or one device."""
+        row, rows = self.row, self._which(False)
+        if not rows:
+            return None
+        if guests := [r.name for r in rows if r.guest]:
+            return self.problem.say(text("daily_guest", name=guests[0]))
+        keys, name = [r.device.key for r in rows], self._called(rows)
+        now = next((self.home.hours(r) for r in rows if r.daily), None)
+        daily = gui_home.ask_hours(self, name, now, any(r.device.made_up_mac for r in rows))
+        if daily is GIVEN_UP:
+            return None
+        if daily and row.guarded and not self._ask("ask_cut_guarded", self.directed(text("ui_go_on")), "stop", name=name):
+            return None
+        return self._run(lambda control: control.set_daily(keys, daily, sure=row.guarded))
+
+    # --- the router's own settings ----------------------------------------------------
+
+    def guest_network(self):
+        self._run(lambda control: control.guest_wifi(), lambda found: gui_home.guest_network(self, found))
+
+    def home_dns(self):
+        self._run(lambda control: control.home_dns(), lambda found: gui_home.home_dns(self, found))
+
     # --- the list itself -----------------------------------------------------------------
 
     def add(self):
@@ -586,7 +643,7 @@ class DevicesDialog:
     def forget(self):
         rows = self.rows
         name = self._called(rows)
-        if any(r.device.active or r.cut or r.guest or r.mine or r.protected for r in rows):
+        if any(r.device.active or r.cut or r.guest or r.daily or r.mine or r.protected for r in rows):
             return self.problem.say(text("forget_not_now", name=name))
         if not self._ask("ask_forget", self.directed(text("ui_forget")), "stop", name=name):
             return None

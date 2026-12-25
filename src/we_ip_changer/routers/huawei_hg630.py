@@ -1,7 +1,8 @@
 """Huawei HG630 V2 (firmware V100R001).
 
 The request shapes come from the router's own scripts: user_login.js, wan.js, link.js,
-menu.js, device_mngt.js, landevices.js, parent_control.js, sntp.js and wlan_access.js.
+menu.js, device_mngt.js, landevices.js, parent_control.js, sntp.js, wlan_access.js,
+wlan_ssids.js and lan_setup.js.
 """
 
 import base64
@@ -17,8 +18,10 @@ import urllib.request
 from dataclasses import replace
 from datetime import datetime
 
+from we_ip_changer.daily import clock_text
 from we_ip_changer.devices import ALL_DAY, Clock, Device, Rule, WifiList, mac_key
 from we_ip_changer.errors import AppError, LoginRefused, NoReply, SessionExpired
+from we_ip_changer.homenet import GuestWifi, HomeDns
 from we_ip_changer.routers.base import Router
 from we_ip_changer.wan import Connection, clean_ipv4
 
@@ -28,6 +31,8 @@ DEVICES_API = "/api/system/HostInfo"
 RULES_API = "/api/ntwk/macfilter"  # "Time Rules" on the parental control page
 CLOCK_API = "/api/ntwk/sntp"
 WIFI_LISTS_API = "/api/ntwk/wlanfilterone"  # "WLAN Access", one entry for each network
+GUEST_WIFI_API = "/api/ntwk/wlan_ssids"  # every network but the main one
+LAN_API = "/api/ntwk/lan_server"  # what devices are told when they join
 # Values of "errcode". The router explains the second one as "maximum number reached".
 CSRF_REJECTED, DENIED = 1, 9004
 DISCONNECT, CONNECT = 1, 2  # values of "Trigger" in wan.js
@@ -157,10 +162,6 @@ def _minute(value):
     return int(hours) * 60 + int(minutes)
 
 
-def _time(minute):
-    return f"{minute // 60:02}:{minute % 60:02}"
-
-
 def _week(item):
     if str(item.get("TimeMode")) == DAILY:
         return ((_minute(item["DailyFrom"]), _minute(item["DailyTo"])),) * 7
@@ -214,8 +215,34 @@ def rule_data(rule):
     }  # fmt: skip
     for day, allowed in zip(DAYS, rule.week, strict=True):
         first, last = allowed or ALL_DAY
-        data |= {day + "From": _time(first), day + "To": _time(last), day + "enable": bool(allowed)}
+        data |= {day + "From": clock_text(first), day + "To": clock_text(last), day + "enable": bool(allowed)}
     return data
+
+
+def parse_guest_wifi(reply):
+    for item in _items(reply):
+        if not item.get("ID") or not isinstance(item.get("Enable"), bool) or not item.get("SecMode"):
+            raise AppError("reply_unreadable")
+        if item.get("Frequency") != "5GHz":
+            return GuestWifi(item)
+    return None
+
+
+def guest_wifi_data(changed):
+    """What the router's page sends: every plain value, and of the four WEP keys the one in use."""
+    raw = changed.raw
+    data = {k: v for k, v in raw.items() if not isinstance(v, dict | list)}
+    if raw["SecMode"] == "Basic":
+        keys = raw.get("WepKeys")
+        data["WepKey"] = keys.get(str(raw.get("WepKeyIndex")), "") if isinstance(keys, dict) else ""
+    return data
+
+
+def parse_home_dns(reply):
+    names = "ID", "dnsmode", "DNSServerone", "DNSServertwo", "ServerEnable", "MinIP", "MaxIP"
+    if not isinstance(reply, dict) or not all(name in reply for name in names):
+        raise AppError("reply_unreadable")
+    return HomeDns(reply)
 
 
 def parse_clock(reply):
@@ -388,6 +415,18 @@ class HuaweiHG630(Router):
 
     def save_wifi_list(self, changed):
         self._command(WIFI_LISTS_API, data=wifi_list_data(changed))
+
+    def guest_wifi(self):
+        return parse_guest_wifi(self._read(GUEST_WIFI_API + "?showpass=true"))
+
+    def save_guest_wifi(self, changed):
+        self._command(GUEST_WIFI_API, data=guest_wifi_data(changed))
+
+    def home_dns(self):
+        return parse_home_dns(self._read(LAN_API))
+
+    def save_home_dns(self, changed):
+        self._command(LAN_API, data=changed.raw)
 
     def raw_replies(self):
         replies = {}

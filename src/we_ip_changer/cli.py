@@ -17,6 +17,7 @@ from we_ip_changer import (
     routers, shortcuts, updates, watcher,
 )  # fmt: skip
 from we_ip_changer.control import Control
+from we_ip_changer.daily import clock_text
 from we_ip_changer.devices import mac_key, unmarked
 from we_ip_changer.errors import AppError
 from we_ip_changer.i18n import set_language, text, when
@@ -143,6 +144,9 @@ def _device_rows(home):
         if row.cut:
             end = home.end(row.cut)
             marks.append(text("device_cut_until", time=when(end)) if end else text("device_cut_open"))
+        if daily := home.hours(row):
+            key = "device_resting" if row.resting else "device_daily"
+            marks.append(text(key, start=clock_text(daily.start), end=clock_text(daily.end)))
         state = "*" if row.device.active else " "
         yield f"{state} {row.name:28} {row.device.port or '-':6} {row.device.ip or '-':16} {row.device.key}  {', '.join(marks)}"
 

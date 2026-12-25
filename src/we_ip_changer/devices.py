@@ -9,16 +9,20 @@ import re
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 
+from we_ip_changer import daily as hours
+from we_ip_changer.daily import LAST_MINUTE, NEVER
+
 MAX_CUT = timedelta(days=6)  # a rule only knows days of the week
-LAST_MINUTE = 23 * 60 + 59  # the latest time that fits in a rule
 ALL_DAY = 0, LAST_MINUTE
-# One minute at 4 am. Whether a day without any allowed time means "never" or "always" is up to
-# the router, so every day of a rule has a time, and the shortest one stands for "never".
-NEVER = 4 * 60, 4 * 60 + 1
 RANDOM_BIT = 0x02  # set in addresses that a device made up instead of the factory
 
-DEVICE, HOME, GUEST = "dev", "home", "guest"
-_NAME = re.compile(rf"weip-({DEVICE}|{HOME}|{GUEST})-(open|\d{{12}})")
+DEVICE, HOME, GUEST, DAILY = "dev", "home", "guest", "daily"
+# A cut also remembers the daily hours of its devices, because a device has only one rule. When
+# the cut is over, this program puts the rule for the daily hours back.
+_NAME = re.compile(
+    rf"weip-(?:(?P<kind>{DEVICE}|{HOME}|{GUEST})-(?P<end>open|\d{{12}})(?:-{DAILY}-(?P<too>{hours.WRITTEN}))?"
+    rf"|{DAILY}-(?P<only>{hours.WRITTEN}))"
+)
 _STAMP = "%Y%m%d%H%M"
 
 
@@ -101,15 +105,23 @@ class Rule:
 
     @property
     def kind(self):
-        """DEVICE, HOME or GUEST, and None for a rule that this program did not make."""
+        """DEVICE, HOME, GUEST or DAILY, and None for a rule that this program did not make."""
         found = _NAME.fullmatch(self.name)
-        return found and found[1]
+        if not found or (found["too"] or found["only"]) and not self.daily:
+            return None  # hours that this program would never write
+        return found["kind"] or DAILY
+
+    @property
+    def daily(self):
+        """The `Daily` hours of its devices, on the router's clock."""
+        found = _NAME.fullmatch(self.name)
+        return hours.read(found["too"] or found["only"]) if found else None
 
     @property
     def until(self):
         """When it ends, on the router's clock. None for one that lasts until it is removed."""
         found = _NAME.fullmatch(self.name)
-        return datetime.strptime(found[2], _STAMP) if found and found[2] != "open" else None
+        return datetime.strptime(found["end"], _STAMP) if found and found["end"] not in (None, "open") else None
 
     def ended(self, clock):
         return bool(self.kind and self.until and clock.right and self.until <= clock.now)
@@ -202,7 +214,14 @@ def guest_week(now, end):
     return tuple(week)
 
 
-def cut_rule(kind, macs, now, end):
+def cut_rule(kind, macs, now, end, daily=None):
     """Both programs, this one and the Android app, know their rules by these names."""
     name = f"weip-{kind}-{end.strftime(_STAMP) if end else 'open'}"
-    return Rule("", name, tuple(macs), guest_week(now, end) if kind == GUEST else week_until(now, end))
+    week = guest_week(now, end) if kind == GUEST else week_until(now, end)
+    if daily:
+        name, week = f"{name}-{DAILY}-{daily}", hours.both(week, daily.week)
+    return Rule("", name, tuple(macs), week)
+
+
+def daily_rule(macs, daily):
+    return Rule("", f"weip-{DAILY}-{daily}", tuple(macs), daily.week)

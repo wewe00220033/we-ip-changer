@@ -9,13 +9,16 @@ import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from we_ip_changer import config, household, network, privacy
+from we_ip_changer import config, homenet, household, network, privacy
+from we_ip_changer.daily import Daily
 from we_ip_changer.devices import (
-    DEVICE, GUEST, HOME, MAX_CUT, Clock, Device, Rule, cut_rule, end_of, mac_key, one_device, unmarked,
+    DAILY, DEVICE, GUEST, HOME, MAX_CUT, Clock, Device, Rule, cut_rule, daily_rule, end_of, mac_key, one_device,
+    unmarked,
 )  # fmt: skip
 from we_ip_changer.errors import AppError, NoReply
 from we_ip_changer.i18n import listed
 
+ZONE = 15  # minutes; clocks that differ by such steps are in different time zones
 CHECKS = 3  # how often to look whether the router has taken a rule
 WIFI_CHECKS, WIFI_PAUSE = 12, 5  # the Wi-Fi itself may be gone for a while after its list changed
 
@@ -36,6 +39,8 @@ class Row:
     looks_like: str | None = None  # the name of another row that may be the same device
     guest: Rule | None = None  # online only until this ends
     named: bool = False  # by the user
+    daily: Daily | None = None  # hours without internet every week, on the router's clock
+    resting: bool = False  # these hours are now
 
 
 @dataclass(frozen=True)
@@ -53,6 +58,16 @@ class Home:
     def cut(self):
         """The rule for the home, while there is one."""
         return next((r.cut for r in self.rows if r.cut and r.cut.kind == HOME), None)
+
+    @property
+    def zone(self):
+        """Minutes to add to the router's daily hours for this computer's clock. A few minutes of
+        difference are only a clock that is not exact."""
+        return round(self.offset / timedelta(minutes=ZONE)) * ZONE if self.clock.right else 0
+
+    def hours(self, row):
+        """The daily hours of a device on this computer's clock."""
+        return row.daily and row.daily.shifted(self.zone)
 
     @property
     def all_cut(self):
@@ -151,7 +166,8 @@ class Home:
                  "port": r.device.port, "source": r.device.source, "lease": r.device.lease, "mine": r.mine,
                  "protected": r.protected, "made_up_mac": r.device.made_up_mac, "cut": bool(r.cut),
                  "until": r.cut and r.cut.until and self.end(r.cut).isoformat(),
-                 "guest_until": r.guest and self.end(r.guest).isoformat(), "new": r.new}
+                 "guest_until": r.guest and self.end(r.guest).isoformat(), "new": r.new,
+                 "daily": r.daily and str(self.hours(r)), "resting": r.resting}
                 for r in self.rows
             ],
             "all_cut": self.all_cut,
@@ -179,11 +195,11 @@ def _blank(key):
 def _listed(rows, book):
     """With everyone who has a name, so that a person's other phone is there before it joins, and
     without those taken off the list. What a rule is about stays in sight."""
-    rows = [r for r in rows if r.device.key not in book.hidden or r.device.active or r.cut or r.guest]
+    rows = [r for r in rows if r.device.key not in book.hidden or r.device.active or r.cut or r.guest or r.daily]
     there = {r.device.key for r in rows}
     # A row that is here only for its name goes when the name does.
     listed = [r for r in rows if r.device.source or r.device.port or r.device.name or r.device.ip
-              or r.device.active or r.cut or r.guest or r.device.key in book.names]  # fmt: skip
+              or r.device.active or r.cut or r.guest or r.daily or r.device.key in book.names]  # fmt: skip
     return [*listed, *(_blank(key) for key in book.names if key not in there)]
 
 
@@ -263,8 +279,10 @@ class Control:
                 cut=next((rule for rule in its if rule.kind in (DEVICE, HOME)), None),
                 guest=next((rule for rule in its if rule.kind == GUEST), None),
                 other_rule=next((rule.name or "-" for rule in its if not rule.kind), None),
+                daily=(daily := next((rule.daily for rule in its if rule.daily), None)),
+                resting=bool(daily and clock.right and daily.off_at(clock.now)),
             ))  # fmt: skip
-        self._note_own(next((row.cut for row in rows if row.mine and row.cut), None))
+        self._note_own(any(row.mine and (row.cut or row.resting) for row in rows))
         rows = _named(_listed(rows, household.book()), book)
         home = Home(rows, clock, offset, tuple(left_out), **wifi)
         if arrived := [row.name for row in rows if row.new and row.device.key in new]:
@@ -313,14 +331,18 @@ class Control:
 
     def _tidy(self, session, clock):
         """Delete the rules that have ended: next week they would cut the same hours again.
-        A guest whose time is over stays offline, so another rule takes over first."""
+        A guest whose time is over stays offline, and daily hours stay too, so another rule takes
+        over first."""
         rules = session.do(lambda r: r.rules())
         ended = [rule for rule in rules if rule.ended(clock)]
         for rule in ended:
-            if rule.kind == GUEST and rule.macs:
-                cut = cut_rule(DEVICE, rule.macs, clock.now, None)
-                if self._save(session, cut, instead=rule.id).id == rule.id:
-                    continue
+            after = None
+            if rule.kind == GUEST:
+                after = cut_rule(DEVICE, rule.macs, clock.now, None, rule.daily)
+            elif rule.daily:
+                after = daily_rule(rule.macs, rule.daily)
+            if after and rule.macs and self._save(session, after, instead=rule.id).id == rule.id:
+                continue
             self._send(session, lambda r, rule=rule: r.remove_rule(rule.id))
         if not ended:
             return rules
@@ -352,8 +374,49 @@ class Control:
             home = self._look(session)
             if length is None:
                 raise AppError("cut_length", days=MAX_CUT.days)
-            self._cut(session, GUEST, self._rows(home, keys, False), self._end(home, length), home)
+            rows = self._rows(home, keys, False)
+            if daily := [row.name for row in rows if row.daily]:
+                raise AppError("guest_daily", name=daily[0])
+            self._cut(session, GUEST, rows, self._end(home, length), home)
             return self._look(session)
+
+    def set_daily(self, keys, daily, sure=False):
+        """Hours without internet that come back by themselves: a `Daily` on this computer's
+        clock, or None for no more. A cut that is under way goes on, and they wait behind it."""
+        with self._session() as session:
+            home = self._look(session)
+            rows = self._rows(home, keys, sure or daily is None)
+            if daily:
+                if not home.clock.right:
+                    raise AppError("router_clock_wrong")
+                daily = daily.shifted(-home.zone)
+                if not daily.possible:
+                    raise AppError("daily_midnight")
+                if guests := [row.name for row in rows if row.guest]:
+                    raise AppError("daily_guest", name=guests[0])
+            groups = {}
+            for row in rows:
+                groups.setdefault(row.cut and row.cut.id, []).append(row)
+            for group in groups.values():
+                cut, macs = group[0].cut, [row.device.mac for row in group]
+                if cut:
+                    rule = cut_rule(cut.kind, macs, home.clock.now, cut.until, daily)
+                elif daily:
+                    rule = daily_rule(macs, daily)
+                else:
+                    self._drop(session, frozenset(row.device.key for row in group), {DAILY})
+                    continue
+                self._take_over(session, rule)
+            return self._look(session)
+
+    def _take_over(self, session, rule, alone=False):
+        """Make this the only rule of its devices: which of two would count is up to the router."""
+        instead = ""
+        if rule.daily:  # these need rules of their own, and the router has room for only a few
+            rules = session.do(lambda r: r.rules())
+            instead = next((r.id for r in rules if r.kind and r.keys <= rule.keys), "")
+        self._save(session, rule, instead, alone)
+        self._drop(session, rule.keys, {DEVICE, HOME, GUEST, DAILY}, keep={rule.name})
 
     @staticmethod
     def _rows(home, keys, sure):
@@ -404,20 +467,24 @@ class Control:
         return end_of(home.clock.now, length)
 
     def _cut(self, session, kind, rows, end, home):
-        rule = cut_rule(kind, [row.device.mac for row in rows], home.clock.now, end)
-        rule = self._save(session, rule)
-        # Never two rules for one device: which of them would count is up to the router.
-        self._drop(session, rule.keys, {DEVICE, HOME, GUEST}, keep=rule.name)
+        """One rule for all, and one more for each kind of daily hours among them."""
+        groups = {}
+        for row in rows:
+            groups.setdefault(row.daily, []).append(row.device.mac)
+        rules = [cut_rule(kind, macs, home.clock.now, end, daily) for daily, macs in groups.items()]
+        for rule in rules:
+            self._take_over(session, rule, alone=kind == HOME)
         if kind == HOME:  # an earlier cut of everyone else may have had other devices in it
-            self._drop(session, None, {HOME}, keep=rule.name)
+            self._free(session, None, {HOME}, keep={rule.name for rule in rules})
 
-    def _save(self, session, rule, instead=""):
-        """Returns what was saved. It joins a rule with the same name, or takes the place of the
-        one with the id `instead`, which works on a router that has no room for another."""
+    def _save(self, session, rule, instead="", alone=False):
+        """Returns what was saved. It joins a rule with the same name, unless it should be `alone`,
+        or takes the place of the one with the id `instead`, which works on a router that has no
+        room for another."""
         rules = session.do(lambda r: r.rules())
         if twin := next((r for r in rules if r.name == rule.name), None):
             # Cuts with the same end share a rule: names stay different and rules are few.
-            old = () if rule.kind == HOME else [m for m in twin.macs if mac_key(m) not in rule.keys]
+            old = () if alone else [m for m in twin.macs if mac_key(m) not in rule.keys]
             rule = replace(rule, id=twin.id, macs=(*old, *rule.macs))
         else:
             rule = replace(rule, id=instead)
@@ -433,12 +500,21 @@ class Control:
                 return
         raise AppError(problem)
 
-    def _drop(self, session, keys, kinds, keep=None):
+    def _free(self, session, keys, kinds, keep=()):
+        """End cuts for these devices, or for all of them for None. Their daily hours go on."""
+        for rule in session.do(lambda r: r.rules()):
+            if rule.kind in kinds and rule.daily and rule.name not in keep:
+                if macs := [m for m in rule.macs if keys is None or mac_key(m) in keys]:
+                    whole = len(macs) == len(rule.macs)
+                    self._save(session, daily_rule(macs, rule.daily), instead=rule.id if whole else "")
+        self._drop(session, keys, kinds, keep)
+
+    def _drop(self, session, keys, kinds, keep=()):
         """Take devices out of our rules, or all of them for None. Safe to repeat."""
         def affected():
             return [
                 rule for rule in session.do(lambda r: r.rules())
-                if rule.kind in kinds and rule.name != keep and (keys is None or rule.keys & keys)
+                if rule.kind in kinds and rule.name not in keep and (keys is None or rule.keys & keys)
             ]  # fmt: skip
 
         for _ in range(CHECKS):
@@ -455,9 +531,9 @@ class Control:
             raise AppError("restore_unconfirmed")
 
     def restore(self, keys):
-        """Online again without an end, also for a guest."""
+        """Online again without an end, also for a guest. Daily hours stay as they are."""
         with self._session() as session:
-            self._drop(session, frozenset(keys), {DEVICE, HOME, GUEST})
+            self._free(session, frozenset(keys), {DEVICE, HOME, GUEST})
             return self._look(session)
 
     def allow(self, keys, on):
@@ -545,18 +621,82 @@ class Control:
 
     def _wifi_list(self, session, wanted):
         """The list as it is on the router once it looks like `wanted`, or after a minute."""
+        def read(router):
+            return next((one for one in router.wifi_lists() if one.id == wanted.id), None)
+
+        return self._settled(session, read, wanted.became)
+
+    def _settled(self, session, read, fine):
+        """What the router says once that is `fine`, or after a minute. It may not answer at all
+        for a while, because such a change can restart the Wi-Fi."""
         found = None
         for check in range(WIFI_CHECKS):
             if check:
                 self.pace.sleep_through(WIFI_PAUSE)
             try:
-                lists = session.do(lambda r: r.wifi_lists())
+                found = session.do(read)
             except NoReply:
                 continue
-            found = next((one for one in lists if one.id == wanted.id), None)
-            if found and wanted.became(found):
+            if found and fine(found):
                 break
         return found
+
+    # --- the guest network, and the DNS of the home -----------------------------------
+
+    def guest_wifi(self):
+        with self._session() as session:
+            return session.do(lambda r: r.guest_wifi())
+
+    def switch_guest_wifi(self, on):
+        """Only its switch, never its name or password. A network that anybody could enter is
+        never turned on. Returns the `GuestWifi` as it is then."""
+        with self._session() as session:
+            old = session.do(lambda r: r.guest_wifi())
+            if not old:
+                raise AppError("guest_wifi_none")
+            if on and not old.safe:
+                raise AppError("guest_wifi_open" if old.open else "guest_wifi_weak")
+            if old.on == on:
+                return old
+            new = old.switched(on)
+            self._send(session, lambda r: r.save_guest_wifi(new))
+            now = self._settled(session, lambda r: r.guest_wifi(), new.same_as)
+            if now and new.same_as(now):
+                return now
+            if on and now and now.on:  # on, but not as it was: nobody knows who could enter
+                self._send(session, lambda r: r.save_guest_wifi(old))
+                self._settled(session, lambda r: r.guest_wifi(), lambda found: not found.on)
+            raise AppError("guest_wifi_unconfirmed")
+
+    def home_dns(self):
+        with self._session() as session:
+            return session.do(lambda r: r.home_dns())
+
+    def set_home_dns(self, choice):
+        """One of `homenet.PROTECTIVE`, or None for what was there before. The line of the
+        provider and its login are not touched. Returns the `HomeDns` as it is then."""
+        servers = homenet.PROTECTIVE.get(choice)
+        if servers and not any(map(homenet.answers, servers)):
+            raise AppError("dns_silent")  # the whole home would lose the internet
+        with self._session() as session:
+            old = session.do(lambda r: r.home_dns())
+            if not old.used:
+                raise AppError("dns_unused")
+            if servers and not old.choice:
+                household.note_dns_before(old.servers)
+            if not servers and not old.choice:
+                return old
+            new = old.with_servers(servers or household.dns_before() or ())
+            if new.same_as(old):
+                return old
+            self._send(session, lambda r: r.save_home_dns(new))
+            now = self._settled(session, lambda r: r.home_dns(), new.same_as)
+            if now and new.same_as(now):
+                return now
+            if now and not old.same_as(now):  # something else changed too
+                self._send(session, lambda r: r.save_home_dns(old))
+                self._settled(session, lambda r: r.home_dns(), old.same_as)
+            raise AppError("dns_unconfirmed")
 
     def restore_others(self):
         """End the cut of the home. A device that was cut on its own stays cut."""
@@ -567,7 +707,7 @@ class Control:
 
     def _restore(self, kinds):
         with self._session() as session:
-            self._drop(session, None, kinds)
+            self._free(session, None, kinds)
             return self._look(session)
 
     # --- what time brings -------------------------------------------------------------

@@ -1,7 +1,8 @@
-"""What this computer remembers about the devices at home, in two files.
+"""What this computer remembers about the devices at home, in small files.
 
 `devices.json` holds the user's own choices: names, protected devices. `cuts.json` holds what is
 under way, so that the watcher and the next start of the program know what is left to do.
+`dns-before.json` has the DNS of the home from before a protective one was chosen.
 `wifi-open.json` is there while the Wi-Fi is open to everybody, with the lists to bring back.
 """
 
@@ -54,6 +55,24 @@ def note_wifi_open(lists, until=None):
         _write(_wifi_file(), {"lists": [asdict(one) for one in lists], "until": until})
     else:
         _wifi_file().unlink(missing_ok=True)
+
+
+def _dns_file():
+    return paths.data_dir() / "dns-before.json"
+
+
+def dns_before():
+    """What the router told the home before a protective DNS was chosen: two addresses, none when
+    the router chose by itself, and None when that is not known here."""
+    try:
+        saved = json.loads(_dns_file().read_text(encoding="utf-8"))["servers"]
+        return tuple(map(str, saved)) if len(saved) in (0, 2) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def note_dns_before(servers):
+    _write(_dns_file(), {"servers": servers})
 
 
 def _write(path, value):

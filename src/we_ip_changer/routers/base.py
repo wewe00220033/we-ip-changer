@@ -78,6 +78,20 @@ class Router(ABC):
     def save_wifi_list(self, changed):
         raise AppError("devices_unsupported", title=self.title)
 
+    def guest_wifi(self):
+        """The `GuestWifi`, or None where there is none."""
+        raise AppError("devices_unsupported", title=self.title)
+
+    def save_guest_wifi(self, changed):
+        raise AppError("devices_unsupported", title=self.title)
+
+    def home_dns(self):
+        """The `HomeDns`."""
+        raise AppError("devices_unsupported", title=self.title)
+
+    def save_home_dns(self, changed):
+        raise AppError("devices_unsupported", title=self.title)
+
     def raw_replies(self):
         """{what was asked: the undecoded answer, or an AppError}, to see how a router differs.
         Only reads."""

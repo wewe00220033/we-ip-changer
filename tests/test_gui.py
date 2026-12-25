@@ -1,7 +1,9 @@
+import contextlib
 import csv
 import io
 import json
 import sys
+import threading
 import time
 import tkinter as tk
 import tkinter.font as tkfont
@@ -33,8 +35,10 @@ def window(monkeypatch, pace):
     root.withdraw()
     errors = []
     root.report_callback_exception = lambda kind, e, trace: errors.append(e)
+    root.tk.createcommand("bgerror", errors.append)  # what Tk itself reports, such as a timer of something closed
     w = gui.Window(root)
     w.settle = lambda: settle(w)
+    w.errors = errors
     w.settle()
     yield w
     assert errors == []
@@ -50,6 +54,15 @@ def settle(w):
         w.root.update()
         time.sleep(0.01)
     w.root.update()
+
+
+def pump(w, seconds=0.5):
+    """Everything that happens in this time, also when the window is closed meanwhile."""
+    end = time.time() + seconds
+    while time.time() < end and not w.closed:
+        with contextlib.suppress(tk.TclError):  # closed by this very step
+            w.root.update()
+        time.sleep(0.01)
 
 
 def state(w, key):
@@ -96,17 +109,63 @@ def test_an_update_is_offered_and_installed_after_a_yes(window, monkeypatch):
     monkeypatch.setattr(updates, "find", lambda: release)
     monkeypatch.setattr(updates, "install", lambda *a: done.append(a[0]))
     monkeypatch.setattr(gui.paths, "launch", lambda *a: done.append(a))
-    real_close = window.close
-    monkeypatch.setattr(window, "close", lambda: done.append("closed"))
     monkeypatch.setattr(window, "_ask", lambda *a, **k: False)
     window.update()
     window.settle()
     assert done == [] and "99.0.0" in window.updater["text"]
     monkeypatch.setattr(window, "_ask", lambda *a, **k: True)
     window.update()
-    window.settle()
-    assert done == [release, ("gui",), "closed"]
-    monkeypatch.setattr(window, "close", real_close)  # the test's own cleaning up needs it
+    pump(window, 15)
+    assert done == [release, ("gui",)] and window.closed and window.errors == []
+
+
+def test_nothing_more_is_drawn_after_a_step_closed_the_window(window):
+    """Seen after a real update: the rest of the same round used the closed window."""
+    later = []
+    window.worker = threading.Thread()  # or the clock would not be drawn
+    window.inbox.put((window.close,))
+    window.inbox.put((later.append, "later"))
+    pump(window)
+    window.worker = None
+    assert window.closed and later == [] and window.errors == []
+    window.close()  # a second time does no harm
+
+
+@pytest.mark.parametrize("from_a_button", [True, False])
+def test_the_window_can_be_closed_while_a_question_is_open(window, monkeypatch, from_a_button):
+    monkeypatch.setattr(gui.Window, "_ask", REAL_ASK)
+    answers = []
+    window.root.after(200, window.close)
+    ask = lambda: answers.append(window._ask("ask_reboot", "x"))  # noqa: E731
+    ask() if from_a_button else window.inbox.put((ask,))
+    pump(window)
+    assert window.closed and answers == [False] and window.errors == []
+
+
+def test_no_timer_outlives_the_window(window):
+    window.toggle_autostart()  # looks again after a moment
+    window.zoom(1)
+    window.close()
+    assert window.root.tk.call("after", "info") in ("", ())
+
+
+def test_a_timer_survives_that_everything_is_drawn_again(window):
+    window.root.after(50, window._show_idle)
+    window._rebuild()
+    pump(window, 0.2)
+    assert window.errors == []
+
+
+def test_a_question_can_be_closed_while_its_button_is_held(window):
+    box, _ = window._dialog("app_title")
+    button = window._button(box, "x", "stop", lambda: None)
+    button.pack()
+    window._must_hold(button, lambda: window.errors.append("ran"))
+    window.root.update()
+    button.event_generate("<ButtonPress-1>")
+    box.destroy()
+    pump(window, gui.HOLD_MS / 1000 + 0.3)
+    assert window.errors == []
 
 
 def test_the_daily_look_marks_the_button(window, monkeypatch):

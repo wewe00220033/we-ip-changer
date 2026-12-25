@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.1
+
+Tested against a fake router only.
+
+- After an update the program opened again as it should, but the old window also showed an error, `TclError('invalid command name ".!frame.!text"')`. The update itself was complete. **It appears one last time while updating to this version,** because the old version is still the one that closes; press OK.
+- Closing the program while it asks something, or closing a dialog while a button is held or the list of devices waits, no longer causes an error of the same kind.
+
 ## 0.10.0
 
 Tested against a fake router and in Android's emulator only.

@@ -5,13 +5,14 @@ from datetime import timedelta
 
 import pytest
 from fake_router import GUEST, MADE_UP, PC, PC_IP, PHONE, TV, host
-from test_gui import colors_of, one_line, press, walk, window  # noqa: F401
+from test_gui import REAL_ASK, colors_of, one_line, press, pump, walk, window  # noqa: F401
 
 from we_ip_changer import config, gui, gui_devices, household, i18n, network, watcher
 from we_ip_changer.control import Control
 from we_ip_changer.service import Service
 
 HOUR = timedelta(hours=1)
+REAL_LENGTH = gui_devices.DevicesDialog._ask_length
 GREEN, RED, GREY = (gui.COLORS[c] for c in ("main", "stop", "plain"))
 
 
@@ -46,8 +47,30 @@ def devices(fake, linked, window, monkeypatch):  # noqa: F811
 
     dialog.choose, dialog.click = choose, click
     yield dialog
-    if dialog.box.winfo_exists():
+    if not window.closed and dialog.box.winfo_exists():
         dialog.box.destroy()
+
+
+def test_it_can_be_closed_before_it_looked(devices, window):  # noqa: F811
+    window.worker = object()
+    devices._refresh_later()
+    devices.box.destroy()
+    window.worker = None  # finished: now it would look
+    pump(window)
+    assert window.errors == []
+
+
+@pytest.mark.parametrize("name", ["ui_cut", "ui_guest", "ui_rename", "ui_link", "ui_add", "ui_forget", "ui_wifi",
+                                  "ui_cut_others", "ui_cut_line", "ui_wifi_open"])  # fmt: skip
+def test_the_program_can_be_closed_while_it_asks(devices, window, monkeypatch, fake, name):  # noqa: F811
+    monkeypatch.setattr(gui.Window, "_ask", REAL_ASK)
+    monkeypatch.setattr(gui_devices.DevicesDialog, "_ask_length", REAL_LENGTH)
+    devices.choose(PHONE)
+    before = len(fake.log)
+    window.root.after(200, window.close)
+    window.root.after(1, devices.buttons[name].invoke)
+    pump(window, 3)
+    assert window.closed and window.errors == [] and len(fake.log) == before
 
 
 def test_nothing_can_be_cut_before_a_device_is_chosen(devices, fake):
@@ -478,7 +501,6 @@ def test_a_small_screen_gets_fewer_rows(devices, window):  # noqa: F811
 
 
 def test_the_question_colours(devices, window, monkeypatch):  # noqa: F811
-    from test_gui import REAL_ASK
 
     monkeypatch.setattr(gui.Window, "_ask", REAL_ASK)
     seen = []

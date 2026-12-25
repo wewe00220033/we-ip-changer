@@ -416,12 +416,12 @@ class DevicesDialog:
     def _run(self, action, done=None):
         """`action(control)` in the worker. The dialog may be closed before it ends."""
         def finished(result):
-            if self.box.winfo_exists():
+            if self.window.is_open(self.box):
                 (done or self._show)(result)
                 self._selected()
 
         def failed(problem):
-            if self.box.winfo_exists():
+            if self.window.is_open(self.box):
                 self._again()
                 self.problem.say(problem)
 
@@ -449,10 +449,10 @@ class DevicesDialog:
         self._run(lambda control: control.look())
 
     def _refresh_later(self):
-        if not self.box.winfo_exists():
+        if not self.window.is_open(self.box):
             return
         if self.window.worker:
-            self.box.after(300, self._refresh_later)
+            self.window.root.after(300, self._refresh_later)
         else:
             self.refresh()
 
@@ -464,7 +464,7 @@ class DevicesDialog:
         return agreed
 
     def _take_over(self):
-        if self.box.winfo_exists():
+        if self.window.is_open(self.box):
             self.box.lift()
             self.box.grab_set()
             self.box.focus_set()

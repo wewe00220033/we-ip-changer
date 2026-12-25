@@ -91,6 +91,7 @@ class Window:
         self.cancel = threading.Event()
         self.started = 0.0
         self.log_lines = []
+        self.closed = False
         self.newer = None  # a version that can be installed
         self.settings = self._load_settings()
         set_language(self.settings.window_language)
@@ -115,7 +116,7 @@ class Window:
         self.root.update_idletasks()
         self.write(plain_text("ui_hint_ready" if credentials.exist() else "ui_hint_link"), "dim")
         self._poll()
-        self._due_timer = root.after(DUE_MS // 20, self._end_cuts)
+        root.after(DUE_MS // 20, self._end_cuts)
         self.refresh_ip()
         if self.settings.update_check:
             threading.Thread(target=self._look_for_update, daemon=True).start()
@@ -411,7 +412,7 @@ class Window:
 
     def _poll(self):
         # Scheduled first, so that an error in one message cannot freeze the window.
-        self._ticker = self.root.after(POLL_MS, self._poll)
+        self.root.after(POLL_MS, self._poll)
         with contextlib.suppress(queue.Empty):
             while True:
                 kind, *rest = self.inbox.get_nowait()
@@ -419,6 +420,8 @@ class Window:
                     self.write(*rest)
                 else:  # a callback with its result
                     kind(*rest)
+                if self.closed:  # by that callback, or while it asked something
+                    return
         # A pointer that rests while a dialog opens can leave its mark behind without an event.
         if self._mend(self.log) and not self.log.tag_ranges("sel"):
             self.log.event_generate("<Leave>")
@@ -610,7 +613,7 @@ class Window:
         """The watcher does this too, but it may be off, and the computer may have been."""
         control = Control(Service(self._emit, Pace(self.cancel)))
         due = credentials.exist() and not self.worker and control.is_due()
-        self._due_timer = self.root.after(DUE_AGAIN_MS if due else DUE_MS, self._end_cuts)
+        self.root.after(DUE_AGAIN_MS if due else DUE_MS, self._end_cuts)
         if due:
             self.run(lambda service: Control(service).catch_up(), lambda _: self.refresh_ip(), quiet=True)
 
@@ -766,18 +769,20 @@ class Window:
 
         def release(_=None):
             if state["timer"]:
-                button.after_cancel(state["timer"])
+                self.root.after_cancel(state["timer"])
             state.update(timer=None, steps=0)
-            if button.winfo_exists():
+            if self.is_open(button):
                 button.configure(bg=full)
 
         def step():
+            if not self.is_open(button):  # Escape closed the question meanwhile
+                return None
             state["steps"] += 1
             if state["steps"] > HOLD_STEPS:
                 state["timer"] = None
                 return action()
             button.configure(bg=color(state["steps"] / HOLD_STEPS), activebackground=color(state["steps"] / HOLD_STEPS))
-            state["timer"] = button.after(HOLD_MS // HOLD_STEPS, step)
+            state["timer"] = self.root.after(HOLD_MS // HOLD_STEPS, step)
             return None
 
         def press(_=None):
@@ -803,20 +808,25 @@ class Window:
         notice.configure(text=text("ui_copied"))
 
         def fade():
-            if notice.winfo_exists():
+            if self.is_open(notice):
                 notice.configure(text="")
 
-        # A timer of the label itself would outlive it, and Tk could give its name to something else.
         self.root.after(NOTICE_MS, fade)
 
     def close(self):
         """Stop the current work. The thread finishes its logout after the window is gone."""
+        if self.closed:
+            return
+        self.closed = True
         self.cancel.set()
-        for timer in (self._ticker, self._due_timer):
-            self.root.after_cancel(timer)
-        if self.zooming:
-            self.root.after_cancel(self.zooming)
+        for timer in self.root.tk.splitlist(self.root.tk.call("after", "info")):
+            self.root.tk.call("after", "cancel", timer)
         self.root.destroy()
+
+    def is_open(self, widget):
+        """Tk cannot even be asked this once the whole window is closed. Timers belong to the
+        root: one that belongs to a widget is reported as an error when the widget closed first."""
+        return not self.closed and widget.winfo_exists()
 
     # --- dialogs -------------------------------------------------------------------
 

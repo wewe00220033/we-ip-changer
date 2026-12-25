@@ -44,6 +44,9 @@ data class Home(
     /** Names of the devices that were not there last time. Nothing is done about them. */
     val strangers get() = rows.filter { it.new }.map { it.name }
 
+    /** New ones that may be a device from before with another address, and its name. */
+    val perhapsKnown get() = rows.mapNotNull { row -> row.looksLike?.takeIf { row.new && it !in strangers }?.let { row.name to it } }
+
     /** Those that a cut of everyone else is for, online or not. */
     val others get() = rows.filter { !it.guarded && it.otherRule == null }
 
@@ -76,7 +79,7 @@ data class Home(
     fun find(written: String): String {
         val key = macKey(written)
         if (key.isNotEmpty()) return key.takeIf(::oneDevice) ?: throw AppError(Text.MAC_WRONG)
-        val ip = cleanIpv4(written)
+        val ip = cleanIpv4(unmarked(written))
         if (ip.isEmpty()) throw AppError(Text.MAC_WRONG)
         val found = rows.filter { it.device.ip == ip }.maxByOrNull { it.device.active } // old ones may still have it
         return found?.device?.key ?: throw AppError(Text.IP_UNKNOWN)
@@ -167,7 +170,9 @@ class Control(
         val clock = session.ask(Router::clock)
         val rules = tidy(session, clock)
         val devices = session.ask(Router::devices).associateBy { it.key }.toMutableMap()
-        books.edit { book -> book.meet(devices.keys, devices.values.filter { it.active }.map { it.key }.toSet()) }
+        val online = devices.values.filter { it.active }
+        val mine = online.filter { !own.isNullOrEmpty() && it.ip == own }.map { it.key }.toSet()
+        books.edit { it.meet(devices.keys.toSet(), online.map { one -> one.key }.toSet(), mine) }
         // A device that the router has forgotten can still be in a rule, and must stay visible.
         for (mac in rules.filter { it.use != null }.flatMap { it.macs }) {
             val key = macKey(mac)
@@ -177,7 +182,7 @@ class Control(
             val its = rules.filter { key in it.keys && it.enabled }
             Row(
                 device,
-                mine = device.active && !own.isNullOrEmpty() && device.ip == own,
+                mine = key in mine,
                 cut = its.firstOrNull { it.use == Use.DEVICE || it.use == Use.HOME },
                 guest = its.firstOrNull { it.use == Use.GUEST },
                 otherRule = its.firstOrNull { it.use == null }?.let { it.name.ifEmpty { "-" } },

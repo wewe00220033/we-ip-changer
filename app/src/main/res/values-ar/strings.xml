@@ -324,5 +324,6 @@
     <string name="try_failed">ما كملتش</string>
     <string name="devices_new">الأجهزة (جديد: %1$s)</string>
     <string name="strangers">جديد من آخر مرة: %1$s. مفيش حاجة اتفصلت. لو مش عارف جهاز منهم، تقدر تفصل نته أو تغيّر باسورد الواي فاي.</string>
+    <string name="perhaps_known">%1$s ممكن يكون هو نفسه %2$s بعنوان جديد. لو كده، اربطهم من زرار «نفس الشخص».</string>
     <string name="know_them">عرفتهم</string>
 </resources>

@@ -20,6 +20,7 @@ import weip.Text
 import weip.edit
 import weip.endOf
 import weip.oneDevice
+import weip.unmarked
 
 /** Everyone at home. What the buttons do to the router is in `Control`. */
 class DevicesActivity : Screen() {
@@ -99,7 +100,10 @@ class DevicesActivity : Screen() {
             home.wifiBlocks -> getString(R.string.wifi_blocks)
             else -> null
         }
-        return listOfNotNull(about(home.strangers, R.string.strangers), wifi, cut, about(home.outside, R.string.device_joined), about(home.leftOut, R.string.device_left_out)).joinToString("\n")
+        val hints = home.perhapsKnown.map { (name, other) -> getString(R.string.perhaps_known, isolated(name), isolated(other)) }
+        val news = listOfNotNull(about(home.strangers, R.string.strangers)) + hints
+        val rest = listOfNotNull(wifi, cut, about(home.outside, R.string.device_joined), about(home.leftOut, R.string.device_left_out))
+        return (news + rest).joinToString("\n")
     }
 
     /** A person with everything they have, or a single device. */
@@ -441,7 +445,7 @@ class DevicesActivity : Screen() {
         val save = Choice(getString(R.string.save), R.color.main, half = true, stays = true) {
             val field = form.findViewById<EditText>(R.id.first)
             val name = field.text.toString()
-            if (name.isBlank()) {
+            if (unmarked(name).isBlank()) {
                 field.error = words(Message(Text.NAME_MISSING))
             } else {
                 address(form)?.let { key ->

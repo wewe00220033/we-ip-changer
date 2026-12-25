@@ -27,9 +27,15 @@ private val STAMP = DateTimeFormatter.ofPattern("uuuuMMddHHmm", Locale.ROOT)
 private val RULE_NAME = Regex("weip-(dev|home|guest)-(open|[0-9]{12})")
 private val MAC = Regex("[0-9A-F]{12}")
 
+/** Signs that nobody sees. Arabic chats and web pages put them around numbers to keep their order. */
+private val MARKS = "\u200B\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\uFEFF".toSet()
+
+/** The text as it looks. The joiners inside emoji and Persian words stay. */
+fun unmarked(text: String?) = text.orEmpty().filterNot { it in MARKS }
+
 /** The same address in one spelling, or "" when it is not one. */
 fun macKey(mac: String?): String {
-    val digits = mac.orEmpty().filterNot { it.isWhitespace() || it in ":.-" }.uppercase(Locale.ROOT)
+    val digits = unmarked(mac).filterNot { it.isWhitespace() || it in ":.-" }.uppercase(Locale.ROOT)
     return if (MAC.matches(digits)) digits.chunked(2).joinToString(":") else ""
 }
 

@@ -58,6 +58,7 @@ import weip.ROUTERS
 import weip.Text
 import weip.Try
 import weip.WifiOpen
+import weip.edit
 import weip.toJson
 
 /** The whole app on a real Android system, against a pretend router inside the same phone. The
@@ -625,9 +626,16 @@ class AppTest {
             waitForWork()
             assertEquals(getString(R.string.strangers, isolated("Visitor-Phone")), read(R.id.notes))
             picture("ar-d28-new")
+            onScreen { Shelf(context).edit { it.rename(listOf(FakeRouter.KID), "Kid") } }
+            router.hosts += FakeRouter.Host("00:00:5E:00:53:78", "Kid-Phone-Wireless", "192.168.1.61")
+            press(R.id.refresh)
+            waitForWork()
+            val hint = getString(R.string.perhaps_known, isolated("Kid-Phone-Wireless"), isolated("Kid"))
+            assertTrue(hint in read(R.id.notes))
+            picture("ar-d29-hint")
         }
         val main = open("ar")
-        assertEquals(main.getString(R.string.devices_new, isolated("1")), main.read(R.id.devices))
+        assertEquals(main.getString(R.string.devices_new, isolated("2")), main.read(R.id.devices))
         onScreen { main.finish() }
         atHome("ar") {
             press(R.id.know_them)
@@ -856,7 +864,7 @@ class AppTest {
             type(R.id.second, "00-00-5e-00-53")
             choose(R.string.save)
             assertTrue(onScreen { dialog!!.findViewById<EditText>(R.id.second).error != null })
-            type(R.id.second, "00-00-5e-00-53-77")
+            type(R.id.second, "\u200E00-00-5e-00-53-77\u200F") // as a chat in Arabic copies it
             onScreen { dialog!!.findViewById<android.widget.CheckBox>(R.id.check_wifi).isChecked = true }
             picture("en-d15-add")
             choose(R.string.save)

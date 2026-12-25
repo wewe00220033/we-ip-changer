@@ -100,6 +100,9 @@ class ControlTest {
 
     @Test fun `addresses are read in every spelling`() {
         for (one in listOf("00:00:5e:00:53:01", "00-00-5E-00-53-01", " 00005e005301 ", "0000.5e00.5301")) assertEquals(PC, macKey(one))
+        for (sign in "\u200B\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\uFEFF") {
+            assertEquals("U+${sign.code.toString(16)}", PC, macKey("${sign}00:00$sign:5e:00:53:01$sign"))
+        }
         for (bad in listOf(null, "", "00:00:5E:00:53", "00:00:5E:00:53:0G", "192.168.1.1")) assertEquals("", macKey(bad))
         assertTrue(oneDevice(PC))
         for (group in listOf("", "FF:FF:FF:FF:FF:FF", "01:00:5E:00:53:01", "00:00:00:00:00:00")) assertFalse(oneDevice(group))
@@ -134,6 +137,68 @@ class ControlTest {
         books.edit { it.rename(listOf("00:00:5E:00:53:79"), "Added by hand") }
         router.hosts += FakeRouter.Host("00:00:5E:00:53:79", "z", "192.168.1.52")
         assertTrue(control.look().strangers.isEmpty())
+    }
+
+    @Test fun `copied text may have signs that nobody sees`() {
+        val home = control.look()
+        assertEquals(PC, home.find("\u2068192.168.1.7\u2069"))
+        assertEquals(PC, home.find("\u200E$PC\u200F"))
+        books.edit { it.rename(listOf(KID), "\u2067Kid\u2069") }
+        assertEquals("or the same name would make a second person", mapOf(KID to "Kid"), books.book.names)
+        val family = "\uD83D\uDC68\u200D\uD83D\uDC67" // two people that a joiner makes one
+        books.edit { it.rename(listOf(TV), family) }
+        assertEquals(family, books.book.names[TV])
+        books.edit { it.rename(listOf(TV), "\u200F ") }
+        assertNull("nothing to see is no name", books.book.names[TV])
+    }
+
+    @Test fun `the button counts only what the list shows`() {
+        control.look()
+        val visitor = FakeRouter.Host(STRANGER, "x", "192.168.1.50")
+        router.hosts += visitor
+        assertEquals(listOf("x"), control.look().strangers)
+        router.hosts -= visitor // the router forgets those that stay away
+        assertTrue(control.look().strangers.isEmpty())
+        assertTrue(books.book.fresh.isEmpty())
+        router.hosts += visitor
+        assertEquals("nobody has seen it yet", listOf("x"), control.look().strangers)
+        books.edit { it.greet() }
+        router.hosts -= visitor
+        control.look()
+        router.hosts += visitor
+        assertTrue("known from now on", control.look().strangers.isEmpty())
+    }
+
+    @Test fun `this phone is never a stranger`() {
+        control.look()
+        router.hosts += FakeRouter.Host(STRANGER, "my-phone", "192.168.1.50") // with an address made up again
+        val home = control(own = "192.168.1.50").look()
+        assertTrue(home.row(STRANGER)!!.mine)
+        assertTrue(home.strangers.isEmpty())
+        assertTrue(books.book.fresh.isEmpty())
+        assertTrue("it has been here before", control.look().strangers.isEmpty())
+    }
+
+    @Test fun `a phone that changed its address is new with a hint`() {
+        books.edit { it.rename(listOf(KID), "Kid") }
+        assertTrue("alike, but not new", control.look().run { row(KID)!!.looksLike != null && perhapsKnown.isEmpty() })
+        router.hosts += FakeRouter.Host(STRANGER, "Kid-Phone-Wireless", "192.168.1.50")
+        val home = control.look()
+        assertEquals(listOf("Kid-Phone-Wireless"), home.strangers)
+        assertEquals(listOf("Kid-Phone-Wireless" to "Kid"), home.perhapsKnown)
+        assertEquals("only told", 0, changes())
+        books.edit { home.link(it, STRANGER, KID) }
+        assertTrue(control.look().run { strangers.isEmpty() && perhapsKnown.isEmpty() })
+    }
+
+    @Test fun `two new ones are no hint for each other`() {
+        control.look()
+        router.hosts += FakeRouter.Host(STRANGER, "Guest-Wireless", "192.168.1.50")
+        router.hosts += FakeRouter.Host("00:00:5E:00:53:78", "Guest-Ethernet", "192.168.1.51", active = false)
+        val home = control.look()
+        assertEquals(2, home.strangers.size)
+        assertEquals("Guest-Ethernet", home.row(STRANGER)!!.looksLike)
+        assertTrue(home.perhapsKnown.isEmpty())
     }
 
     @Test fun `this phone knows that it was cut on purpose`() {

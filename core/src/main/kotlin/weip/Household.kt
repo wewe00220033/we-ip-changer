@@ -15,7 +15,7 @@ data class Book(
 ) {
     /** An empty name brings back the one from the router. */
     fun rename(keys: Collection<String>, name: String): Book {
-        val clean = name.trim().split(Regex("\\s+")).joinToString(" ")
+        val clean = unmarked(name).trim().split(Regex("\\s+")).joinToString(" ")
         val left = copy(fresh = fresh - keys.toSet())
         if (clean.isEmpty()) return left.copy(names = names - keys.toSet())
         return left.copy(names = names + keys.associateWith { clean }, hidden = hidden - keys.toSet())
@@ -33,13 +33,14 @@ data class Book(
     fun greet() = copy(fresh = emptySet())
 
     /** With these devices remembered, compared with the list from last time. New ones stay marked
-     * until `greet`; the very first time all are new, so none counts. One that is back online is on
-     * the list again. */
-    fun meet(keys: Collection<String>, online: Set<String>): Book {
+     * until `greet`; the very first time all are new, so none counts, and neither does this phone.
+     * One that the router forgets before the user has seen it is forgotten here too, and would be
+     * new again. One that is back online is on the list again. */
+    fun meet(keys: Set<String>, online: Set<String>, own: Set<String> = emptySet()): Book {
         val still = hidden - online
         val new = keys.filter { it !in known && it !in still }
-        val strange = if (known.isEmpty()) emptyList() else new.filter { it !in names }
-        return copy(known = known + new, hidden = still, fresh = fresh + strange)
+        val waiting = if (known.isEmpty()) emptySet() else fresh + new
+        return copy(known = known - (fresh - keys) + new, hidden = still, fresh = waiting.filter { it in keys && it !in own && it !in names }.toSet())
     }
 
     fun toText() = toJson(mapOf("names" to names, "protected" to guarded, "known" to known, "hidden" to hidden, "fresh" to fresh))

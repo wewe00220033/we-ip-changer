@@ -303,6 +303,8 @@ class DevicesDialog:
         home = self.home
         if home.strangers:
             yield text("devices_strangers", names=listed(home.strangers))
+            for name, other in home.perhaps_known:
+                yield text("devices_perhaps_known", name=name, other=other)
         if home.wifi_off:
             until = home.wifi_until
             yield text("wifi_open_until", time=when(until)) if until else text("wifi_open_open")

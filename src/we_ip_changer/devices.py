@@ -22,9 +22,18 @@ _NAME = re.compile(rf"weip-({DEVICE}|{HOME}|{GUEST})-(open|\d{{12}})")
 _STAMP = "%Y%m%d%H%M"
 
 
+# Signs that nobody sees. Arabic chats and web pages put them around numbers to keep their order.
+MARKS = dict.fromkeys([0x200B, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A), 0xFEFF])
+
+
+def unmarked(value):
+    """The text as it looks. The joiners inside emoji and Persian words stay."""
+    return str(value or "").translate(MARKS)
+
+
 def mac_key(mac):
     """The same address in one spelling, or "" when it is not one."""
-    digits = re.sub(r"[\s:.-]", "", str(mac or "")).upper()
+    digits = re.sub(r"[\s:.-]", "", unmarked(mac)).upper()
     return ":".join(re.findall("..", digits)) if re.fullmatch(r"[0-9A-F]{12}", digits) else ""
 
 

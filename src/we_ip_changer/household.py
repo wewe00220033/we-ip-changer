@@ -9,7 +9,7 @@ import json
 from dataclasses import asdict, dataclass, replace
 
 from we_ip_changer import paths
-from we_ip_changer.devices import WifiList
+from we_ip_changer.devices import WifiList, unmarked
 from we_ip_changer.errors import AppError
 
 
@@ -91,7 +91,7 @@ def rename(keys, name):
     """An empty name brings back the one from the router."""
     old = book()
     names = {k: v for k, v in old.names.items() if k not in keys}
-    if name := " ".join(name.split()):
+    if name := " ".join(unmarked(name).split()):
         names |= dict.fromkeys(keys, name)
     hidden = tuple(k for k in old.hidden if k not in keys) if name else old.hidden
     fresh = tuple(k for k in old.fresh if k not in keys)
@@ -114,16 +114,21 @@ def forget(keys):
     _save(Book(names, protected, known, (*hidden, *sorted(keys)), fresh))
 
 
-def meet(keys, online=()):
+def meet(keys, online=(), own=()):
     """Remember these devices, compared with the list from last time. Returns those that nobody
-    has seen before, which stay marked until `greet`. The first time all are, so none counts."""
+    has seen before, which stay marked until `greet`. The first time all are, so none counts, and
+    neither does this computer. One that the router forgets before the user has seen it is
+    forgotten here too, and would be new again."""
     old = book()
     hidden = tuple(k for k in old.hidden if k not in online)
     new = [k for k in keys if k not in old.known and k not in hidden]
-    fresh = [k for k in new if old.known and k not in old.names]
-    if new or hidden != old.hidden:
-        _save(replace(old, known=(*old.known, *new), hidden=hidden, fresh=(*old.fresh, *fresh)))
-    return frozenset(fresh)
+    known = tuple(k for k in (*old.known, *new) if k in keys or k not in old.fresh)
+    waiting = (*old.fresh, *new) if old.known else ()
+    fresh = tuple(k for k in waiting if k in keys and k not in own and k not in old.names)
+    changed = replace(old, known=known, hidden=hidden, fresh=fresh)
+    if changed != old:
+        _save(changed)
+    return frozenset(fresh).difference(old.fresh)
 
 
 def greet():

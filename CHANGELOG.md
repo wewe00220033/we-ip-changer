@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.1
+
+Tested against a fake router only.
+
+- An address or a name that was copied from an Arabic chat or page works although it carries signs that nobody sees. In a name they made a second person out of the same one. This concerns the command line; the window already removed them when pasting. `we-ip cut` also takes a MAC address in any spelling.
+- **Devices (new: 1)** no longer stays on the button when the list has nothing new to show: after the router has forgotten the new device, or when the new one is this computer with another address. A device that left before you saw the notice is announced again when it returns.
+- The notice about a new device says when it may be one that you know with a new address, because the router gives both the same name. Nothing is linked or cut by itself.
+
 ## 0.9.0
 
 Tested against a fake router only, apart from looking at a real one without changing it.

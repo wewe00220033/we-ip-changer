@@ -68,6 +68,30 @@ def test_addresses_in_any_spelling():
     assert mac_key("192.168.1.7") == mac_key(None) == mac_key("") == ""
 
 
+# What a phone in Arabic may put around a number: marks, isolates, embeddings and a byte order mark.
+@pytest.mark.parametrize("before, after", [
+    ("\u200e", "\u200f"), ("\u2066", "\u2069"), ("\u2067", "\u2069"), ("\u2068", "\u2069"),
+    ("\u202a", "\u202c"), ("\u202b", "\u202c"), ("\u202d", "\u202e"), ("\ufeff", "\u200b"),
+])  # fmt: skip
+def test_copied_text_with_signs_that_nobody_sees(control, fake, linked, before, after, capsys):
+    def copied(value):
+        return f" {before}{value[:4]}{after}{value[4:]}{after}\n"
+
+    assert mac_key(copied(PHONE)) == PHONE
+    home = control.look()
+    assert home.find(copied(PHONE)) == PHONE and home.find(copied(home.row(TV).device.ip)) == TV
+    assert home.add(copied(GUEST), copied("Kid's phone")) == GUEST
+    assert household.book().names == {GUEST: "Kid's phone"}, "or the same name would make a second person"
+    for wanted in (copied(GUEST), copied("kid's phone"), GUEST.replace(":", "-").lower()):
+        assert cli._find(control.look(), wanted).device.key == GUEST
+
+
+def test_an_emoji_in_a_name_stays_whole(control):
+    family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"  # three people that joiners make one
+    household.rename([PHONE], family)
+    assert control.look().row(PHONE).name == family
+
+
 # --- one device --------------------------------------------------------------------------
 
 
@@ -416,6 +440,58 @@ def test_naming_or_removing_a_new_device_is_enough(control, fake, known):
     assert control.look().strangers == ("guest",)
     known()
     assert control.look().strangers == ()
+
+
+def test_the_button_counts_only_what_the_list_shows(control, fake, emitted):
+    control.look()
+    visitor = host(GUEST, "guest", "192.168.1.20")
+    fake.hosts.append(visitor)
+    assert control.look().strangers == ("guest",) and household.strangers() == 1
+    fake.hosts.remove(visitor)  # the router forgets those that stay away
+    assert control.look().strangers == () and household.strangers() == 0
+    fake.hosts.append(visitor)
+    assert control.look().strangers == ("guest",) and household.strangers() == 1, "nobody has seen it yet"
+    assert emitted.keys.count("devices_arrived") == 2
+    household.greet()
+    fake.hosts.remove(visitor)
+    control.look()
+    fake.hosts.append(visitor)
+    assert control.look().strangers == (), "known from now on"
+
+
+def test_this_computer_is_never_a_stranger(control, fake, monkeypatch):
+    control.look()
+    monkeypatch.setattr(network, "own_macs", lambda: [GUEST])  # another card, or an address made up again
+    fake.hosts.append(host(GUEST, "desktop", "192.168.1.20"))
+    home = control.look()
+    assert home.row(GUEST).mine and home.strangers == () and household.strangers() == 0
+    monkeypatch.setattr(network, "own_macs", lambda: [PC])
+    assert control.look().strangers == (), "it has been here before"
+
+
+def test_a_phone_that_changed_its_address_is_new_with_a_hint(control, fake):
+    household.rename([MADE_UP], "Kid")
+    fake.hosts[3] |= {"HostName": "Galaxy"}
+    control.look()
+    fake.hosts.append(host(GUEST, "Galaxy", "192.168.1.20"))
+    home = control.look()
+    assert home.strangers == ("Galaxy",) and home.perhaps_known == (("Galaxy", "Kid"),)
+    assert fake.rules == [], "only told: nothing is cut or linked by itself"
+    after = home.with_book(household.Book(household.book().names))
+    assert after.row(GUEST).looks_like == "Kid" and after.perhaps_known == (), "seen, so no longer said"
+    control.look().link(GUEST, MADE_UP)
+    home = control.look()
+    assert home.strangers == home.perhaps_known == () and home.row(GUEST).mates == home.row(MADE_UP).mates
+
+
+def test_two_new_ones_are_no_hint_for_each_other(control, fake):
+    control.look()
+    two_access_points(fake)
+    fake.hosts.append(host("00:00:5E:00:53:06", "Phone-Wireless", "192.168.1.31", active=False))
+    fake.hosts.append(host("00:00:5E:00:53:07", "Phone-Ethernet", "192.168.1.32", active=False))
+    home = control.look()
+    assert len(home.strangers) >= 2
+    assert all(other not in home.strangers for _, other in home.perhaps_known)
 
 
 def test_a_device_that_was_added_by_hand_is_not_new_when_it_joins(control, fake):

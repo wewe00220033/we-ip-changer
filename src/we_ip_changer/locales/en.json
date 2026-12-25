@@ -516,5 +516,6 @@
   "devices_arrived": "seen on the network for the first time: {names}",
   "devices_strangers": "New since last time: {names}. Nothing was cut. If you do not know one of them, you can cut its internet or change the Wi-Fi password.",
   "ui_know_them": "I know them",
+  "devices_perhaps_known": "{name} may be {other} with a new address. If so, link them with Same person.",
   "ui_devices_new": "Devices (new: {count})"
 }

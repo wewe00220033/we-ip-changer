@@ -17,6 +17,7 @@ from we_ip_changer import (
     routers, shortcuts, updates, watcher,
 )  # fmt: skip
 from we_ip_changer.control import Control
+from we_ip_changer.devices import mac_key, unmarked
 from we_ip_changer.errors import AppError
 from we_ip_changer.i18n import set_language, text, when
 from we_ip_changer.service import Service
@@ -163,7 +164,8 @@ def devices(args):
 
 def _find(home, wanted):
     """One device by its name or address."""
-    found = [r for r in home.rows if wanted.casefold() in (r.name.casefold(), r.device.key.casefold())]
+    wanted = unmarked(wanted).strip()
+    found = [r for r in home.rows if r.name.casefold() == wanted.casefold() or r.device.key == mac_key(wanted)]
     if not found or any(r.device.key not in found[0].mates for r in found):
         raise AppError("device_unknown" if not found else "device_several", name=wanted)
     return found[0]

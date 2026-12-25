@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 from we_ip_changer import config, household, network, privacy
 from we_ip_changer.devices import (
-    DEVICE, GUEST, HOME, MAX_CUT, Clock, Device, Rule, cut_rule, end_of, mac_key, one_device,
+    DEVICE, GUEST, HOME, MAX_CUT, Clock, Device, Rule, cut_rule, end_of, mac_key, one_device, unmarked,
 )  # fmt: skip
 from we_ip_changer.errors import AppError, NoReply
 from we_ip_changer.i18n import listed
@@ -71,6 +71,12 @@ class Home:
         return tuple(r.name for r in self.rows if r.new)
 
     @property
+    def perhaps_known(self):
+        """New ones that may be a device from before with another address, and its name."""
+        news = [r for r in self.rows if r.new and r.looks_like]
+        return tuple((r.name, r.looks_like) for r in news if r.looks_like not in self.strangers)
+
+    @property
     def others(self):
         """Those that a cut of everyone else is for, online or not."""
         return tuple(r for r in self.rows if not (r.guarded or r.other_rule))
@@ -100,7 +106,7 @@ class Home:
             if not one_device(key):
                 raise AppError("mac_wrong")
             return key
-        ip = str(written).strip()
+        ip = unmarked(written).strip()
         found = [r for r in self.rows if ip and r.device.ip == ip]
         found.sort(key=lambda r: not r.device.active)  # old devices may still have the same one
         if found:
@@ -188,7 +194,7 @@ def _named(rows, book):
     rows = [
         replace(r, name=book.names.get(r.device.key) or r.device.name or r.device.key,
                 protected=r.device.key in book.protected, named=r.device.key in book.names,
-                new=r.device.key in book.fresh and not r.mine)
+                new=r.device.key in book.fresh)
         for r in rows
     ]  # fmt: skip
     groups = {}
@@ -237,7 +243,7 @@ class Control:
         devices = {d.key: d for d in session.do(lambda r: r.devices())}
         book, own = household.book(), self._own(devices.values())
         privacy.learn(name for d in devices.values() for name in (d.name, d.host))
-        new = household.meet(devices, {d.key for d in devices.values() if d.active})
+        new = household.meet(devices, {d.key for d in devices.values() if d.active}, own)
         book = household.book()
         offset = self._offset(clock)
         wifi = self._wifi(session)

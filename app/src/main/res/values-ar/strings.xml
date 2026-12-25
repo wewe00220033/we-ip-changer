@@ -330,6 +330,7 @@
     <string name="handover_renamed">أسماء هتتغيّر: %1$s</string>
     <string name="handover_one">%1$s هيبقى %2$s</string>
     <string name="handover_guarded">أجهزة هتتحمي من الفصل: %1$s</string>
+    <string name="handover_unnamed">جهاز من غير اسم (%1$s)</string>
     <string name="handover_note">باقي الأسماء والحماية على الموبايل هتفضل زي ما هي. دي قايمة التطبيق بس، والراوتر مش هيتغيّر فيه حاجة. لو مش إنت اللي بعتها من صفحة الكمبيوتر، دوس إلغاء.</string>
     <string name="handover_same">كل الأسماء والحماية اللي على الكمبيوتر موجودة هنا.</string>
     <string name="handover_done">الأسماء والحماية اتنقلوا. هتلاقيهم في «الأجهزة».</string>

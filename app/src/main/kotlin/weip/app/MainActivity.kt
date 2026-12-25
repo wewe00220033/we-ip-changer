@@ -22,6 +22,7 @@ import weip.ROUTERS
 import weip.Report
 import weip.Updates
 import weip.edit
+import weip.macKey
 import weip.since
 import weip.take
 import weip.toCsv
@@ -221,7 +222,7 @@ class MainActivity : Screen() {
         val note = listOfNotNull(
             listed(R.string.handover_named, news.named.map(::isolated)),
             listed(R.string.handover_renamed, news.renamed.map { (old, new) -> getString(R.string.handover_one, isolated(old), isolated(new)) }),
-            listed(R.string.handover_guarded, news.guarded.map(::isolated)),
+            listed(R.string.handover_guarded, news.guarded.map { if (macKey(it) == it) getString(R.string.handover_unnamed, isolated(it)) else isolated(it) }),
             getString(R.string.handover_note),
         ).joinToString("\n\n")
         val save = Choice(getString(R.string.save), R.color.main, half = true) {

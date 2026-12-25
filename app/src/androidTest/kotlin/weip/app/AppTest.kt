@@ -663,7 +663,7 @@ class AppTest {
         onScreen { shelf.save(Book(mapOf(FakeRouter.PHONE to "Phone", FakeRouter.STRANGER to "Aunt"), setOf(FakeRouter.STRANGER))) }
         val before = shelf.load()
         val app = follow(FakeRouter.HANDOVER_LINK)
-        for (words in listOf("أحمد", "التليفزيون", "Phone", FakeRouter.PC, app.getString(R.string.handover_note))) assertTrue(words, words in app.asked())
+        for (words in listOf("أحمد", "التليفزيون", "Phone", app.getString(R.string.handover_unnamed, isolated(FakeRouter.PC)), app.getString(R.string.handover_note))) assertTrue(words, words in app.asked())
         picture("ar-17-handover")
         app.choose(R.string.cancel)
         assertEquals("only after a yes", before, shelf.load())

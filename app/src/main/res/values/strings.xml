@@ -330,6 +330,7 @@
     <string name="handover_renamed">Names to change: %1$s</string>
     <string name="handover_one">%1$s becomes %2$s</string>
     <string name="handover_guarded">Devices to protect from cuts: %1$s</string>
+    <string name="handover_unnamed">a device without a name (%1$s)</string>
     <string name="handover_note">All other names and protection on this phone stay. This is only the app’s own list, and nothing changes on the router. If you did not send this from the computer’s page, cancel.</string>
     <string name="handover_same">Every name and protected device of the computer is already here.</string>
     <string name="handover_done">The names and protection are here now. See Devices.</string>

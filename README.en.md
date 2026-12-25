@@ -45,7 +45,7 @@ From 0.1.1 on, releases are signed with a permanent key and install over the old
 
 > **Status:** tested against a pretend router and on Android in an emulator. From a real phone with a real HG630 V2, cutting one device for 5 minutes worked, and so did **Cut everyone else**. Start with one unimportant device, for 5 minutes.
 
-<img src="docs/en-d3-devices.png" width="24%" alt="Devices"> <img src="docs/en-d5-which.png" width="24%" alt="The whole person or one link"> <img src="docs/en-d7-ask.png" width="24%" alt="The question before a cut"> <img src="docs/en-d10-others.png" width="24%" alt="Cutting everyone else">
+<img src="docs/en-d3-devices.png" width="24%" alt="Devices"> <img src="docs/en-d5-which.png" width="24%" alt="The whole person or one link"> <img src="docs/en-d7-ask.png" width="24%" alt="The question before a cut"> <img src="docs/en-d30-daily.png" width="24%" alt="Daily hours">
 
 Tap **Devices**, and then any device:
 
@@ -59,11 +59,16 @@ Tap **Devices**, and then any device:
 - **Allow on Wi-Fi** is there when WLAN Access on the router's page is set to allow only specific computers. This phone and protected devices stay on it.
 - **Open Wi-Fi to all**, at the bottom of the same screen, is for a guest whose address you do not know yet. Everybody who has the password may join. Tap **Allow on Wi-Fi** for the guest, then **Listed devices only** to go back. The app refuses that while this phone or a protected device is on the router's Wi-Fi without being on the list, and names everyone else who would lose the Wi-Fi. The router has no timer for this: the phone only reminds you at the time you chose, perhaps some minutes late, while the Windows program can go back by itself. Tried on a real router: opened, and back.
 - **New devices:** an address that was never seen before is named until you tap **I know them**. Nothing is cut by itself, and the app only looks while you open Devices.
+- **Daily hours:** no internet every night for a device, or for all devices of a person, such as 22:00 to 06:00, on every day or on days that you choose. The router does this by itself while the phone is off. The hours must pass or touch midnight, because the router takes one period with internet for each day.
+- **Safe DNS**, at the bottom of the screen, stops adult and harmful sites for the whole home, and goes back to what was there before. Not a complete lock: a browser with Secure DNS, or a VPN, gets around it.
+- **Guest Wi-Fi**, at the bottom of the screen: only on and off, and never on without a password or with old protection (WEP).
+- Daily hours, the safe DNS and the guest Wi-Fi have been **tested against a pretend router only** so far.
 - **Random MAC:** a phone that changes its address escapes a cut. The list marks such devices.
 - Rules made on the router's own page are never touched. The app's own rules are the same as those of the Windows program, so you can cut here and restore there.
 
 ## Security
 
+- Get the app only from the [releases page](https://github.com/wewe00220033/we-ip-changer/releases) here. It is in no store, and has no subscription and no web pages inside.
 - The password is encrypted with a key that never leaves Android Keystore. If encrypting fails, nothing is saved.
 - The router gets a hash, made the way its own login page makes it, and not the password itself.
 - Linking saves the fingerprint of the router's certificate. If another device answers later, nothing is sent to it. Linking itself trusts the device that answers, so do it on your own network.
@@ -76,7 +81,7 @@ Tap **Devices**, and then any device:
 
 - The router code: tests against a pretend router that behaves like the HG630 V2.
 - The whole app: Android 8 and Android 15 in an emulator, on every change.
-- **Real phone with a real router:** with 0.3.0, one device was cut for 5 minutes. **Cut everyone and me** (back by itself after 10 minutes, and earlier with the button) and **Open Wi-Fi to all** with the way back to **Listed devices only** worked on the same router, and later **Cut everyone else** did too. Guests and changes to the Wi-Fi list were tried on a real router from the Windows program, and are not confirmed from a phone yet. What is new in 0.4 was tested against a pretend router only. Before that, `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and the computer switched off: linking with an encrypted saved password, status check (no CGNAT), and changing the public IP succeeded on attempt 1 of 3 in under a minute.
+- **Real phone with a real router:** with 0.3.0, one device was cut for 5 minutes. **Cut everyone and me** (back by itself after 10 minutes, and earlier with the button) and **Open Wi-Fi to all** with the way back to **Listed devices only** worked on the same router, and later **Cut everyone else** did too. Guests and changes to the Wi-Fi list were tried on a real router from the Windows program, and are not confirmed from a phone yet. Moving names and **Same person** from the computer (0.5.0) worked on a real phone. What is new in 0.4 and 0.6 was tested against a pretend router only. Before that, `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and the computer switched off: linking with an encrypted saved password, status check (no CGNAT), and changing the public IP succeeded on attempt 1 of 3 in under a minute.
 
 ## For developers
 

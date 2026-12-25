@@ -3,17 +3,22 @@ package weip.app
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Application
+import android.app.Instrumentation
 import android.app.NotificationManager
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -46,10 +51,12 @@ import weip.FakeRouter
 import weip.FakeWeb
 import weip.Login
 import weip.Net
+import weip.Outcome
 import weip.PublicIp
 import weip.PublicLookup
 import weip.ROUTERS
 import weip.Text
+import weip.Try
 import weip.WifiOpen
 import weip.toJson
 
@@ -72,7 +79,7 @@ class AppTest {
         Work.connect = { Line({ it.openConnection() as HttpURLConnection }, { PublicIp(router.ip, true) }, FakeRouter.PHONE_IP) }
         shell("mkdir -p /sdcard/weip")
         if (Build.VERSION.SDK_INT >= 33) shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
-        Settings(context).run { askedNotices = true; askChange = true; found(null); devicesShown = null } // so nothing looks for updates by itself
+        Settings(context).run { askedNotices = true; askChange = true; historyDays = 0; found(null); devicesShown = null } // so nothing looks for updates by itself
         History(context).clear()
         Shelf(context).save(Book())
         Shelf(context).noteWifiOpen(WifiOpen(emptyList()))
@@ -124,7 +131,7 @@ class AppTest {
     private fun MainActivity.checkButtons() = onScreen {
         for (id in listOf(
             R.id.update, R.id.copy, R.id.change, R.id.stop, R.id.check, R.id.devices, R.id.link, R.id.settings, R.id.history, R.id.reboot,
-            R.id.copy_lines,
+            R.id.copy_lines, R.id.report,
         )) {
             val button = findViewById<Button>(id)
             if (button.visibility != View.VISIBLE) continue
@@ -157,6 +164,22 @@ class AppTest {
         val box = onScreen { dialog!! }
         assertTrue(onScreen { box.isShowing && box.findViewById<View>(id).performClick() })
         assertFalse(onScreen { box.isShowing })
+    }
+
+    /** Keeps a finger on the red button. */
+    private fun Screen.hold(millis: Long = Screen.HOLD_MS + 700) {
+        val box = onScreen { dialog!! }
+        val button = onScreen { box.findViewById<Button>(R.id.yes) }
+        fun touch(action: Int) = onScreen {
+            val now = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(now, now, action, button.width / 2f, button.height / 2f, 0)
+            button.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        touch(MotionEvent.ACTION_DOWN)
+        Thread.sleep(millis)
+        touch(MotionEvent.ACTION_UP)
+        assertEquals(millis < Screen.HOLD_MS, onScreen { box.isShowing })
     }
 
     private fun MainActivity.pressBelow(button: Int) {
@@ -234,8 +257,6 @@ class AppTest {
         picture("$language-5-changed")
         app.press(R.id.settings)
         picture("$language-6-settings")
-        app.press(R.id.history)
-        picture("$language-7-history")
         assertEquals("203.0.113.77", History(context).read().first().after)
         app.press(R.id.settings)
         app.pressLine(app.getString(R.string.about))
@@ -293,10 +314,10 @@ class AppTest {
         onScreen { app.finish() }
     }
 
-    /** More choices must not mean more attempts for someone who never chose. */
-    @Test fun threeAttemptsUnlessChosen() {
+    /** One for each pause, and one more. */
+    @Test fun fourAttemptsUnlessChosen() {
         context.getSharedPreferences("settings", 0).edit().remove("attempts").commit()
-        assertEquals(3, Settings(context).attempts)
+        assertEquals(4, Settings(context).attempts)
         Settings(context).attempts = 10
         assertEquals(10, Settings(context).attempts)
         context.getSharedPreferences("settings", 0).edit().remove("attempts").commit()
@@ -310,11 +331,11 @@ class AppTest {
         waitForWork()
         app.press(R.id.copy_lines)
         val steps = copied()
-        assertTrue(steps, BuildConfig.VERSION_NAME in steps && app.read(R.id.headline) in steps && app.read(R.id.lines) in steps)
-        assertFalse(FakeRouter.PASSWORD in steps)
+        assertTrue(steps, BuildConfig.VERSION_NAME in steps && "[IP-1]" in steps && "[IP-2]" in steps)
+        for (private in listOf(FakeRouter.PASSWORD, "203.0.113")) assertFalse(steps, private in steps)
         app.press(R.id.history)
-        app.pressBelow(AlertDialog.BUTTON_NEGATIVE)
-        assertTrue(copied(), "203.0.113.10 → 203.0.113.77" in copied())
+        app.choose(R.string.copy_history)
+        assertTrue(copied(), "[IP-1] → [IP-2]" in copied())
         app.press(R.id.settings)
         app.pressLine(app.getString(R.string.about))
         app.pressBelow(AlertDialog.BUTTON_NEUTRAL)
@@ -369,9 +390,13 @@ class AppTest {
         app.link()
         app.press(R.id.reboot)
         assertEquals(0, router.count(FakeRouter.REBOOT))
-        app.answer(R.id.yes)
+        onScreen { app.dialog!!.findViewById<View>(R.id.yes).performClick() }
+        app.hold(500)
+        assertFalse("a short tap does nothing", onScreen { Work.busy })
+        app.hold()
         waitForWork()
         assertEquals(1, router.count(FakeRouter.REBOOT))
+        assertEquals(app.getString(R.string.reboot_done), app.read(R.id.headline))
         onScreen { app.finish() }
     }
 
@@ -422,9 +447,9 @@ class AppTest {
         app.agreeToChange()
         waitForWork()
         app.press(R.id.history)
-        onScreen { app.dialog!!.getButton(AlertDialog.BUTTON_NEUTRAL).performClick() }
+        app.choose(R.string.clear_history)
         assertEquals(1, History(context).read().size)
-        app.answer(R.id.yes)
+        app.hold()
         assertTrue(History(context).read().isEmpty())
         onScreen { app.finish() }
     }
@@ -457,6 +482,159 @@ class AppTest {
             shell("cmd statusbar collapse")
         }
         shell("input keyevent KEYCODE_HOME")
+    }
+
+    // --- waiting, the quick check, reports and the history ---------------------------------
+
+    private fun sameAddress(language: String) {
+        router.nextIps.clear()
+        val app = open(language)
+        app.link()
+        app.agreeToChange()
+        waitFor(30) { onScreen { Work.waiting ?: 0 } in 1..27 }
+        assertNull("the router's page is free meanwhile", router.session)
+        assertTrue(app.read(R.id.headline), "0:" in app.read(R.id.headline))
+        app.checkButtons()
+        picture("$language-11-waiting")
+        app.press(R.id.stop)
+        waitForWork()
+        assertEquals(app.words(weip.Message(Text.RESULT_SAME, "203.0.113.10")), app.read(R.id.headline))
+        assertEquals(1, router.resets)
+        picture("$language-12-same")
+        val event = History(context).read().single()
+        assertEquals(listOf(Try.SAME) to false, event.tries to event.changed)
+        router.nextIps += "203.0.113.77"
+        app.agreeToChange()
+        waitForWork()
+        app.press(R.id.history)
+        picture("$language-7-history")
+        app.choose(app.getString(R.string.period, app.getString(R.string.period_all)))
+        picture("$language-13-periods")
+        app.choose(R.string.period_today)
+        assertTrue(onScreen { "203.0.113.77" in app.dialog!!.findViewById<TextView>(R.id.events).text })
+        app.choose(R.string.close)
+        app.press(R.id.report)
+        picture("$language-14-report")
+        app.choose(R.string.copy_text)
+        assertTrue(copied(), copied().startsWith(app.getString(R.string.report_question)) && "[IP-1]" in copied())
+        assertFalse(copied(), "203.0.113" in copied())
+        onScreen { app.finish() }
+    }
+
+    @Test fun sameAddressInArabic() = sameAddress("ar")
+
+    @Test fun sameAddressInEnglish() = sameAddress("en")
+
+    /** Stands in for the other app that would open. */
+    private fun instead(filter: IntentFilter, answer: Instrumentation.ActivityResult?, test: () -> Unit) {
+        val other = tests.addMonitor(filter, answer, true)
+        try {
+            test()
+            waitFor { other.hits == 1 }
+        } finally {
+            tests.removeMonitor(other)
+        }
+    }
+
+    @Test fun reportsAndTablesLeaveTheAppOnlyThroughAndroid() {
+        val app = open("en")
+        app.link()
+        app.agreeToChange()
+        waitForWork()
+        app.press(R.id.report)
+        instead(IntentFilter(Intent.ACTION_VIEW).apply { addDataScheme("https") }, null) { app.choose(R.string.open_github) }
+        val file = File(context.cacheDir, "history.csv")
+        val answer = Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
+        val asked = IntentFilter(Intent.ACTION_CREATE_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); addDataType("text/csv") }
+        app.press(R.id.history)
+        instead(asked, answer) { app.choose(R.string.save_csv) }
+        waitFor { file.exists() && file.length() > 0 }
+        val rows = file.readText().lines()
+        assertTrue("$rows", rows.size == 3 && rows[1].endsWith(",Changed,203.0.113.10,203.0.113.77,1,changed,changed"))
+        file.delete()
+        onScreen { app.finish() }
+    }
+
+    @Test fun theHistoryIsKeptAsLongAsChosen() {
+        val file = File(context.filesDir, "history.txt")
+        val old = "2020-01-01 10:00\tfalse\t203.0.113.10\t?" // as an older version wrote it
+        val run = Outcome("203.0.113.10", "203.0.113.77", listOf(Try.CHANGED))
+        file.writeText(old)
+        History(context).add(run)
+        assertEquals(listOf(true, false), History(context).read().map { it.changed })
+        Settings(context).historyDays = 30
+        History(context).add(run)
+        assertEquals(listOf(true, true), History(context).read().map { it.changed })
+    }
+
+    @Test fun quickCheckSaysWhatIsWrong() {
+        val real = Work.connect
+        Work.connect = { Line({ throw java.io.IOException("nobody") }, { PublicIp(null, false) }) }
+        val app = open("ar")
+        app.press(R.id.check) // also before a router is linked
+        waitForWork()
+        assertEquals(app.getString(R.string.health_nothing), app.read(R.id.headline))
+        Work.connect = real
+        app.link()
+        Work.connect = { real(it).let { line -> Line(line.net, { PublicIp(null, false) }, line.own) } }
+        app.press(R.id.check)
+        waitForWork()
+        assertEquals(app.getString(R.string.health_no_internet), app.read(R.id.headline))
+        picture("ar-15-no-internet")
+        router.rules += mapOf(
+            "ID" to "InternetGatewayDevice.X_TimeRule.9.", "RuleName" to "weip-home-open", "Enable" to 1, "TimeMode" to "0",
+            "DailyFrom" to "04:00", "DailyTo" to "04:01", "Devices" to listOf(mapOf("MACAddress" to FakeRouter.PHONE)),
+        )
+        app.press(R.id.check)
+        waitForWork()
+        assertEquals(app.getString(R.string.health_cut), app.read(R.id.headline))
+        assertNull(router.session)
+        onScreen { app.finish() }
+    }
+
+    @Test fun anotherRouterAddressIsOfferedAndNotUsedByItself() {
+        val real = Work.connect
+        Work.connect = { app ->
+            real(app).let { line ->
+                Line({ url -> if (url.host == "192.168.1.1") throw java.io.IOException("nobody") else line.net.open(url) }, line.lookup, line.own, router.host)
+            }
+        }
+        val app = open("ar")
+        app.press(R.id.link)
+        fun <T : View> field(id: Int) = app.dialog!!.findViewById<T>(id)
+        waitFor(20) { onScreen { field<View>(R.id.use_address).isShown } }
+        assertEquals("192.168.1.1", onScreen { field<EditText>(R.id.host).text.toString() })
+        assertEquals(0, router.count(FakeRouter.LOGIN))
+        picture("ar-16-elsewhere")
+        onScreen { check(field<Button>(R.id.use_address)); field<View>(R.id.use_address).performClick() }
+        assertEquals(router.host, onScreen { field<EditText>(R.id.host).text.toString() })
+        onScreen {
+            field<EditText>(R.id.password).setText(FakeRouter.PASSWORD)
+            app.dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        }
+        waitForWork()
+        assertEquals(router.host, vault.load()!!.host)
+        onScreen { app.finish() }
+    }
+
+    @Test fun aNewDeviceIsToldUntilTheUserHasSeenIt() {
+        atHome("ar") {
+            assertFalse(onScreen { findViewById<View>(R.id.know_them).isShown })
+            router.hosts += FakeRouter.Host(FakeRouter.STRANGER, "Visitor-Phone", "192.168.1.60")
+            press(R.id.refresh)
+            waitForWork()
+            assertEquals(getString(R.string.strangers, isolated("Visitor-Phone")), read(R.id.notes))
+            picture("ar-d28-new")
+        }
+        val main = open("ar")
+        assertEquals(main.getString(R.string.devices_new, isolated("1")), main.read(R.id.devices))
+        onScreen { main.finish() }
+        atHome("ar") {
+            press(R.id.know_them)
+            assertFalse(onScreen { findViewById<View>(R.id.know_them).isShown || findViewById<View>(R.id.notes).isShown })
+        }
+        assertTrue(Shelf(context).load().fresh.isEmpty())
+        assertTrue("nothing is done about it", router.rules.isEmpty())
     }
 
     // --- the devices at home -------------------------------------------------------------
@@ -501,10 +679,10 @@ class AppTest {
 
     private fun Screen.type(field: Int, text: String) = onScreen { dialog!!.findViewById<EditText>(field).setText(text) }
 
-    private fun Screen.agree(colour: Int, picture: String? = null) {
+    private fun Screen.agree(colour: Int, picture: String? = null, hold: Boolean = false) {
         checkQuestion(colour)
         picture?.let(::picture)
-        answer(R.id.yes)
+        if (hold) hold() else answer(R.id.yes)
         waitForWork()
     }
 
@@ -546,7 +724,7 @@ class AppTest {
         choose(R.string.protect)
         press(R.id.cut_others)
         choose(R.string.length_1h)
-        agree(R.color.stop)
+        agree(R.color.stop, hold = true)
         assertEquals(setOf(FakeRouter.TV, FakeRouter.KID, FakeRouter.KID_CABLE), router.offline())
         press(R.id.restore_all)
         waitForWork()
@@ -597,7 +775,7 @@ class AppTest {
         agree(R.color.stop)
         press(R.id.cut_all)
         choose(R.string.length_30m)
-        agree(R.color.stop, "$language-d18-everyone")
+        agree(R.color.stop, "$language-d18-everyone", hold = true)
         assertEquals(router.hosts.map { it.mac }.toSet(), router.offline())
         assertEquals(getString(R.string.done_cut_all), read(R.id.headline))
         assertEquals(getString(R.string.restore_everyone), read(R.id.cut_all))
@@ -607,7 +785,7 @@ class AppTest {
         picture("$language-d20-restore")
         press(R.id.cut_others)
         choose(R.string.length_5m)
-        agree(R.color.stop)
+        agree(R.color.stop, hold = true)
         assertFalse(FakeRouter.PHONE in router.offline())
         assertEquals(getString(R.string.restore_others), read(R.id.cut_others))
         assertEquals(getString(R.string.cut_all), read(R.id.cut_all))
@@ -617,7 +795,7 @@ class AppTest {
         assertEquals(getString(R.string.done_restored_home), read(R.id.headline))
         press(R.id.cut_all)
         choose(R.string.until_i_restore)
-        agree(R.color.stop)
+        agree(R.color.stop, hold = true)
         press(R.id.cut_all)
         waitForWork()
         assertEquals(setOf(FakeRouter.TV), router.offline())
@@ -782,8 +960,8 @@ class AppTest {
         assertEquals("closed, so nothing to say", 0, reminders())
     }
 
-    private fun waitFor(fine: () -> Boolean) {
-        val end = System.currentTimeMillis() + 10_000
+    private fun waitFor(seconds: Int = 10, fine: () -> Boolean) {
+        val end = System.currentTimeMillis() + seconds * 1000
         while (!fine()) {
             assertTrue("nothing happened", System.currentTimeMillis() < end)
             Thread.sleep(100)

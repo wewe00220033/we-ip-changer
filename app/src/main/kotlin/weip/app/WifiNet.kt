@@ -47,6 +47,11 @@ class WifiNet(context: Context) : Net, AutoCloseable {
     val address get() = network?.let(manager::getLinkProperties)?.linkAddresses.orEmpty()
         .map { it.address }.filterIsInstance<Inet4Address>().firstOrNull()?.hostAddress
 
+    /** Where the network says that the router is. */
+    val gateway get() = network?.let(manager::getLinkProperties)?.routes.orEmpty()
+        .filter { it.isDefaultRoute }.mapNotNull { it.gateway }.filterIsInstance<Inet4Address>()
+        .firstOrNull { !it.isAnyLocalAddress }?.hostAddress
+
     override fun open(url: URL) =
         (network ?: throw IOException("no Wi-Fi")).openConnection(url) as HttpURLConnection
 

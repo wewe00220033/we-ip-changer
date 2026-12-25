@@ -33,6 +33,7 @@ class DevicesActivity : Screen() {
         onClick(R.id.refresh) { Work.devices(this) { look() } }
         onClick(R.id.add) { openAdd() }
         onClick(R.id.filter) { openFilters() }
+        onClick(R.id.know_them) { edit { it.greet() } }
         onClick(R.id.cut_others) { if (othersCut) restoreHome() else cutHome(all = false) }
         onClick(R.id.cut_all) { if (Work.home?.allCut == true) restoreHome() else cutHome(all = true) }
         onClick(R.id.restore_all) { Work.devices(this, Text.DONE_RESTORED_ALL) { restoreAll() } }
@@ -54,7 +55,8 @@ class DevicesActivity : Screen() {
             visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
         }
         findViewById<View>(R.id.progress).visibility = if (Work.busy) View.VISIBLE else View.INVISIBLE
-        enable(R.id.refresh, !Work.busy)
+        findViewById<View>(R.id.know_them).visibility = if (home?.strangers.isNullOrEmpty()) View.GONE else View.VISIBLE
+        for (id in listOf(R.id.refresh, R.id.know_them)) enable(id, !Work.busy)
         for (id in listOf(R.id.add, R.id.filter, R.id.cut_others, R.id.cut_all, R.id.wifi_mode)) enable(id, home != null && !Work.busy)
         enable(R.id.restore_all, home?.rows.orEmpty().any { it.cut != null } && !Work.busy)
         toggle(R.id.cut_others, othersCut, R.string.cut_others, R.string.restore_others)
@@ -97,7 +99,7 @@ class DevicesActivity : Screen() {
             home.wifiBlocks -> getString(R.string.wifi_blocks)
             else -> null
         }
-        return listOfNotNull(wifi, cut, about(home.outside, R.string.device_joined), about(home.leftOut, R.string.device_left_out)).joinToString("\n")
+        return listOfNotNull(about(home.strangers, R.string.strangers), wifi, cut, about(home.outside, R.string.device_joined), about(home.leftOut, R.string.device_left_out)).joinToString("\n")
     }
 
     /** A person with everything they have, or a single device. */
@@ -320,7 +322,7 @@ class DevicesActivity : Screen() {
                 },
                 getString(R.string.ask_cut_guests, isolated("$guests")).takeIf { guests > 0 },
             ).joinToString("\n\n")
-            ask(getString(if (all) R.string.cut_all else R.string.cut_others), question, getString(R.string.yes_cut), R.color.stop) {
+            ask(getString(if (all) R.string.cut_all else R.string.cut_others), question, getString(R.string.yes_cut), R.color.stop, hold = true) {
                 Work.devices(this, if (all) Text.DONE_CUT_ALL else Text.DONE_CUT_OTHERS) { if (all) cutAll(length) else cutOthers(length) }
             }
         }

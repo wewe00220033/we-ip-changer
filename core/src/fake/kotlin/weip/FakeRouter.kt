@@ -35,6 +35,9 @@ class FakeRouter : AutoCloseable {
     @Volatile var rejectTokens = 0
     @Volatile var expireAfterReset = false
     @Volatile var dropResetReply = false
+    @Volatile var connectWorks = false // whether the Connect command ends a line that stays down
+    @Volatile var restarts = 6 // how many visitors get no answer after a restart
+    @Volatile private var asleep = 0
     @Volatile var foreign = false // some other device, without the router's pages
     val nextIps = ArrayDeque<String>() // the address after each reset; empty keeps the same one
     val extraWans = mutableListOf<Map<String, Any>>()
@@ -157,6 +160,7 @@ class FakeRouter : AutoCloseable {
     val resets get() = count(WAN, "pppreset")
 
     private fun serve(socket: Socket) {
+        synchronized(this) { if (asleep-- > 0) return }
         val input = socket.getInputStream()
         val (method, path) = line(input).split(" ")
         val headers = generateSequence { line(input).ifEmpty { null } }
@@ -276,7 +280,15 @@ class FakeRouter : AutoCloseable {
                 if (lost) wifiFault = ""
                 return if (lost) null else json("errcode" to code)
             }
-            path != REBOOT -> return Reply("", 404)
+            path == WAN && action == "trigger" -> {
+                if (data?.text("Path") != WAN_ID || data.text("Trigger") != "2") return json("errcode" to 9003)
+                if (connectWorks) downPolls = 0
+            }
+            path == REBOOT -> {
+                session = null
+                asleep = restarts
+            }
+            else -> return Reply("", 404)
         }
         return json("errcode" to 0)
     }

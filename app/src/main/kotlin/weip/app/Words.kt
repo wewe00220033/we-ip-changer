@@ -4,8 +4,10 @@ import android.content.Context
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.Locale
+import weip.Event
 import weip.Message
 import weip.Text
+import weip.Try
 
 /** Keeps an address or a name in one piece inside a right-to-left sentence. */
 fun isolated(value: String) = "\u2068$value\u2069"
@@ -23,6 +25,19 @@ fun Context.moment(at: LocalDateTime): String {
         else -> isolated(String.format(Locale.ROOT, "%02d/%02d", at.dayOfMonth, at.monthValue)) + " " + time
     }
 }
+
+/** The attempts of one run, such as "Attempts: 2, results: same address, changed". */
+fun Context.tries(event: Event) = getString(R.string.history_tries, "${event.tries.size}", event.tries.joinToString(getString(R.string.comma)) {
+    getString(
+        when (it) {
+            Try.CHANGED -> R.string.try_changed
+            Try.SAME -> R.string.try_same
+            Try.CGNAT -> R.string.try_cgnat
+            Try.UNCONFIRMED -> R.string.try_unconfirmed
+            Try.FAILED -> R.string.try_failed
+        },
+    )
+})
 
 /** That the Wi-Fi is open to everybody, for as long as it is. */
 fun Context.wifiIsOpen(until: LocalDateTime?) = when {
@@ -80,6 +95,17 @@ private fun id(text: Text) = when (text) {
     Text.DROP_NOT_SEEN -> R.string.drop_not_seen
     Text.BACK_ONLINE -> R.string.back_online
     Text.DID_NOT_COME_BACK -> R.string.did_not_come_back
+    Text.COOLING_DOWN -> R.string.cooling_down
+    Text.BRINGING_BACK -> R.string.bringing_back
+    Text.REBOOT_DONE -> R.string.reboot_done
+    Text.REBOOT_UNSEEN -> R.string.reboot_unseen
+    Text.REBOOT_NOT_BACK -> R.string.reboot_not_back
+    Text.HEALTH_GOOD -> R.string.health_good
+    Text.HEALTH_UNSURE -> R.string.health_unsure
+    Text.HEALTH_NO_ROUTER -> R.string.health_no_router
+    Text.HEALTH_NO_INTERNET -> R.string.health_no_internet
+    Text.HEALTH_CUT -> R.string.health_cut
+    Text.HEALTH_NOTHING -> R.string.health_nothing
     Text.UPDATE_CHECKING -> R.string.update_checking
     Text.UPDATE_NONE -> R.string.update_none
     Text.UPDATE_DOWNLOADING -> R.string.update_downloading

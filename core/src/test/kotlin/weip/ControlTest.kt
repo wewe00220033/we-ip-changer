@@ -120,6 +120,36 @@ class ControlTest {
         assertEquals(listOf(STRANGER), control.look().rows.filter { it.new }.map { it.device.key })
     }
 
+    @Test fun `a new device stays marked until the user has seen it`() {
+        assertEquals("the first list is where it starts", emptyList<String>(), control.look().strangers)
+        router.hosts += FakeRouter.Host(STRANGER, "x", "192.168.1.50")
+        assertEquals(listOf("x"), control.look().strangers)
+        router.hosts += FakeRouter.Host("00:00:5E:00:53:78", "y", "192.168.1.51")
+        assertEquals(listOf("x", "y"), control.look().strangers)
+        books.edit { it.rename(listOf(STRANGER), "Aunt") }
+        assertEquals(listOf("y"), control.look().strangers)
+        books.edit { it.greet() }
+        assertTrue(control.look().strangers.isEmpty())
+        assertEquals("nothing is done about it", 0, changes())
+        books.edit { it.rename(listOf("00:00:5E:00:53:79"), "Added by hand") }
+        router.hosts += FakeRouter.Host("00:00:5E:00:53:79", "z", "192.168.1.52")
+        assertTrue(control.look().strangers.isEmpty())
+    }
+
+    @Test fun `this phone knows that it was cut on purpose`() {
+        assertFalse(control.isCut())
+        control.cut(listOf(TV), hour)
+        assertFalse(control.isCut())
+        control.cutAll(hour)
+        assertTrue(control.isCut())
+        assertFalse(control(own = null).isCut())
+        later(hour)
+        val before = changes()
+        assertFalse(control.isCut())
+        assertEquals("only reads", before, changes())
+        control.look()
+    }
+
     @Test fun `an address that somebody else had before is not mine`() {
         router.hosts += FakeRouter.Host(STRANGER, "old", FakeRouter.PHONE_IP, active = false)
         assertEquals(listOf(PHONE), control.look().rows.filter { it.mine }.map { it.device.key })
@@ -178,8 +208,11 @@ class ControlTest {
     }
 
     @Test fun `the book survives being written, and damage is told`() {
-        val book = Book(mapOf(PC to "كمبيوتر \"1\""), setOf(PC), setOf(PC, TV), setOf(KID))
+        val book = Book(mapOf(PC to "كمبيوتر \"1\""), setOf(PC), setOf(PC, TV), setOf(KID), setOf(TV))
         assertEquals(book, Book.of(book.toText()))
+        val older = book.toText().replace(Regex(",\"fresh\":\\[[^\\]]*\\]"), "")
+        assertFalse("fresh" in older)
+        assertEquals("written before 0.4.0", book.copy(fresh = emptySet()), Book.of(older))
         for (bad in listOf("", "{}", "[]", book.toText().dropLast(5))) assertEquals(bad, Text.BOOK_DAMAGED, problem { Book.of(bad) })
     }
 

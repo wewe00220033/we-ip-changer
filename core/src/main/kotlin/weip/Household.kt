@@ -11,12 +11,14 @@ data class Book(
     val guarded: Set<String> = emptySet(),
     val known: Set<String> = emptySet(), // every address ever seen
     val hidden: Set<String> = emptySet(), // taken off the list, until the device comes back
+    val fresh: Set<String> = emptySet(), // seen for the first time, and the user has not said "I know them" yet
 ) {
     /** An empty name brings back the one from the router. */
     fun rename(keys: Collection<String>, name: String): Book {
         val clean = name.trim().split(Regex("\\s+")).joinToString(" ")
-        if (clean.isEmpty()) return copy(names = names - keys.toSet())
-        return copy(names = names + keys.associateWith { clean }, hidden = hidden - keys.toSet())
+        val left = copy(fresh = fresh - keys.toSet())
+        if (clean.isEmpty()) return left.copy(names = names - keys.toSet())
+        return left.copy(names = names + keys.associateWith { clean }, hidden = hidden - keys.toSet())
     }
 
     fun protect(keys: Collection<String>, on: Boolean) =
@@ -24,16 +26,23 @@ data class Book(
 
     /** Takes devices off the list, with their names and protection. */
     fun forget(keys: Collection<String>) = keys.toSet().let {
-        copy(names = names - it, guarded = guarded - it, known = known - it, hidden = hidden + it)
+        copy(names = names - it, guarded = guarded - it, known = known - it, hidden = hidden + it, fresh = fresh - it)
     }
 
-    /** With these devices remembered. One that is back online is on the list again. */
+    /** The user has seen the new devices. */
+    fun greet() = copy(fresh = emptySet())
+
+    /** With these devices remembered, compared with the list from last time. New ones stay marked
+     * until `greet`; the very first time all are new, so none counts. One that is back online is on
+     * the list again. */
     fun meet(keys: Collection<String>, online: Set<String>): Book {
         val still = hidden - online
-        return copy(known = known + keys.filter { it !in still }, hidden = still)
+        val new = keys.filter { it !in known && it !in still }
+        val strange = if (known.isEmpty()) emptyList() else new.filter { it !in names }
+        return copy(known = known + new, hidden = still, fresh = fresh + strange)
     }
 
-    fun toText() = toJson(mapOf("names" to names, "protected" to guarded, "known" to known, "hidden" to hidden))
+    fun toText() = toJson(mapOf("names" to names, "protected" to guarded, "known" to known, "hidden" to hidden, "fresh" to fresh))
 
     companion object {
         /** Damage is reported and never read as an empty list: that would drop the protection. */
@@ -41,7 +50,8 @@ data class Book(
             val saved = JSONObject(text)
             fun set(name: String) = saved.getJSONArray(name).let { list -> (0 until list.length()).map(list::getString).toSet() }
             val names = saved.getJSONObject("names")
-            Book(names.keys().asSequence().associateWith(names::getString), set("protected"), set("known"), set("hidden"))
+            val fresh = if (saved.has("fresh")) set("fresh") else emptySet() // since 0.4.0
+            Book(names.keys().asSequence().associateWith(names::getString), set("protected"), set("known"), set("hidden"), fresh)
         } catch (e: JSONException) {
             throw AppError(Text.BOOK_DAMAGED)
         }

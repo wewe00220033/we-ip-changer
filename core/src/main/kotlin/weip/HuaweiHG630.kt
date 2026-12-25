@@ -129,6 +129,8 @@ class HuaweiHG630(
         if (code != 0) throw AppError(Text.ROUTER_REFUSED, code)
     }
 
+    override fun probe() = loadCsrf("/")
+
     // --- session -----------------------------------------------------------------------
 
     /** Never tries a wrong password again: the router locks after three. */
@@ -189,6 +191,9 @@ class HuaweiHG630(
 
     /** The PPP reset button: the router drops the connection and dials again immediately. */
     override fun pppReset(id: String) = command(WAN_API, mapOf("action" to "pppreset", "data" to mapOf("ID" to id)))
+
+    /** The Connect button of the router's own page. */
+    override fun connect(id: String) = command(WAN_API, mapOf("action" to "trigger", "data" to mapOf("Path" to id, "Trigger" to CONNECT)))
 
     override fun reboot() {
         loadCsrf(ADMIN_PAGE)
@@ -283,6 +288,7 @@ class HuaweiHG630(
         private const val DAILY = "0" // values of "TimeMode"
         private const val WEEKLY = "1"
         private val DAYS = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+        private const val CONNECT = 2 // a value of "Trigger" in wan.js; 1 disconnects
         private const val CSRF_REJECTED = 1 // values of "errcode"
         private const val DENIED = 9004
         private const val WRONG_PASSWORD = "user_pass_err"

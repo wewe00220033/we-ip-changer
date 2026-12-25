@@ -6,18 +6,21 @@ import android.util.AtomicFile
 import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.Date
 import java.util.Locale
 import weip.AppError
 import weip.Book
 import weip.Books
+import weip.Event
 import weip.Limits
 import weip.Outcome
 import weip.Text
 import weip.WifiList
 import weip.WifiOpen
 import weip.isNewer
+import weip.since
 import weip.toJson
 
 /** The user's choices. */
@@ -40,6 +43,11 @@ class Settings(context: Context) {
     var askChange: Boolean
         get() = store.getBoolean("ask_change", true)
         set(value) = store.edit().putBoolean("ask_change", value).apply()
+
+    /** How long the history is kept. 0 has no limit. */
+    var historyDays: Int
+        get() = store.getInt("history_days", 0).coerceIn(0, HISTORY_DAYS.last())
+        set(value) = store.edit().putInt("history_days", value).apply()
 
     /** Which devices the list at home shows. */
     var devicesShown: String?
@@ -71,7 +79,8 @@ class Settings(context: Context) {
     companion object {
         val LANGUAGES = mapOf("ar" to "العربية", "en" to "English")
         val TEXT_SIZES = listOf(50, 55, 65, 75, 85, 100, 115, 130, 150)
-        val ATTEMPTS = listOf(1, 2, 3, 5, 8, 10) // not endless: the provider sees every reconnection
+        val ATTEMPTS = listOf(1, 2, 3, 4, 5, 8, 10) // not endless: the provider sees every reconnection
+        val HISTORY_DAYS = listOf(0, 7, 30, 90, 365)
         private const val DAY = 24 * 60 * 60 * 1000L
     }
 }
@@ -112,23 +121,23 @@ class Shelf(private val context: Context) : Books {
 }
 
 /** What happened to the address, newest first. It stays on the phone. */
-class History(context: Context) {
-    class Event(val time: String, val changed: Boolean, val before: String, val after: String)
-
+class History(private val context: Context) {
     private val file = File(context.filesDir, "history.txt")
 
     fun add(outcome: Outcome) {
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date())
-        val line = listOf(time, outcome.changed, outcome.before, outcome.after ?: "?").joinToString("\t")
-        file.writeText((listOf(line) + lines()).take(100).joinToString("\n"))
+        val event = Event(time, outcome.before, outcome.after, outcome.tries, outcome.changed)
+        val kept = (listOf(event) + read()).since(Settings(context).historyDays, LocalDate.now()).take(MOST)
+        file.writeText(kept.joinToString("\n") { it.toLine() })
     }
 
     fun clear() {
         file.delete()
     }
 
-    fun read() = lines().map { it.split("\t") }.filter { it.size == 4 }
-        .map { (time, changed, before, after) -> Event(time, changed == "true", before, after) }
+    fun read() = if (file.exists()) file.readLines().mapNotNull(Event::of) else emptyList()
 
-    private fun lines() = if (file.exists()) file.readLines() else emptyList()
+    private companion object {
+        const val MOST = 500
+    }
 }

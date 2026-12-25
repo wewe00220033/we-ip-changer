@@ -13,6 +13,9 @@ import org.junit.Test
 class ChangerTest {
     private val router = FakeRouter()
     private val said = mutableListOf<Text>()
+    private val kept = mutableListOf<Outcome>()
+    private val waited = mutableListOf<Int>()
+    private var onWait: (Int) -> Unit = {}
     private val logins = FakeLogins(Login(router.host, FakeRouter.USER, FakeRouter.PASSWORD, null))
     private val pace = FakePace()
     private var seen: () -> PublicIp = { PublicIp(router.ip, true) }
@@ -23,6 +26,8 @@ class ChangerTest {
         lookup = { seen() },
         pace = pace,
         emit = { said += it.text },
+        record = { kept += it },
+        countdown = { waited += it; onWait(it) },
     )
 
     @After fun close() = router.close()
@@ -129,28 +134,55 @@ class ChangerTest {
 
     @Test fun `a new address is proven and the router is left logged out`() {
         router.nextIps += "9.8.7.6"
-        assertEquals(Outcome(true, "5.6.7.8", "9.8.7.6", 1, Text.RESULT_CHANGED), changer.change())
+        val outcome = changer.change()
+        assertEquals(Outcome("5.6.7.8", "9.8.7.6", listOf(Try.CHANGED)), outcome)
+        assertEquals(Text.RESULT_CHANGED to true, outcome.reason to outcome.changed)
+        assertEquals(listOf(outcome), kept)
+        assertTrue(waited.isEmpty())
         assertEquals(1, router.resets)
         assertTrue(Text.DROPPED in said)
         assertLoggedOut()
     }
 
-    @Test fun `it tries again when the address stays the same`() {
+    @Test fun `it waits and tries again when the address stays the same`() {
         router.nextIps += listOf("5.6.7.8", "9.8.7.6")
-        assertEquals(2, changer.change().attempts)
+        assertEquals(listOf(Try.SAME, Try.CHANGED), changer.change().tries)
         assertEquals(2, router.resets)
+        assertEquals((30 downTo 0).toList(), waited)
     }
 
-    @Test fun `it stops after three attempts and never restarts the router`() {
-        assertEquals(Outcome(false, "5.6.7.8", "5.6.7.8", 3, Text.RESULT_SAME), changer.change())
-        assertEquals(3, router.resets)
+    @Test fun `it waits longer each time, stops after four attempts and never restarts the router`() {
+        onWait = { assertNull("logged out while it waits", router.session) }
+        val outcome = changer.change()
+        assertEquals(Outcome("5.6.7.8", "5.6.7.8", List(4) { Try.SAME }), outcome)
+        assertEquals(Text.RESULT_SAME, outcome.reason)
+        assertEquals((30 downTo 0) + (60 downTo 0) + (180 downTo 0), waited)
+        assertEquals(4, router.resets)
         assertEquals(0, router.count(FakeRouter.REBOOT))
+        assertLoggedOut()
+    }
+
+    @Test fun `a password that is refused later is never tried again`() {
+        onWait = { if (it == 0) logins.saved = Login(router.host, FakeRouter.USER, "old", null) }
+        assertEquals(Text.SAVED_WRONG, problem { changer.change() })
+        assertEquals(1 to 1, router.resets to router.failures)
+        assertNull(logins.saved)
+        assertEquals(listOf(Outcome("5.6.7.8", "5.6.7.8", listOf(Try.SAME))), kept)
+    }
+
+    @Test fun `stop during the pause keeps the result so far`() {
+        onWait = { if (it == 20) pace.cancel() }
+        val outcome = changer.change()
+        assertEquals(listOf(Try.SAME), outcome.tries)
+        assertEquals(listOf(outcome), kept)
+        assertEquals(0, waited.last())
+        assertEquals(1, router.resets)
         assertLoggedOut()
     }
 
     @Test fun `CGNAT that keeps the public address is explained`() {
         router.ip = "100.64.0.1"
-        router.nextIps += listOf("100.64.0.2", "100.64.0.3", "100.64.0.4")
+        router.nextIps += (2..5).map { "100.64.0.$it" }
         seen = { PublicIp("5.6.7.8", true) }
         assertEquals(Text.RESULT_CGNAT, changer.change().reason)
     }
@@ -199,7 +231,49 @@ class ChangerTest {
         router.pollsWhenDown = 1000
         assertEquals(Text.DID_NOT_COME_BACK, problem { changer.change() })
         assertEquals(1, router.resets)
+        assertEquals("one try to bring it back", 1, router.count(FakeRouter.WAN, "trigger"))
+        assertEquals(listOf(Outcome("5.6.7.8", null, listOf(Try.FAILED))), kept)
         assertLoggedOut()
+    }
+
+    @Test fun `a line that stays down is brought back`() {
+        router.pollsWhenDown = 1000
+        router.connectWorks = true
+        router.nextIps += "9.8.7.6"
+        assertTrue(changer.change().changed)
+        assertTrue(Text.BRINGING_BACK in said)
+        assertEquals(1, router.count(FakeRouter.WAN, "trigger"))
+        assertLoggedOut()
+    }
+
+    // --- the quick check -----------------------------------------------------------------
+
+    @Test fun `the quick check says what is wrong without a login`() {
+        fun says() = changer.health().message.text
+        assertEquals(Text.HEALTH_GOOD, says())
+        seen = { PublicIp(null, true) }
+        assertEquals(Text.HEALTH_UNSURE, says())
+        seen = { PublicIp(null, false) }
+        assertEquals(Text.HEALTH_NO_INTERNET, says())
+        seen = { PublicIp("5.6.7.8", true, warp = true) }
+        assertEquals(Text.WARP_ON, says())
+        assertEquals(0, router.count(FakeRouter.LOGIN))
+        router.close()
+        assertEquals(Text.WARP_ON, says())
+        seen = { PublicIp("5.6.7.8", true) }
+        assertEquals(Text.HEALTH_NO_ROUTER, says())
+        seen = { PublicIp(null, false) }
+        assertEquals(Text.HEALTH_NOTHING, says())
+    }
+
+    @Test fun `the router is offered where the network says it is`() {
+        val nobody = "127.0.0.1:9"
+        assertEquals(router.host, changer.elsewhere(nobody, router.host))
+        assertNull("it answers where it should", changer.elsewhere(router.host, nobody))
+        for (gateway in listOf(null, nobody, "5.6.7.8", "127.0.0.1:8")) assertNull(gateway, changer.elsewhere(nobody, gateway))
+        router.foreign = true
+        assertNull("not a router that the app knows", changer.elsewhere(nobody, router.host))
+        assertEquals(0, router.count(FakeRouter.LOGIN))
     }
 
     // --- stopping ----------------------------------------------------------------------
@@ -220,9 +294,20 @@ class ChangerTest {
 
     // --- restarting --------------------------------------------------------------------
 
-    @Test fun `restart is sent once`() {
-        changer.reboot()
+    @Test fun `restart is sent once, and it waits until the router is back`() {
+        assertEquals(Text.REBOOT_DONE, changer.reboot())
         assertEquals(1, router.count(FakeRouter.REBOOT))
         assertEquals(Text.REBOOTING, said.last())
+        router.restarts = 0
+        assertEquals(Text.REBOOT_UNSEEN, changer.reboot())
+        router.restarts = Int.MAX_VALUE
+        assertEquals(Text.REBOOT_NOT_BACK, problem { changer.reboot() })
+        assertEquals(3, router.count(FakeRouter.REBOOT))
+    }
+
+    @Test fun `stop ends only the waiting for a restart`() {
+        pace.onSleep = { it.cancel() }
+        assertEquals(Text.REBOOTING, changer.reboot())
+        assertEquals(1, router.count(FakeRouter.REBOOT))
     }
 }

@@ -9,6 +9,8 @@
         android:paddingEnd="20dp" android:paddingBottom="20dp">
 
         <TextView android:id="@+id/question" style="@style/Words" />
+        <TextView android:id="@+id/hold_note" style="@style/Words" android:layout_marginTop="10dp"
+            android:text="@string/hold_note" android:textColor="@color/warn" android:textSize="16sp" android:visibility="gone" />
 
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="8dp" android:baselineAligned="false">

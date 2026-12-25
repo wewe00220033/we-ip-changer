@@ -5,6 +5,9 @@ interface Router {
     /** Identifies the device last contacted, so a different one is noticed later. */
     val fingerprint: String?
 
+    /** Checks that this router answers as expected, without logging in. */
+    fun probe()
+
     /** Tries once. Throws `LoginRefused`, and never repeats a wrong password. */
     fun login(user: String, password: String)
 
@@ -15,6 +18,9 @@ interface Router {
 
     /** Has the router dial one connection again. Throws `NoReply` when the outcome is unknown. */
     fun pppReset(id: String)
+
+    /** Has the router dial a connection that stayed down. */
+    fun connect(id: String)
 
     fun reboot()
 

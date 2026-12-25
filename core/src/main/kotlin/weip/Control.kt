@@ -41,6 +41,9 @@ data class Home(
     /** Devices that joined after everyone else was cut. */
     val outside = if (cut == null) emptyList() else others.filter { it.cut == null && it.guest == null }.map { it.name }
 
+    /** Names of the devices that were not there last time. Nothing is done about them. */
+    val strangers get() = rows.filter { it.new }.map { it.name }
+
     /** Those that a cut of everyone else is for, online or not. */
     val others get() = rows.filter { !it.guarded && it.otherRule == null }
 
@@ -121,7 +124,7 @@ data class Home(
             val named = rows.map {
                 val key = it.device.key
                 val name = book.names[key] ?: it.device.name.ifEmpty { key }
-                it.copy(name = name, named = key in book.names, guardedItself = key in book.guarded)
+                it.copy(name = name, named = key in book.names, guardedItself = key in book.guarded, new = key in book.fresh)
             }
             val groups = named.groupBy { book.names[it.device.key]?.lowercase() ?: it.device.key }
             return groups.values.flatMap { group ->
@@ -152,8 +155,15 @@ class Control(
     /** Everyone at home. Rules that have ended are deleted on the way. */
     fun look(): Home = sessions.open { look(it) }
 
+    /** Is this phone offline on purpose? Only reads. */
+    fun isCut(): Boolean = sessions.open { session ->
+        val mine = session.ask(Router::devices).firstOrNull { it.active && !own.isNullOrEmpty() && it.ip == own }?.key ?: return@open false
+        val clock = session.ask(Router::clock)
+        session.ask(Router::rules).any { mine in it.keys && it.enabled && !it.ended(clock) && it.use in listOf(Use.DEVICE, Use.HOME) }
+    }
+
     private fun look(session: Session): Home {
-        val before = books.load() // damage is noticed before anything is done
+        books.load() // damage is noticed before anything is done
         val clock = session.ask(Router::clock)
         val rules = tidy(session, clock)
         val devices = session.ask(Router::devices).associateBy { it.key }.toMutableMap()
@@ -168,7 +178,6 @@ class Control(
             Row(
                 device,
                 mine = device.active && !own.isNullOrEmpty() && device.ip == own,
-                new = before.known.isNotEmpty() && key !in before.known,
                 cut = its.firstOrNull { it.use == Use.DEVICE || it.use == Use.HOME },
                 guest = its.firstOrNull { it.use == Use.GUEST },
                 otherRule = its.firstOrNull { it.use == null }?.let { it.name.ifEmpty { "-" } },

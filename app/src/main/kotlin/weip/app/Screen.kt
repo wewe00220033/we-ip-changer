@@ -1,14 +1,19 @@
 package weip.app
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -16,6 +21,8 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import weip.AppError
+import weip.Cleaner
 
 /** What the screens share: the language, news from `Work`, and the one dialog that is open. */
 abstract class Screen : Activity() {
@@ -87,6 +94,28 @@ abstract class Screen : Activity() {
         if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
     }
 
+    /** Takes private values out of text that leaves the phone. */
+    protected fun cleaner(): Cleaner {
+        val secret = try {
+            Vault(this).load()?.password
+        } catch (e: AppError) {
+            null
+        }
+        val names = try {
+            Shelf(this).load().names.values
+        } catch (e: AppError) {
+            emptyList()
+        }
+        val seen = Work.home?.rows.orEmpty().flatMap { listOf(it.name, it.device.name, it.device.host) }
+        return Cleaner(listOfNotNull(secret), names + seen)
+    }
+
+    protected fun browse(page: String) = try {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page)))
+    } catch (e: ActivityNotFoundException) {
+        copy(page) // no browser on this phone
+    }
+
     // --- dialogs -----------------------------------------------------------------------
 
     protected fun show(title: Int, build: AlertDialog.Builder.() -> Unit) = show(getString(title), build)
@@ -101,22 +130,48 @@ abstract class Screen : Activity() {
     }
 
     /** A question before something that cannot be taken back. Red deletes, or cuts the internet. */
-    protected fun ask(title: Int, question: Int, colour: Int, action: () -> Unit) =
-        ask(getString(title), getString(question), getString(title), colour, action)
+    protected fun ask(title: Int, question: Int, colour: Int, hold: Boolean = false, action: () -> Unit) =
+        ask(getString(title), getString(question), getString(title), colour, hold, action)
 
-    protected fun ask(title: String, question: String, yes: String, colour: Int, action: () -> Unit) {
+    /** With `hold` a short tap is not enough: for what cannot be undone, or cuts the whole home. */
+    protected fun ask(title: String, question: String, yes: String, colour: Int, hold: Boolean = false, action: () -> Unit) {
         val form = layoutInflater.inflate(R.layout.ask, null)
         val box = show(title) { setView(form) }
         form.findViewById<TextView>(R.id.question).text = question
         form.findViewById<Button>(R.id.yes).run {
             text = yes
             backgroundTintList = getColorStateList(colour)
-            setOnClickListener {
+            val agree = {
                 box.dismiss()
                 action()
             }
+            if (hold) mustHold(this, agree) else setOnClickListener { agree() }
         }
+        form.findViewById<View>(R.id.hold_note).visibility = if (hold) View.VISIBLE else View.GONE
         form.findViewById<Button>(R.id.no).setOnClickListener { box.dismiss() }
+    }
+
+    @SuppressLint("ClickableViewAccessibility") // a short tap must do nothing, also one from a screen reader
+    private fun mustHold(button: Button, action: () -> Unit) {
+        val words = button.text
+        val done = Runnable { action() }
+        fun release() {
+            button.removeCallbacks(done)
+            button.isPressed = false
+            button.text = words
+        }
+        button.setOnTouchListener { _, event ->
+            val inside = event.x in 0f..button.width.toFloat() && event.y in 0f..button.height.toFloat()
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                button.parent.requestDisallowInterceptTouchEvent(true) // or a small move would scroll
+                button.isPressed = true
+                button.setText(R.string.keep_holding)
+                button.postDelayed(done, HOLD_MS)
+            } else if (event.actionMasked != MotionEvent.ACTION_MOVE || !inside) {
+                release()
+            }
+            true
+        }
     }
 
     /** One button of a menu. Two halves in a row share a line. `stays` leaves the menu open. */
@@ -159,5 +214,9 @@ abstract class Screen : Activity() {
             if (!choice.stays) dialog?.dismiss()
             choice.action()
         }
+    }
+
+    companion object {
+        const val HOLD_MS = 1500L
     }
 }

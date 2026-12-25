@@ -57,5 +57,6 @@
         <TextView android:id="@+id/lines" style="@style/Card" android:lineSpacingMultiplier="1.15"
             android:textAlignment="viewStart" android:textColor="@color/dim" android:textSize="17sp" />
         <Button android:id="@+id/copy_lines" style="@style/Action" android:text="@string/copy_lines" android:visibility="gone" />
+        <Button android:id="@+id/report" style="@style/Action" android:text="@string/report" />
     </LinearLayout>
 </ScrollView>

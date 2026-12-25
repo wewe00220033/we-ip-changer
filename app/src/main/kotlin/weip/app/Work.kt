@@ -33,6 +33,7 @@ class Line(
     val net: Net,
     val lookup: Lookup,
     val own: String? = null, // this phone's address at home
+    val gateway: String? = null, // where the Wi-Fi says that the router is
     private val end: () -> Unit = {},
 ) : AutoCloseable {
     override fun close() = end()
@@ -56,6 +57,10 @@ object Work {
         private set
     val lines = mutableListOf<Message>()
 
+    /** Seconds until the next attempt, while a change waits. */
+    var waiting: Int? = null
+        private set
+
     /** The devices at home as they were last seen, and how the last job with them ended. */
     var home: Home? = null
     var homeResult: Result? = null
@@ -67,7 +72,7 @@ object Work {
     /** Replaced by the tests. */
     var connect: (Context) -> Line = { context ->
         val wifi = WifiNet(context)
-        Line(wifi, PublicLookup(fetch = PublicLookup.fetcher(wifi)), wifi.address, wifi::close)
+        Line(wifi, PublicLookup(fetch = PublicLookup.fetcher(wifi)), wifi.address, wifi.gateway, wifi::close)
     }
 
     fun link(context: Context, host: String, user: String, password: String) = start(context, false) {
@@ -76,26 +81,36 @@ object Work {
     }
 
     fun check(context: Context) = start(context, false) {
-        val status = changer.status()
+        val health = changer.health()
+        val ip = health.seen.ip
+        val said = health.message
+        // The rest needs a login, so it is left out while there is none or nobody answers.
+        if (!health.router || !Vault(app).linked) return@start Result(said, if (health.seen.online) Tone.WARN else Tone.BAD, ip)
+        say(said)
+        val status = changer.status(health.seen)
         for (one in status.shown) {
             val text = if (one == status.active) Text.ACTIVE_CONNECTION else Text.CONNECTION
             say(Message(text, one.name, one.ipv4.ifEmpty { "-" }))
         }
         if (status.hidden > 0) say(Message(Text.CONNECTIONS_HIDDEN, status.hidden))
-        val ip = status.public.ip
+        val active = status.active
+        val kind = when (active?.kind) {
+            null -> Text.WAN_NONE
+            Kind.CGNAT -> Text.KIND_CGNAT
+            Kind.PRIVATE -> Text.KIND_PRIVATE
+            else -> Text.KIND_PUBLIC
+        }
+        say(Message(kind))
         when {
-            status.public.warp -> Result(Message(Text.WARP_ON), Tone.WARN)
-            status.active == null -> Result(Message(Text.WAN_NONE), Tone.BAD, ip)
-            ip == null -> Result(Message(Text.IP_UNCONFIRMED), Tone.WARN)
-            status.active!!.kind == Kind.CGNAT -> Result(Message(Text.KIND_CGNAT), Tone.WARN, ip)
-            status.active!!.kind == Kind.PRIVATE -> Result(Message(Text.KIND_PRIVATE), Tone.WARN, ip)
-            else -> Result(Message(Text.KIND_PUBLIC), Tone.GOOD, ip)
+            health.seen.warp || health.seen.online && ip == null -> Result(said, Tone.WARN)
+            ip != null -> Result(said, Tone.GOOD, ip)
+            control.isCut() -> Result(Message(Text.HEALTH_CUT), Tone.WARN)
+            else -> Result(said, Tone.BAD)
         }
     }
 
     fun change(context: Context) = start(context, true) {
         val outcome = changer.change()
-        History(app).add(outcome)
         val after = outcome.after
         when {
             outcome.changed -> Result(Message(outcome.reason, outcome.before, after!!), Tone.GOOD, after, outcome.before)
@@ -104,9 +119,10 @@ object Work {
         }
     }
 
-    fun reboot(context: Context) = start(context, false) {
-        changer.reboot()
-        Result(Message(Text.REBOOTING), Tone.WARN)
+    /** Stopping it ends only the waiting for the router. */
+    fun reboot(context: Context) = start(context, true) {
+        val end = changer.reboot()
+        Result(Message(end), if (end == Text.REBOOT_DONE) Tone.GOOD else Tone.WARN)
     }
 
     /** Something with the devices at home. `done` is what to say about it, besides the new list. */
@@ -167,6 +183,20 @@ object Work {
         }
     }
 
+    /** Looks whether the router is somewhere else than at `host`, without a login. `found` is only
+     * called when it is, and nothing is done about it. */
+    fun locate(context: Context, host: String, found: (String) -> Unit) {
+        val app = context.applicationContext
+        thread {
+            val other = try {
+                connect(app).use { Changer(Vault(app), it.net, it.lookup).elsewhere(host, it.gateway) }
+            } catch (e: Exception) {
+                null // no Wi-Fi: linking will say so
+            }
+            if (other != null) main.post { found(other) }
+        }
+    }
+
     fun stop() {
         stoppable = false
         pace.cancel()
@@ -210,7 +240,9 @@ object Work {
             val found = try {
                 val limits = Limits(attempts = Settings(app).attempts)
                 connect(app).use {
-                    val changer = Changer(Vault(app), it.net, it.lookup, limits, now, emit = report)
+                    val changer = Changer(
+                        Vault(app), it.net, it.lookup, limits, now, emit = report, record = History(app)::add, countdown = ::countDown,
+                    )
                     val control = Control(Sessions(Vault(app), it.net, limits, say = report), Shelf(app), it.own, now)
                     Job(app, it.net, changer, control).job()
                 }
@@ -224,6 +256,7 @@ object Work {
             main.post {
                 busy = false
                 stoppable = false
+                waiting = null
                 if (atHome) {
                     homeResult = found
                 } else {
@@ -233,6 +266,13 @@ object Work {
                 app.stopService(Intent(app, WorkService::class.java))
                 onChange?.invoke() ?: Notices(app).show(found, if (atHome) DevicesActivity::class.java else MainActivity::class.java)
             }
+        }
+    }
+
+    private fun countDown(seconds: Int) {
+        main.post {
+            waiting = seconds.takeIf { it > 0 && busy }
+            onChange?.invoke()
         }
     }
 

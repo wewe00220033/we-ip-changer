@@ -2,7 +2,7 @@
 
 [العربية](README.md)
 
-Changes the public IP of a WE (Telecom Egypt) line from a phone on the home Wi-Fi, **with the computer switched off**. It talks to the router (Huawei HG630 V2) directly, asks it to dial its PPPoE connection again without a restart, and then checks with outside services that the IP really changed.
+Changes the public IP of a WE (Telecom Egypt) line from a phone on the home Wi-Fi, **with the computer switched off**. It talks to the router (Huawei HG630 V2) directly, asks it to dial its PPPoE connection again without a restart, and then checks with outside services that the IP really changed. It also shows the devices at home and can cut the internet of any of them.
 
 The Windows program is on the [main branch](https://github.com/wewe00220033/we-ip-changer).
 
@@ -34,6 +34,24 @@ From 0.1.1 on, releases are signed with a permanent key and install over the old
 - Text size from 50% to 150%, and 1 to 10 attempts for a change (3 unless you choose). The link to the code: **Settings**, then **About and GitHub**.
 - **Restart router** is a separate button that asks first. The app never restarts the router by itself.
 
+## Devices, and cutting the internet
+
+> **Status:** tested against a pretend router and on Android in an emulator. The same cut from the [Windows program](https://github.com/wewe00220033/we-ip-changer) worked on a real HG630 V2, but it has not been tried from a phone yet. Start with one unimportant device, for 5 minutes.
+
+<img src="docs/en-d3-devices.png" width="24%" alt="Devices"> <img src="docs/en-d5-which.png" width="24%" alt="The whole person or one link"> <img src="docs/en-d7-ask.png" width="24%" alt="The question before a cut"> <img src="docs/en-d10-others.png" width="24%" alt="Cutting everyone else">
+
+Tap **Devices**, and then any device:
+
+- **Cut internet** for one minute to six days, or until you restore it. The Wi-Fi stays connected, and the router ends the cut on time by itself, even while the phone is off. Open Devices within a week, so that the app can delete the rule from the router.
+- **Same person:** when somebody has several devices, or joins sometimes on the router's Wi-Fi and sometimes through a second access point, link them on one card. A cut then asks: everything, or only one link?
+- **Guest for a while:** online for as long as you choose, and then the router stops it by itself.
+- **Cut everyone else** first shows the names of those who stay online. **Names and protection are kept on each device separately**, so protect your computer from the phone too.
+- **Protection:** this phone and protected devices need two more confirmations.
+- **Add a device** by its MAC address without the router's page, and remove it from the list. **No name** shows the devices that you have not recognised yet.
+- **Allow on Wi-Fi** is there when WLAN Access on the router's page is set to allow only specific computers. The mode of the list never changes, and this phone and protected devices stay on it.
+- **Random MAC:** a phone that changes its address escapes a cut. The list marks such devices.
+- Rules made on the router's own page are never touched. The app's own rules are the same as those of the Windows program, so you can cut here and restore there. Cutting the line of the whole home, you included, is only in the Windows program.
+
 ## Security
 
 - The password is encrypted with a key that never leaves Android Keystore. If encrypting fails, nothing is saved.
@@ -48,7 +66,7 @@ From 0.1.1 on, releases are signed with a permanent key and install over the old
 
 - The router code: tests against a pretend router that behaves like the HG630 V2.
 - The whole app: Android 8 and Android 15 in an emulator, on every change.
-- **Real phone with a real router:** the additions of 0.1.2 have not been tried there yet. `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and the computer switched off: linking with an encrypted saved password, status check (no CGNAT), and changing the public IP succeeded on attempt 1 of 3 in under a minute.
+- **Real phone with a real router:** the additions of 0.1.2 and 0.2.0 have not been tried there yet. `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and the computer switched off: linking with an encrypted saved password, status check (no CGNAT), and changing the public IP succeeded on attempt 1 of 3 in under a minute.
 
 ## For developers
 

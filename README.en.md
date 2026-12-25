@@ -36,7 +36,7 @@ From 0.1.1 on, releases are signed with a permanent key and install over the old
 
 ## Devices, and cutting the internet
 
-> **Status:** tested against a pretend router and on Android in an emulator. The same cut from the [Windows program](https://github.com/wewe00220033/we-ip-changer) worked on a real HG630 V2, but it has not been tried from a phone yet. Start with one unimportant device, for 5 minutes.
+> **Status:** tested against a pretend router and on Android in an emulator. From a real phone with a real HG630 V2, cutting one device for 5 minutes worked. Start with one unimportant device, for 5 minutes.
 
 <img src="docs/en-d3-devices.png" width="24%" alt="Devices"> <img src="docs/en-d5-which.png" width="24%" alt="The whole person or one link"> <img src="docs/en-d7-ask.png" width="24%" alt="The question before a cut"> <img src="docs/en-d10-others.png" width="24%" alt="Cutting everyone else">
 
@@ -68,7 +68,7 @@ Tap **Devices**, and then any device:
 
 - The router code: tests against a pretend router that behaves like the HG630 V2.
 - The whole app: Android 8 and Android 15 in an emulator, on every change.
-- **Real phone with a real router:** the additions since 0.1.2 have not been tried there yet. `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and the computer switched off: linking with an encrypted saved password, status check (no CGNAT), and changing the public IP succeeded on attempt 1 of 3 in under a minute.
+- **Real phone with a real router:** with 0.3.0, one device was cut for 5 minutes. **Cut everyone and me** (back by itself after 10 minutes, and earlier with the button) and **Open Wi-Fi to all** with the way back to **Listed devices only** worked on the same router. Guests, **Cut everyone else** and changes to the Wi-Fi list were tried on a real router from the Windows program, and not from a phone yet. Before that, `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and the computer switched off: linking with an encrypted saved password, status check (no CGNAT), and changing the public IP succeeded on attempt 1 of 3 in under a minute.
 
 ## For developers
 

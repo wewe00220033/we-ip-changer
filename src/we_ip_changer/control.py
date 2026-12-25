@@ -9,11 +9,12 @@ import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from we_ip_changer import config, household, network
+from we_ip_changer import config, household, network, privacy
 from we_ip_changer.devices import (
     DEVICE, GUEST, HOME, MAX_CUT, Clock, Device, Rule, cut_rule, end_of, mac_key, one_device,
 )  # fmt: skip
 from we_ip_changer.errors import AppError, NoReply
+from we_ip_changer.i18n import listed
 
 CHECKS = 3  # how often to look whether the router has taken a rule
 WIFI_CHECKS, WIFI_PAUSE = 12, 5  # the Wi-Fi itself may be gone for a while after its list changed
@@ -63,6 +64,11 @@ class Home:
         """Devices that joined after everyone else was cut."""
         free = [r for r in self.rows if not (r.cut or r.guarded or r.other_rule or r.guest)]
         return tuple(r.name for r in free) if self.cut else ()
+
+    @property
+    def strangers(self):
+        """Never seen before, and not looked at yet. Only for the user to know: nothing is cut."""
+        return tuple(r.name for r in self.rows if r.new)
 
     @property
     def others(self):
@@ -139,7 +145,7 @@ class Home:
                  "port": r.device.port, "source": r.device.source, "lease": r.device.lease, "mine": r.mine,
                  "protected": r.protected, "made_up_mac": r.device.made_up_mac, "cut": bool(r.cut),
                  "until": r.cut and r.cut.until and self.end(r.cut).isoformat(),
-                 "guest_until": r.guest and self.end(r.guest).isoformat()}
+                 "guest_until": r.guest and self.end(r.guest).isoformat(), "new": r.new}
                 for r in self.rows
             ],
             "all_cut": self.all_cut,
@@ -181,7 +187,8 @@ def _named(rows, book):
     and protected together."""
     rows = [
         replace(r, name=book.names.get(r.device.key) or r.device.name or r.device.key,
-                protected=r.device.key in book.protected, named=r.device.key in book.names)
+                protected=r.device.key in book.protected, named=r.device.key in book.names,
+                new=r.device.key in book.fresh and not r.mine)
         for r in rows
     ]  # fmt: skip
     groups = {}
@@ -229,7 +236,9 @@ class Control:
         rules = self._tidy(session, clock)
         devices = {d.key: d for d in session.do(lambda r: r.devices())}
         book, own = household.book(), self._own(devices.values())
+        privacy.learn(name for d in devices.values() for name in (d.name, d.host))
         new = household.meet(devices, {d.key for d in devices.values() if d.active})
+        book = household.book()
         offset = self._offset(clock)
         wifi = self._wifi(session)
         ends = [rule.until + offset for rule in rules if rule.kind and rule.until]
@@ -244,14 +253,17 @@ class Control:
         for key, device in devices.items():
             its = [rule for rule in rules if key in rule.keys and rule.enabled]
             rows.append(Row(
-                device, "", mine=key in own, protected=False, new=key in new,
+                device, "", mine=key in own, protected=False, new=False,
                 cut=next((rule for rule in its if rule.kind in (DEVICE, HOME)), None),
                 guest=next((rule for rule in its if rule.kind == GUEST), None),
                 other_rule=next((rule.name or "-" for rule in its if not rule.kind), None),
             ))  # fmt: skip
         self._note_own(next((row.cut for row in rows if row.mine and row.cut), None))
         rows = _named(_listed(rows, household.book()), book)
-        return Home(rows, clock, offset, tuple(left_out), **wifi)
+        home = Home(rows, clock, offset, tuple(left_out), **wifi)
+        if arrived := [row.name for row in rows if row.new and row.device.key in new]:
+            self.emit("devices_arrived", names=listed(arrived))
+        return home
 
     def _note_own(self, cut):
         """The watcher must not take a cut of this computer for a broken line."""

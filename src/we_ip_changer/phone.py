@@ -91,10 +91,12 @@ def _look(desk, service):
 
 
 def _check(desk, service):
-    status = service.status()
-    desk.show_ip(status.public)
-    if status.active:
-        return "text", f"kind_{status.active.kind}", {}
+    health = service.health()
+    desk.show_ip(health.public)
+    if health.good and credentials.exist():
+        if active := service.status(health.public).active:
+            service.emit(f"kind_{active.kind}")
+    return "good" if health.good else "warn", health.key, health.params
 
 
 def _change(desk, service):
@@ -117,6 +119,7 @@ class Desk:
         self._worker = None
         self._cancel = threading.Event()
         self.busy, self.started = None, 0.0
+        self.waiting = 0  # seconds until the next attempt
         self.ip, self.online = None, None
         self.lines, self.result = [], None
 
@@ -129,9 +132,10 @@ class Desk:
             if self.busy:
                 return False
             self.busy, self.started = name, time.monotonic()
-            self.lines, self.result = [], None
+            self.lines, self.result, self.waiting = [], None, 0
             self._cancel = threading.Event()
             service = self._make_service(self._emit, Pace(self._cancel))
+            service.countdown = self._count
             # Not a daemon: leaving must not cut off the router logout.
             self._worker = threading.Thread(target=self._work, args=(name, service))
             self._worker.start()
@@ -150,6 +154,9 @@ class Desk:
     def _emit(self, key, **params):
         self.lines = [*self.lines[-50:], (time.strftime("%H:%M:%S"), key, params)]
 
+    def _count(self, seconds):
+        self.waiting = seconds
+
     def stop(self, wait=False):
         self._cancel.set()
         if wait and self._worker:
@@ -161,6 +168,7 @@ class Desk:
             "linked": credentials.exist(),
             "busy": busy,
             "seconds": int(time.monotonic() - self.started) if busy else 0,
+            "waiting": self.waiting if busy else 0,
             "ip": self.ip,
             "online": self.online,
             "result": result and {"level": result[0],

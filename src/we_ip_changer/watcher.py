@@ -52,6 +52,7 @@ class Watcher:
         self.last_rotate = self.pace.now()
         self.start_change_done = False
         self.phone = phone.Host(emit=emit)
+        service.countdown = self._stop_waiting
         self._phone_stamp = object()  # differs from every real one, so the first look counts
 
     def run(self):
@@ -77,6 +78,12 @@ class Watcher:
             self._follow_phone_setting()
             self.pace.sleep(STOP_CHECK_SECONDS)
         return True
+
+    @staticmethod
+    def _stop_waiting(seconds):
+        """The pause between two attempts takes minutes, and a stop request cannot wait for it."""
+        if seconds and _stop_file().exists():
+            raise Cancelled
 
     def _follow_phone_setting(self):
         """The switch in the window should not have to wait for the next round."""

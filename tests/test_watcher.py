@@ -5,7 +5,7 @@ import pytest
 
 from we_ip_changer import autostart, config, doctor, history, locks, paths, publicip, watcher
 from we_ip_changer.errors import AppError
-from we_ip_changer.service import Outcome
+from we_ip_changer.service import Outcome, Service
 
 UP, OTHER = "41.1.1.1", "41.2.2.2"
 
@@ -216,3 +216,12 @@ def test_doctor_reports_every_check_even_when_some_break(monkeypatch, linked, em
     assert [r[1] for r in results[:4]] == [
         "check_folder_ok", "check_settings_ok", "check_login_ok", "check_router_ok",
     ]  # fmt: skip
+
+
+def test_a_stop_request_ends_the_pause_between_attempts(fake, linked, pace, emitted):
+    """The pause takes minutes; an update waits only seconds for the watcher to finish."""
+    service = Service(emitted, pace)
+    watcher.Watcher(service, emitted)
+    pace.at(20, lambda: paths.write_atomic(watcher._stop_file(), b""))
+    outcome = service.change()
+    assert outcome.tries == ("same",) and pace.time < 30

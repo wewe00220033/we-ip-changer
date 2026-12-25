@@ -8,7 +8,7 @@ from tkinter import ttk
 from we_ip_changer import __version__, config, household
 from we_ip_changer.control import Control
 from we_ip_changer.errors import AppError
-from we_ip_changer.i18n import is_rtl, text, when
+from we_ip_changer.i18n import is_rtl, listed, text, when
 
 COLUMNS = "name", "via", "ip", "mac", "state"
 FILTERS = {  # a device that is cut stays visible, so that nobody forgets it
@@ -89,6 +89,7 @@ class DevicesDialog:
         ))  # fmt: skip
         last.pack_configure(pady=(w.px(12), 0))
         self._button(last, text("ui_close"), "plain", box.destroy).pack(side=w.end)
+        self.known = self._button(last, text("ui_know_them"), "main", self.greet)
         self.copied = w._label(last, "", 12, "good")
         self.copied.pack(side=w.start)
 
@@ -242,7 +243,11 @@ class DevicesDialog:
         self._fit()
         if chosen and self.table.exists(chosen[0]):
             self.table.selection_set(chosen[0])
-        self.status.configure(fg=self.colors["warn" if self.home.wifi_off else "text"])
+        self.status.configure(fg=self.colors["warn" if self.home.wifi_off or self.home.strangers else "text"])
+        if self.home.strangers:
+            self.known.pack(side=self.window.end, padx=self.window._after(8))
+        else:
+            self.known.pack_forget()
         self.status.say(" ".join(self._summary()))
         self._selected()
 
@@ -295,6 +300,8 @@ class DevicesDialog:
 
     def _summary(self):
         home = self.home
+        if home.strangers:
+            yield text("devices_strangers", names=listed(home.strangers))
         if home.wifi_off:
             until = home.wifi_until
             yield text("wifi_open_until", time=when(until)) if until else text("wifi_open_open")
@@ -447,7 +454,8 @@ class DevicesDialog:
             self.refresh()
 
     def _ask(self, *args, **params):
-        """One question after another, with this dialog active again in the end."""
+        """One question after another, with this dialog active again in the end. For the whole
+        home the button must be held."""
         agreed = self.window._ask(*args, **params)
         self._take_over()
         return agreed
@@ -598,8 +606,11 @@ class DevicesDialog:
         return self._run(lambda control: control.allow(keys, on))
 
     def _sure(self, key, length, color, **params):
-        """The last question always repeats the end that was chosen."""
+        """The last question always repeats the end that was chosen. A red one is for the whole
+        home, and its button must be held."""
         yes = self.directed(text("ui_yes_cut"))
+        if color == "stop":
+            params["hold"] = True
         if length is None:
             return self._ask(key + "_open", yes, color, **params)
         return self._ask(key + "_until", yes, color, time=when(datetime.now() + length), **params)
@@ -693,6 +704,10 @@ class DevicesDialog:
         row = self.row
         on = not self._any_protected(row)
         self._remember(lambda: household.protect(row.mates, on))
+
+    def greet(self):
+        self._remember(household.greet)
+        self.window._show_idle()
 
     def _any_protected(self, row):
         return any(self.home.row(key).protected for key in row.mates)

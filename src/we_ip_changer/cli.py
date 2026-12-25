@@ -1,6 +1,7 @@
 """Command line. Command dispatch adapted from huawei-wan-reconnect (MIT, (c) 2026 back1ply)."""
 
 import argparse
+import contextlib
 import getpass
 import json
 import logging
@@ -9,10 +10,11 @@ import re
 import sys
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from we_ip_changer import (
-    __version__, autostart, config, credentials, doctor, history, paths, phone, routers,
-    shortcuts, updates, watcher,
+    __version__, autostart, config, credentials, doctor, history, paths, phone, privacy,
+    routers, shortcuts, updates, watcher,
 )  # fmt: skip
 from we_ip_changer.control import Control
 from we_ip_changer.errors import AppError
@@ -65,9 +67,21 @@ def setup(args):
         raise AppError("needs_terminal")
     model = routers.get(args.model)
     host, user = args.host or routers.address(model), args.user or model.default_user
+    if not args.host and host != model.default_host and not confirm(
+        "ask_host", False, host=host, usual=model.default_host
+    ):
+        return EXIT_ERROR
     print(text("setup_intro", title=model.title, host=host, user=user))
     Service(say).setup(host, user, getpass.getpass(text("password_prompt")), args.model)
     return EXIT_OK
+
+
+def check(args):
+    found = Service(say).health()
+    show(found.to_dict(), [text(found.key, **found.params)], args.json)
+    if found.gateway:
+        say("gateway_elsewhere", gateway=found.gateway)
+    return EXIT_OK if found.good else EXIT_ERROR
 
 
 def status(args):
@@ -94,12 +108,21 @@ def change_ip(args):
             return False
         return confirm("ask_change", args.yes)
 
-    outcome = Service(say).change(args.wan, args.attempts, approve)
+    service = Service(say)
+    service.countdown = _countdown
+    outcome = service.change(args.wan, args.attempts, approve)
     if outcome is None:
         return EXIT_OK if args.dry_run else EXIT_ERROR
     line = text(outcome.reason, before=outcome.before, after=outcome.after)
     show(outcome.to_dict(), [line], args.json)
     return EXIT_OK if outcome.changed else EXIT_UNCHANGED
+
+
+def _countdown(seconds):
+    """On one line that keeps changing, and only for a person."""
+    if sys.stderr and sys.stderr.isatty():
+        shown = f"  {seconds // 60}:{seconds % 60:02}  (Ctrl+C)" if seconds else ""
+        print(f"\r{shown:24}\r{shown}", end="", file=sys.stderr, flush=True)
 
 
 def length(value):
@@ -198,13 +221,16 @@ def watch(args):
     log = logging.getLogger("we_ip_changer")
     log.setLevel(logging.INFO)
     paths.data_dir().mkdir(parents=True, exist_ok=True)
+    for old in paths.data_dir().glob("watcher.log*"):
+        with contextlib.suppress(OSError):  # open in another program: the next start does it
+            privacy.clean_file(old)
     handlers = [logging.handlers.RotatingFileHandler(
         paths.data_dir() / "watcher.log", maxBytes=512_000, backupCount=2, encoding="utf-8"
     )]  # fmt: skip
     if sys.stderr:  # there is no console when Windows starts it
         handlers.append(logging.StreamHandler())
     for handler in handlers:
-        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+        handler.setFormatter(privacy.LogFormatter("%(asctime)s %(message)s"))
         log.addHandler(handler)
 
     def emit(key, **params):
@@ -273,12 +299,20 @@ def config_(args):
 
 
 def history_(args):
-    events = history.read(args.limit)
+    events = history.recent(args.days)
+    if args.csv:
+        history.save_csv(Path(args.csv), events, lambda event: text("event_" + event))
+        print(text("history_saved", count=len(events), path=args.csv))
+        return EXIT_OK
+    totals = history.totals(events)
     rows = [
         f"{e['time']}  {text('event_' + e['event']):34} {e['before'] or '-'} -> {e['after'] or '-'}"
-        for e in events
+        + (f"  ({history.explain(e)})" if history.tries(e) else "")
+        for e in events[-args.limit:]
     ]
-    show(events, rows or [text("history_empty")], args.json)
+    if totals["tried"]:
+        rows.append(text("history_totals", **totals))
+    show(events[-args.limit:], rows or [text("history_empty")], args.json)
     return EXIT_OK
 
 
@@ -321,6 +355,7 @@ COMMANDS = {
         ("--model", {"choices": lambda: tuple(routers.available()), "default": routers.DEFAULT}),
         ("--forget", {"action": "store_true"}),
     )),
+    "check": (check, (_JSON,)),
     "status": (status, (("--all", {"action": "store_true"}), _JSON)),
     "change-ip": (change_ip, (
         ("--attempts", {"type": lambda v: config.parse("attempts", v)}), ("--wan", {}),
@@ -343,7 +378,10 @@ COMMANDS = {
         ("name", {"nargs": "?"}), ("value", {"nargs": "?"}),
         ("--reset", {"action": "store_true"}), _JSON,
     )),
-    "history": (history_, (("--limit", {"type": positive, "default": 20}), _JSON)),
+    "history": (history_, (
+        ("--limit", {"type": positive, "default": 20}), ("--days", {"type": positive, "default": 0}),
+        ("--csv", {"metavar": "FILE"}), _JSON,
+    )),
     "doctor": (doctor_, ()),
     "update": (update, (("--check", {"action": "store_true"}), _YES)),
 }  # fmt: skip

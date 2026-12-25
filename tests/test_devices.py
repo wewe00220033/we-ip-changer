@@ -391,6 +391,39 @@ def test_a_file_from_before_0_7(control, home):
     assert household.book().protected == (PHONE,) and control.look().row(PHONE).protected
 
 
+def test_new_devices_stay_marked_until_the_user_has_seen_them(control, fake, emitted):
+    control.emit = emitted
+    assert control.look().strangers == (), "the first time every device is new, so none is"
+    fake.hosts.append(host(GUEST, "guest", "192.168.1.20"))
+    home = control.look()
+    assert home.strangers == ("guest",) and emitted.keys.count("devices_arrived") == 1
+    assert fake.rules == [], "nothing is cut by itself"
+    assert control.look().strangers == ("guest",) and emitted.keys.count("devices_arrived") == 1
+    fake.hosts.append(host("00:00:5E:00:53:06", "second", "192.168.1.21"))
+    assert control.look().strangers == ("guest", "second"), "one more does not hide the first"
+    assert household.strangers() == 2
+    household.greet()
+    assert household.strangers() == 0 and control.look().strangers == ()
+    assert home.with_book(household.book()).strangers == ()
+
+
+@pytest.mark.parametrize("known", [
+    lambda: household.rename([GUEST], "Aunt"), lambda: household.forget([GUEST]),
+])  # fmt: skip
+def test_naming_or_removing_a_new_device_is_enough(control, fake, known):
+    control.look()
+    fake.hosts.append(host(GUEST, "guest", "192.168.1.20", active=False))
+    assert control.look().strangers == ("guest",)
+    known()
+    assert control.look().strangers == ()
+
+
+def test_a_device_that_was_added_by_hand_is_not_new_when_it_joins(control, fake):
+    control.look().add(GUEST, "Aunt")
+    fake.hosts.append(host(GUEST, "guest", "192.168.1.20"))
+    assert control.look().strangers == ()
+
+
 # --- guests --------------------------------------------------------------------------------
 
 

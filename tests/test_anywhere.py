@@ -109,4 +109,4 @@ def test_command_line_works_without_tkinter(home):
     env = os.environ | {"PYTHONPATH": str(paths.checkout_root() / "src")}
     done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout)["attempts"] == 3
+    assert json.loads(done.stdout)["attempts"] == 4

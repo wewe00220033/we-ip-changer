@@ -117,7 +117,8 @@ function draw(s) {
   $("change").hidden = working; $("stop").hidden = !working;
   $("change").disabled = $("check").disabled = !!s.busy || !s.linked;
   const last = s.lines[s.lines.length - 1];
-  if (working) say(`${last ? last.text : T.ui_working} (${s.seconds})`, "");
+  if (s.waiting) say(`${last.text} ${Math.floor(s.waiting / 60)}:${String(s.waiting % 60).padStart(2, "0")}`, "warn");
+  else if (working) say(`${last ? last.text : T.ui_working} (${s.seconds})`, "");
   else if (s.result) say(s.result.text, s.result.level);
   else say(s.linked ? T.ui_ready : T.phone_link_first, s.linked ? "dim" : "warn");
   $("steps").hidden = !s.lines.length;

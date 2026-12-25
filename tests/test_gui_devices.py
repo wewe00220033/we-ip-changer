@@ -25,6 +25,7 @@ def devices(fake, linked, window, monkeypatch):  # noqa: F811
     def ask(self, key, yes, color="main", **params):
         i18n.text(key, **params)
         asked.append((key, color))
+        dialog.held.append(params.get("hold", False))
         return answers.pop(0) if answers else True
 
     monkeypatch.setattr(gui.Window, "_ask", ask)
@@ -33,7 +34,7 @@ def devices(fake, linked, window, monkeypatch):  # noqa: F811
     window.settle()
     dialog = gui_devices.DevicesDialog(window, gui.directed, gui.COLORS)
     window.settle()
-    dialog.asked, dialog.answers, dialog.length = asked, answers, HOUR
+    dialog.asked, dialog.answers, dialog.length, dialog.held = asked, answers, HOUR, []
 
     def choose(key):
         dialog.table.selection_set(key)
@@ -102,6 +103,31 @@ def test_everyone_else(devices, fake):
     assert fake.offline() == {PHONE, TV, MADE_UP}
     devices.click("ui_cut_others")
     assert fake.rules == []
+
+
+def test_only_the_whole_home_needs_a_long_press(devices, fake):
+    devices.choose(PHONE)
+    devices.click("ui_cut")
+    devices.click("ui_cut")
+    assert devices.held == [False]
+    for name in ("ui_cut_others", "ui_cut_line"):
+        devices.held.clear()
+        devices.click(name)
+        assert devices.held == [True], name
+
+
+def test_a_new_device_is_announced_until_the_user_knows_it(devices, window, fake):  # noqa: F811
+    assert not devices.known.winfo_manager()
+    fake.hosts.append(host(GUEST, "Visitor-Phone", "192.168.1.20"))
+    devices.refresh()
+    window.settle()
+    assert "Visitor-Phone" in devices.status["text"] and devices.known.winfo_manager()
+    assert window.buttons["ui_devices"]["text"] == gui.text("ui_devices_new", count=1)
+    assert fake.rules == []
+    devices.known.invoke()
+    window.settle()
+    assert "Visitor-Phone" not in devices.status["text"] and not devices.known.winfo_manager()
+    assert window.buttons["ui_devices"]["text"] == gui.text("ui_devices")
 
 
 def test_everyone_and_back_after_reopening(devices, fake, window):  # noqa: F811

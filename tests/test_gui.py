@@ -1,14 +1,18 @@
+import csv
+import io
+import json
 import sys
 import time
 import tkinter as tk
 import tkinter.font as tkfont
+import urllib.parse
 
 import pytest
 from fake_router import PASSWORD, USER
 
 from we_ip_changer import (
-    __version__, autostart, config, credentials, editing, gui, history, i18n, network, phone, routers,
-    shortcuts, updates, watcher,
+    __version__, autostart, config, credentials, editing, gui, history, household, i18n, network, phone,
+    routers, shortcuts, updates, watcher,
 )  # fmt: skip
 from we_ip_changer.service import Service
 
@@ -295,13 +299,42 @@ def test_a_question_has_coloured_buttons_and_waits(fake, linked, window, monkeyp
     cancel = gui.text("ui_cancel"), gui.COLORS["plain"]
     assert seen == [
         (dict([(gui.text("ui_change"), gui.COLORS["main"]), cancel]), [i18n.text("ask_change")]),
-        (dict([(gui.text("ui_reboot"), gui.COLORS["stop"]), cancel]), [i18n.text("ask_reboot")]),
+        (dict([(gui.text("ui_reboot"), gui.COLORS["stop"]), cancel]), [i18n.text("ask_reboot"), i18n.text("ui_hold_note")]),
     ]
     assert fake.count(*RESET) == 0 and fake.count("/api/service/reboot.cgi") == 0
     answer(window, monkeypatch, window.change, lambda box: press(box, "ui_cancel"))
     assert fake.count(*RESET) == 0
     answer(window, monkeypatch, window.change, lambda box: press(box, "ui_change"))
     assert fake.count(*RESET) == 1
+
+
+def hold(box, key, milliseconds=gui.HOLD_MS + 700):
+    """Keep the mouse button down on it, as a person does."""
+    button = next(c for c in walk(box) if isinstance(c, tk.Button) and c["text"] == gui.text(key))
+    button.event_generate("<ButtonPress-1>")
+    end = time.time() + milliseconds / 1000
+    while time.time() < end and box.winfo_exists():
+        box.update()
+        time.sleep(0.01)
+    if box.winfo_exists():
+        button.event_generate("<ButtonRelease-1>")
+        box.update()
+
+
+def test_a_dangerous_button_must_be_held(fake, linked, window, monkeypatch):
+    restarts = "/api/service/reboot.cgi"
+    answer(window, monkeypatch, window.reboot, lambda box: press(box, "ui_reboot"))
+    answer(window, monkeypatch, window.reboot, lambda box: hold(box, "ui_reboot", gui.HOLD_MS // 2))
+
+    def twice(box):  # two short ones do not add up
+        for _ in range(2):
+            hold(box, "ui_reboot", gui.HOLD_MS * 2 // 3)
+
+    answer(window, monkeypatch, window.reboot, twice)
+    assert fake.count(restarts) == 0
+    answer(window, monkeypatch, window.reboot, lambda box: hold(box, "ui_reboot"))
+    assert fake.count(restarts) == 1
+    assert i18n.text("reboot_done") in window.log_lines[-1][0]
 
 
 def test_enter_alone_never_agrees(window, monkeypatch):
@@ -333,7 +366,8 @@ def test_history_is_shown_copied_and_cleared(window, monkeypatch, language):
     assert lines.get("1.0", "end").count(NEW) == 30 and lines["state"] == "disabled"
     press(box, "ui_copy_history")
     kept = window.root.clipboard_get().split("\n")
-    assert len(kept) == 31 and "5.6.7.0" in kept[0] and NEW in kept[0]
+    assert len(kept) == 31 and "[IP-1]" in kept[0] and "[IP-2]" in kept[0] and "[IP-3]" in kept[1]
+    assert NEW not in "".join(kept) and "5.6.7" not in "".join(kept)
     assert not any(mark in "".join(kept) for mark in (gui.RTL_START, gui.RTL_END))
     window.write("the last step", "bad")
     press(box, "ui_copy_steps")
@@ -344,6 +378,10 @@ def test_history_is_shown_copied_and_cleared(window, monkeypatch, language):
     window.show_history()
     box = dialog(window)
     answer(window, monkeypatch, lambda: press(box, "ui_clear_history"), lambda b: press(b, "ui_clear_history"))
+    assert len(history.read()) == 31, "a short press is not enough"
+    window.show_history()
+    box = dialog(window)
+    answer(window, monkeypatch, lambda: press(box, "ui_clear_history"), lambda b: hold(b, "ui_clear_history"))
     assert history.read() == []
     window.show_history()
     box = dialog(window)
@@ -824,6 +862,7 @@ def test_check_shows_the_active_connection_first(fake, linked, window):
     window.check()
     window.settle()
     lines = [line for line, *_ in window.log_lines[before:]]
+    assert i18n.text("health_good", ip=fake.ip) in lines.pop(0)
     assert "INTERNET_TR069_R_PTM2" in lines[0] and window.log_lines[before][1] == "good"
     assert i18n.text("connections_hidden", count=5) in lines[1]
     assert not any("SPARE" in line or "PendingDisconnect" in line for line in lines)
@@ -836,3 +875,146 @@ def test_icon_button_disappears_once_the_icon_exists(window, monkeypatch):
     window.shortcut.invoke()
     window.settle()
     assert made and not window.shortcut.winfo_manager()
+
+
+# --- a quick look, the pause between attempts, reports and the history file ---
+
+
+def test_the_quick_check_works_before_linking(window, monkeypatch):
+    assert state(window, "ui_check") == "normal"
+    monkeypatch.setattr(network, "gateway", lambda: None)
+    monkeypatch.setattr(routers.HuaweiHG630, "default_host", "127.0.0.1:9")
+    window.check()
+    window.settle()
+    assert i18n.text("health_nothing") in window.log_lines[-1][0]
+
+
+def test_the_quick_check_tells_where_the_router_went(fake, linked, window, monkeypatch):
+    monkeypatch.setattr(credentials, "load", lambda: credentials.Credentials(
+        linked.model, "127.0.0.1:9", USER, PASSWORD, linked.fingerprint))  # fmt: skip
+    monkeypatch.setattr(network, "gateway", lambda: "192.168.8.1")
+    window.check()
+    window.settle()
+    assert i18n.text("health_no_router", ip=fake.ip, host="127.0.0.1:9") in window.log_lines[-2][0]
+    assert "192.168.8.1" in window.log_lines[-1][0]
+
+
+def test_the_pause_between_attempts_is_counted_down(fake, linked, window, pace, monkeypatch):
+    shown = []
+    real = window._count_down
+    monkeypatch.setattr(window, "_count_down", lambda s: (real(s), shown.append(window.result["text"])))
+    fake.next_ips = [fake.ip, NEW]
+    window.change()
+    window.settle()
+    assert window.new_ip["text"] == NEW
+    assert shown[0] == gui.text("ui_next_try", time="0:30") and gui.text("ui_next_try", time="0:01") in shown
+    assert shown[-1] == gui.text("ui_working")
+
+
+def open_link(window, monkeypatch, host, asked, agree=True):
+    """Fill in the dialog for the login and press its button."""
+    monkeypatch.setattr(window, "_ask", lambda key, *a, **k: asked.append((key, k)) or agree)
+    window.open_setup()
+    box = dialog(window)
+    fields = [c for c in walk(box) if isinstance(c, tk.Entry)]
+    fields[0].delete(0, "end")
+    fields[0].insert(0, host)
+    next(f for f in fields if f["show"]).insert(0, PASSWORD)
+    press(box, "ui_setup")
+    window.settle()
+
+
+def test_an_unusual_router_address_is_confirmed_first(fake, window, monkeypatch):
+    asked = []
+    open_link(window, monkeypatch, fake.host, asked, agree=False)
+    assert [key for key, _ in asked] == ["ask_host"] and asked[0][1]["host"] == fake.host
+    assert fake.log == [] and not credentials.exist()
+    open_link(window, monkeypatch, fake.host, asked)
+    assert credentials.load().host == fake.host
+
+
+def test_the_gateway_is_offered_when_the_usual_address_is_silent(fake, window, monkeypatch):
+    asked = []
+    monkeypatch.setattr(routers.HuaweiHG630, "default_host", "127.0.0.1:9")
+    monkeypatch.setattr(network, "gateway", lambda: fake.host)
+    open_link(window, monkeypatch, "127.0.0.1:9", asked, agree=False)
+    assert [key for key, _ in asked] == ["ask_gateway"] and fake.log == []
+    asked.clear()
+    open_link(window, monkeypatch, "127.0.0.1:9", asked)
+    assert credentials.load().host == fake.host and len(asked) == 1
+
+
+def test_a_wrong_password_never_leads_to_another_address(fake, window, monkeypatch):
+    asked = []
+    monkeypatch.setattr(routers.HuaweiHG630, "default_host", fake.host)
+    monkeypatch.setattr(network, "gateway", lambda: "192.168.8.1")
+    monkeypatch.setattr(sys.modules[__name__], "PASSWORD", "wrong")
+    open_link(window, monkeypatch, fake.host, asked)
+    assert asked == [] and fake.failures == 1
+
+
+@pytest.mark.parametrize("language", i18n.languages())
+def test_a_report_holds_nothing_private(fake, linked, window, monkeypatch, language):
+    opened = []
+    monkeypatch.setattr(gui.webbrowser, "open", opened.append)
+    window.speak(language)
+    window.settle()
+    fake.next_ips = [NEW]
+    window.change()
+    window.settle()
+    window.write(f"mac 00:00:5E:00:53:07 {PASSWORD}")
+    window.report_problem()
+    box = dialog(window)
+    shown = next(c for c in walk(box) if isinstance(c, tk.Text)).get("1.0", "end")
+    press(box, "ui_copy_text")
+    copied = window.root.clipboard_get()
+    press(box, "ui_open_github")
+    assert opened[0].startswith("https://github.com/wewe00220033/we-ip-changer/issues/new?title=")
+    for private in (NEW, "5.6.7.8", PASSWORD, "00:00:5E"):
+        assert private not in shown + copied and private not in urllib.parse.unquote(opened[0])
+    assert __version__ in copied and "[IP-1]" in copied and "[IP-2]" in copied
+
+
+def test_the_history_by_period_and_as_a_file(window, monkeypatch, tmp_path):
+    old = {"time": "2020-01-01 10:00:00", "event": history.CHANGED, "before": "5.6.7.1", "after": NEW}
+    history.add(history.UNCHANGED, "5.6.7.9", "5.6.7.9", 1000, tries=("same", "cgnat"))
+    file = history._path()
+    file.write_text(json.dumps(old) + "\n" + file.read_text())
+    window.show_history()
+    box = dialog(window)
+    lines = next(c for c in walk(box) if isinstance(c, tk.Text))
+    assert "5.6.7.1" in lines.get("1.0", "end") and "5.6.7.9" in lines.get("1.0", "end")
+    menu = next(c for c in walk(box) if isinstance(c, tk.OptionMenu))["menu"]
+    window.root.nametowidget(menu).invoke(gui.PERIODS.index(7))
+    shown = lines.get("1.0", "end")
+    assert "5.6.7.1" not in shown and "5.6.7.9" in shown
+    assert i18n.text("try_cgnat") in shown and "2" in shown
+    target = tmp_path / "out.csv"
+    monkeypatch.setattr(gui.filedialog, "asksaveasfilename", lambda **k: "")
+    press(box, "ui_save_csv")
+    assert not target.exists() and box.winfo_exists()
+    monkeypatch.setattr(gui.filedialog, "asksaveasfilename", lambda **k: str(target))
+    press(box, "ui_save_csv")
+    rows = list(csv.reader(io.StringIO(target.read_text(encoding="utf-8-sig"))))
+    assert rows[0] == list(history.CSV_COLUMNS) and len(rows) == 2
+    assert rows[1][2:] == ["5.6.7.9", "5.6.7.9", "2", "cgnat", "same cgnat"]
+
+
+def test_new_devices_are_counted_on_the_button(linked, window):
+    household.meet(["AA", "BB"])
+    window._show_idle()
+    assert window.buttons["ui_devices"]["text"] == gui.text("ui_devices")
+    household.meet(["AA", "BB", "CC"])
+    window._show_idle()
+    assert window.buttons["ui_devices"]["text"] == gui.text("ui_devices_new", count=1)
+
+
+def test_a_long_arabic_line_is_divided_before_tk_does_it(window):
+    long = " ".join(f"كلمة{n}" for n in range(60))
+    window.write(long)
+    drawn = window.log.get("1.0", "end").splitlines()
+    pieces = [line for line in drawn if "كلمة" in line]
+    assert len(pieces) > 1 and all(len(p) <= gui.LINE_CHARACTERS for p in pieces)
+    assert all(p[0] == gui.RTL_START and p[-1] == gui.RTL_END for p in pieces)
+    assert " ".join(p.strip(gui.RTL_START + gui.RTL_END) for p in pieces).endswith(long)
+    assert long in window._steps()[-1], "copied in one piece"

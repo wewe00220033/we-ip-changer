@@ -19,8 +19,7 @@ def _setting(default, group, **rules):
 @dataclass(frozen=True)
 class Settings:
     method: str = _setting("ppp_reset", "change", options=lambda: tuple(METHODS))
-    attempts: int = _setting(3, "change", low=1, high=10)
-    attempt_pause: int = _setting(10, "change", low=0, high=600)
+    attempts: int = _setting(4, "change", low=1, high=10)
     offline_seconds: int = _setting(10, "change", low=0, high=300)
     ask_change: bool = _setting(True, "change")
 
@@ -57,6 +56,7 @@ class Settings:
     terminal_language: str = _setting("en", "interface", options=languages)
     update_check: bool = _setting(True, "interface")
     history_limit: int = _setting(1000, "interface", low=10, high=100000)
+    history_days: int = _setting(0, "interface", low=0, high=3650)
 
 
 FIELDS = {f.name: f for f in fields(Settings)}

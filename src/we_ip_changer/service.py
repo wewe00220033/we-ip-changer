@@ -7,14 +7,18 @@ import contextlib
 from dataclasses import asdict, dataclass
 
 from we_ip_changer import (
-    config, credentials, history, locks, network, publicip, routers, vault,
+    config, credentials, history, household, locks, network, publicip, routers, vault,
 )  # fmt: skip
-from we_ip_changer.errors import AppError, LoginRefused, NoReply, SessionExpired
+from we_ip_changer.errors import AppError, Cancelled, LoginRefused, NoReply, SessionExpired
 from we_ip_changer.pace import Pace
 from we_ip_changer.reconnect import METHODS
 from we_ip_changer.wan import pick
 
 MAX_RELOGINS = 2
+# Seconds of quiet after an attempt that did not change the address, longer each time: WE often
+# keeps an address for the same line for a while. The last one repeats.
+PAUSES = (30, 60, 180)
+REBOOT_DROP, REBOOT_BACK = 60, 420
 
 
 @dataclass(frozen=True)
@@ -24,9 +28,45 @@ class Outcome:
     after: str | None
     attempts: int
     reason: str  # a text key: why it did or did not work
+    tries: tuple = ()  # one word for each attempt, as in the history
 
     def to_dict(self):
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class Health:
+    """What can be told without a login, in one sentence."""
+
+    host: str
+    router: bool
+    public: publicip.PublicIP
+    gateway: str | None  # where the system sees a router, when `host` is somewhere else
+    cut: bool = False  # this computer's internet was cut on purpose
+
+    @property
+    def key(self):
+        if self.public.warp:
+            return "warp_on"
+        if self.public.online:
+            if not self.router:
+                return "health_no_router"
+            return "health_good" if self.public.ip else "health_unsure"
+        if self.cut:
+            return "health_cut"
+        return "health_no_internet" if self.router else "health_nothing"
+
+    @property
+    def good(self):
+        return self.key == "health_good"
+
+    @property
+    def params(self):
+        return {"ip": self.public.ip, "host": self.host}
+
+    def to_dict(self):
+        return {"router": self.router, "internet": self.public.online, "public_ip": self.public.ip,
+                "warp": self.public.warp, "result": self.key}  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -101,11 +141,14 @@ class Session:
 
 
 class Service:
-    """`emit(key, **params)` receives progress, as text keys that any interface can show."""
+    """`emit(key, **params)` receives progress, as text keys that any interface can show.
+    `countdown(seconds)` is called every second while the next attempt waits, and with 0 in the
+    end. It may raise `Cancelled`."""
 
     def __init__(self, emit=lambda key, **params: None, pace=None):
         self.emit = emit
         self.pace = pace or Pace()
+        self.countdown = lambda seconds: None
 
     # --- reading -------------------------------------------------------------------
 
@@ -120,11 +163,30 @@ class Service:
         with locks.hold(locks.ROUTER), Session(router, login, self.emit) as session:
             yield session
 
-    def status(self):
+    def status(self, public=None):
         settings = config.load()
         with self.session(settings) as session:
             connections = session.do(lambda r: r.connections())
-        return Status(connections, self.public_ip(settings))
+        return Status(connections, public or self.public_ip(settings))
+
+    def health(self):
+        """Does the router answer, does the internet work, and what is the address? Without a
+        login, so it can be asked as often as somebody likes."""
+        settings, model, saved = config.load(), routers.get(routers.DEFAULT), None
+        with contextlib.suppress(AppError):
+            saved = credentials.load()
+        host = saved.host if saved else routers.address(model)
+        router = routers.get(saved.model if saved else routers.DEFAULT)(
+            host, saved.fingerprint if saved else None, settings.request_timeout
+        )
+        try:
+            router.probe()
+            answers = True
+        except NoReply:
+            answers = False
+        gateway = None if answers else network.gateway()
+        return Health(host, answers, self.public_ip(settings),
+                      gateway if gateway != host else None, bool(household.cuts().own_since))  # fmt: skip
 
     # --- setup ---------------------------------------------------------------------
 
@@ -146,48 +208,75 @@ class Service:
     # --- changing ------------------------------------------------------------------
 
     def change(self, wan=None, attempts=None, approve=lambda connection: True):
-        """Dial until the public IP is proven to be different. None when not approved."""
+        """Dial until the public IP is proven to be different. None when not approved.
+
+        Only an address that did not change is tried again. A refused login ends everything at
+        once, because three wrong passwords lock the router."""
         settings = config.load()
-        attempts = attempts or settings.attempts
+        total = attempts or settings.attempts
         credentials.load()  # a missing setup should be reported first, not after the checks
         self.emit("checking_ip")
         before = self._confirmed_ip(settings, 0)
         if not before:
             raise AppError("ip_unknown_before")
         self.emit("ip_now", ip=before)
-        with self.session(settings) as session:
-            target = pick(session.do(lambda r: r.connections()), wan)
-            self.emit("target", name=target.name, ip=target.ipv4)
-            if not approve(target):
-                return None
-            outcome = self._change(session, settings, target, before, attempts)
-        event = history.CHANGED if outcome.changed else history.UNCHANGED
-        history.add(event, before, outcome.after, settings.history_limit)
+        tries, outcome = [], None
+        try:
+            for number in range(1, total + 1):
+                if tries:
+                    try:
+                        self._cool_down(number, total)
+                    except Cancelled:
+                        break  # the attempts so far still have a result
+                # Logged out during the pause, so that the router's own page stays free.
+                with self.session(settings) as session:
+                    target = pick(session.do(lambda r: r.connections()), wan)
+                    if not tries:
+                        self.emit("target", name=target.name, ip=target.ipv4)
+                        if not approve(target):
+                            return None
+                    self.emit("attempt", number=number, total=total)
+                    outcome = self._attempt(session, settings, target, before, tries)
+                if outcome.changed:
+                    break
+        finally:
+            if tries:
+                event = history.CHANGED if tries[-1] == "changed" else history.UNCHANGED
+                after = outcome.after if outcome and tries[-1] != "failed" else None
+                history.add(event, before, after, settings.history_limit, settings.history_days, tries)
         return outcome
 
-    def _change(self, session, settings, target, before, attempts):
-        now, after = target, None
-        for attempt in range(1, attempts + 1):
-            self.emit("attempt", number=attempt, total=attempts)
-            now = self.redial(session, settings, now)
-            self.emit("checking_ip")
-            after = self._confirmed_ip(settings, settings.confirm_timeout)
-            if after and after != before:
-                return Outcome(True, before, after, attempt, "result_changed")
-            self.emit("ip_same" if after else "ip_unconfirmed", ip=after)
-            if attempt < attempts:
-                self.pace.sleep(settings.attempt_pause)
+    def _cool_down(self, number, total):
+        seconds = PAUSES[min(number - 2, len(PAUSES) - 1)]
+        self.emit("cooling_down", seconds=seconds, number=number, total=total)
+        try:
+            for left in range(seconds, 0, -1):
+                self.countdown(left)
+                self.pace.sleep(1)
+        finally:
+            with contextlib.suppress(Cancelled):
+                self.countdown(0)
+
+    def _attempt(self, session, settings, target, before, tries):
+        """One reconnect, judged by the public address and not by what the router says."""
+        self.pace.sleep(0)  # a Stop from before this point leaves the internet alone
+        tries.append("failed")  # until the address is known
+        now = self.redial(session, settings, target)
+        self.emit("checking_ip")
+        after = self._confirmed_ip(settings, settings.confirm_timeout)
         if not after:
-            reason = "result_unconfirmed"
-        elif now.kind == "cgnat" and now.ipv4 != target.ipv4:
-            reason = "result_cgnat"
+            result = "unconfirmed"
+        elif after != before:
+            result = "changed"
         else:
-            reason = "result_same"
-        return Outcome(False, before, after, attempts, reason)
+            result = "cgnat" if now.kind == "cgnat" and now.ipv4 != target.ipv4 else "same"
+        tries[-1] = result
+        if result != "changed":
+            self.emit("ip_same" if after else "ip_unconfirmed", ip=after)
+        return Outcome(result == "changed", before, after, len(tries), "result_" + result, tuple(tries))
 
     def redial(self, session, settings, connection):
         """One reconnect with the chosen method. Returns the connection once it is back."""
-        self.pace.sleep(0)  # a Stop from before this point leaves the internet alone
         METHODS[settings.method](session, connection.id, settings, self.emit, self.pace)
         dropped = self.wait(
             session, connection.id, settings.drop_timeout, 1,
@@ -196,8 +285,18 @@ class Service:
         self.emit("dropped" if dropped else "drop_not_seen")
         back = self.wait(session, connection.id, settings.reconnect_timeout, 2, lambda c: c.online)
         if not back:
-            raise AppError("did_not_come_back", seconds=settings.reconnect_timeout)
+            back = self._bring_back(session, settings, connection)
         self.emit("back_online", ip=back.ipv4)
+        return back
+
+    def _bring_back(self, session, settings, connection):
+        """The line stayed down after our command, so undo it: send Connect once ourselves."""
+        self.emit("bringing_back")
+        with contextlib.suppress(NoReply):
+            session.do(lambda r: r.connect(connection.id))
+        back = self.wait(session, connection.id, settings.reconnect_timeout, 2, lambda c: c.online)
+        if not back:
+            raise AppError("did_not_come_back", seconds=2 * settings.reconnect_timeout)
         return back
 
     def wait(self, session, wan_id, seconds, every, done):
@@ -231,13 +330,38 @@ class Service:
             if not target.link_up:
                 raise AppError("line_down")
             back = self.redial(session, settings, target)
-        history.add(history.HEALED, None, None, settings.history_limit)
+        history.add(history.HEALED, None, None, settings.history_limit, settings.history_days)
         return back
 
     def reboot(self):
-        with self.session(config.load()) as session:
+        """Restart the router, and wait until it answers again."""
+        settings = config.load()
+        login = credentials.load()
+        with self.session(settings) as session:
             try:
                 session.do(lambda r: r.reboot())
             except NoReply:
                 pass  # it often restarts before answering
         self.emit("rebooting")
+        router = routers.get(login.model)(login.host, login.fingerprint, settings.request_timeout)
+        if not self._answers(router, REBOOT_DROP, False):
+            return self.emit("reboot_unseen")
+        if not self._answers(router, REBOOT_BACK, True):
+            raise AppError("reboot_not_back", minutes=REBOOT_BACK // 60)
+        return self.emit("reboot_done")
+
+    def _answers(self, router, seconds, wanted):
+        """Wait until the login page opens, or no longer does. Nothing is sent to it."""
+        deadline = self.pace.now() + seconds
+        while self.pace.now() < deadline:
+            self.pace.sleep(3)
+            try:
+                router.probe()
+                now = True
+            except NoReply:
+                now = False
+            except AppError:
+                continue  # half started
+            if now == wanted:
+                return True
+        return False

@@ -66,6 +66,7 @@ class Book:
     protected: tuple = ()
     known: tuple = ()  # every address ever seen
     hidden: tuple = ()  # taken off the list, until the device comes back
+    fresh: tuple = ()  # seen for the first time, and the user has not said "I know them" yet
 
 
 def book():
@@ -73,8 +74,8 @@ def book():
     path = _devices_file()
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
-        # Versions before 0.7.0 did not write the last one.
-        lists = saved["protected"], saved["known"], saved.get("hidden", ())
+        # Older versions did not write the last ones.
+        lists = saved["protected"], saved["known"], saved.get("hidden", ()), saved.get("fresh", ())
         return Book(dict(saved["names"]), *map(tuple, lists))
     except FileNotFoundError:
         return Book({})
@@ -93,7 +94,8 @@ def rename(keys, name):
     if name := " ".join(name.split()):
         names |= dict.fromkeys(keys, name)
     hidden = tuple(k for k in old.hidden if k not in keys) if name else old.hidden
-    _save(replace(old, names=names, hidden=hidden))
+    fresh = tuple(k for k in old.fresh if k not in keys)
+    _save(replace(old, names=names, hidden=hidden, fresh=fresh))
 
 
 def protect(keys, on):
@@ -106,18 +108,36 @@ def forget(keys):
     """Take devices off the list, with their names and protection. A device that comes back
     counts as a new one."""
     old, keys = book(), frozenset(keys)
-    left = [tuple(k for k in group if k not in keys) for group in (old.protected, old.known, old.hidden)]
-    _save(Book({k: v for k, v in old.names.items() if k not in keys}, left[0], left[1], (*left[2], *sorted(keys))))
+    groups = old.protected, old.known, old.hidden, old.fresh
+    protected, known, hidden, fresh = (tuple(k for k in group if k not in keys) for group in groups)
+    names = {k: v for k, v in old.names.items() if k not in keys}
+    _save(Book(names, protected, known, (*hidden, *sorted(keys)), fresh))
 
 
 def meet(keys, online=()):
-    """Remember these devices. Returns the new ones, except the first time, when all are."""
+    """Remember these devices, compared with the list from last time. Returns those that nobody
+    has seen before, which stay marked until `greet`. The first time all are, so none counts."""
     old = book()
     hidden = tuple(k for k in old.hidden if k not in online)
     new = [k for k in keys if k not in old.known and k not in hidden]
+    fresh = [k for k in new if old.known and k not in old.names]
     if new or hidden != old.hidden:
-        _save(replace(old, known=(*old.known, *new), hidden=hidden))
-    return frozenset(new) if old.known else frozenset()
+        _save(replace(old, known=(*old.known, *new), hidden=hidden, fresh=(*old.fresh, *fresh)))
+    return frozenset(fresh)
+
+
+def greet():
+    """The user has seen the new devices."""
+    if (old := book()).fresh:
+        _save(replace(old, fresh=()))
+
+
+def strangers():
+    """How many new devices wait for the user. Never a reason to fail."""
+    try:
+        return len(book().fresh)
+    except (AppError, OSError):
+        return 0
 
 
 @dataclass(frozen=True)

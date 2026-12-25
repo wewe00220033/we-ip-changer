@@ -10,11 +10,12 @@ import time
 import tkinter as tk
 import tkinter.font as tkfont
 import webbrowser
-from tkinter import messagebox, ttk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
 
 from we_ip_changer import (
-    __version__, autostart, config, credentials, doctor, editing, history, household, paths, phone, qr,
-    routers, shortcuts, updates, vault, watcher,
+    __version__, autostart, config, credentials, doctor, editing, history, household, network, paths, phone,
+    privacy, problem, qr, routers, shortcuts, updates, vault, watcher,
 )  # fmt: skip
 from we_ip_changer.control import Control
 from we_ip_changer.errors import AppError, Cancelled
@@ -35,6 +36,8 @@ SMALL, BODY, VALUE, TITLE, BIG = 12, 13, 14, 20, 24  # points, at 100% text size
 TEXT_STEP = 10  # per cent
 ZOOM_PAUSE_MS = 60  # quick steps of the wheel are drawn once
 NOTICE_MS = 2500
+HOLD_MS, HOLD_STEPS = 1500, 30  # how long the button of a dangerous action must be held
+PERIODS = 0, 1, 7, 30  # days of history to show; 0 is everything
 HELD = 0x100  # Tk's sign that the left mouse button is down
 EMPTY = "—"
 IP_WIDTH = 14  # characters; enough room for 255.255.255.255
@@ -212,9 +215,10 @@ class Window:
         self._show_update()
         self.buttons["ui_doctor"] = self._button(pairs[1], text("ui_doctor"), "plain", self.self_check)
         self.buttons["ui_doctor"].pack(fill="x", pady=(0, self.px(6)))
+        self._button(pairs[1], text("ui_problem"), "plain", self.report_problem).pack(fill="x")
         self.shortcut = self._button(pairs[1], text("ui_shortcut"), "plain", self.make_shortcut)
         if shortcuts.supported() and not shortcuts.exist():
-            self.shortcut.pack(fill="x")
+            self.shortcut.pack(fill="x", pady=(self.px(6), 0))
         guard = tk.Frame(extras, bg=COLORS["back"])
         guard.pack(side=self.start)
         if self._autostart_state() != autostart.UNSUPPORTED:
@@ -378,9 +382,23 @@ class Window:
 
     def _draw_line(self, lines, line, color, side):
         lines.configure(state="normal")
-        lines.insert("end", line + "\n", f"{color}_{side}")
+        for piece in self._pieces(lines, line) if line.startswith(RTL_START) else [line]:
+            lines.insert("end", piece + "\n", f"{color}_{side}")
         lines.configure(state="disabled")
         lines.see("end")
+
+    def _pieces(self, lines, line):
+        """A long Arabic line in parts that each fit, because Tk mixes up the words of one that
+        it has to divide itself."""
+        width = max(lines.winfo_width(), lines.winfo_reqwidth()) - 2 * self.px(12) - self.px(6)
+        measure, parts = tkfont.Font(self.root, self.font(BODY)).measure, [""]
+        for word in line.strip(RTL_START + RTL_END).split(" "):
+            longer = f"{parts[-1]} {word}" if parts[-1] else word
+            if parts[-1].strip() and (len(longer) > LINE_CHARACTERS - 5 or measure(longer) > width):
+                parts.append(word)
+            else:
+                parts[-1] = longer
+        return [directed(part) for part in parts]
 
     def _emit(self, key, **params):
         self.inbox.put(("log", plain_text(key, **params), "text"))
@@ -416,6 +434,7 @@ class Window:
         gc.collect()  # variables of closed dialogs must be freed here, not in the worker
         self.cancel = threading.Event()
         service = Service(self._emit, Pace(self.cancel))
+        service.countdown = lambda seconds: self.inbox.put((self._count_down, seconds))
         self.started = time.monotonic()
 
         def work():
@@ -445,6 +464,12 @@ class Window:
         if failed:
             failed(problem)
 
+    def _count_down(self, seconds):
+        """The internet works during this pause; the button Stop ends it."""
+        left = text("ui_next_try", time=f"{seconds // 60}:{seconds % 60:02}")
+        self.result.configure(text=left if seconds else text("ui_working"),
+                              fg=COLORS["warn" if seconds else "title"])  # fmt: skip
+
     def _show_busy(self, cancellable):
         for key in self.buttons:
             self._enable(key, key == "ui_stop" and cancellable, "stop")
@@ -454,7 +479,7 @@ class Window:
         if self.worker:
             return self._show_busy(True)
         linked = credentials.exist()
-        needs_router = ("ui_change", "ui_check", "ui_devices", "ui_reboot")
+        needs_router = ("ui_change", "ui_devices", "ui_reboot")
         cut = linked and household.cuts().own_since  # the first thing to know: it was no accident
         opened = linked and household.wifi_open()
         # The only coloured one.
@@ -462,6 +487,9 @@ class Window:
         for key in self.buttons:
             on = key != "ui_stop" and (linked or key not in needs_router)
             self._enable(key, on, "main" if key == next_step else "plain")
+        strangers = household.strangers() if linked else 0
+        label = text("ui_devices_new", count=strangers) if strangers else text("ui_devices")
+        self.buttons["ui_devices"].configure(text=label)
         state = ("ui_ready", "text") if linked else ("ui_not_linked", "warn")
         if cut or opened:
             state = "ui_line_cut" if cut else "ui_wifi_is_open", "warn"
@@ -510,20 +538,28 @@ class Window:
 
     # --- actions -------------------------------------------------------------------
 
-    def _show_public(self, found):
+    def _show_public(self, found, quiet=False):
         self._show_ip(self.ip, found.ip or EMPTY)
         online = found.online
         self.online.configure(text=text("ui_online" if online else "ui_offline"),
                               fg=COLORS["good" if online else "bad"])  # fmt: skip
-        if found.warp:
+        if found.warp and not quiet:
             self.write(text("warp_on"), "warn")
 
     def refresh_ip(self):
         self.run(lambda service: service.public_ip(self.settings), self._show_public, quiet=True)
 
     def check(self):
+        """One sentence first. The details need a login, so only a linked router has them."""
+        def look(service):
+            health = service.health()
+            self.inbox.put((self._show_health, health))
+            linked = credentials.exist() and health.router
+            return service.status(health.public) if linked and not health.public.warp else None
+
         def done(status):
-            self._show_public(status.public)
+            if not status:
+                return
             for c in status.shown:
                 active = c is status.active
                 line = text("active_connection" if active else "target", name=c.name, ip=c.ipv4 or c.status)
@@ -533,7 +569,13 @@ class Window:
             if status.active:
                 self.write(text(f"kind_{status.active.kind}"))
 
-        self.run(lambda service: service.status(), done)
+        self.run(look, done)
+
+    def _show_health(self, health):
+        self._show_public(health.public, quiet=True)
+        self.write(plain_text(health.key, **health.params), "good" if health.good else "warn")
+        if health.gateway:
+            self.write(plain_text("gateway_elsewhere", gateway=health.gateway), "warn")
 
     def change(self):
         if not self._load_settings().ask_change or self._ask("ask_change", text("ui_change")):
@@ -564,7 +606,7 @@ class Window:
             self.run(lambda service: Control(service).catch_up(), lambda _: self.refresh_ip(), quiet=True)
 
     def reboot(self):
-        if self._ask("ask_reboot", text("ui_reboot"), "stop"):
+        if self._ask("ask_reboot", text("ui_reboot"), "stop", hold=True):
             self.run(lambda service: service.reboot(), lambda _: None)
 
     def self_check(self):
@@ -679,9 +721,10 @@ class Window:
         if not self.worker:
             self.refresh_ip()
 
-    def _ask(self, key, yes, color="main", **params):
+    def _ask(self, key, yes, color="main", hold=False, **params):
         """Wait for an answer. A red button deletes something or cuts the internet for minutes.
-        Enter, Escape and closing the question all mean no."""
+        Enter, Escape and closing the question all mean no. With `hold` the button must be held:
+        for the whole home at once, and for what cannot be undone."""
         box, question = self._dialog("app_title", "text")
         question.say(plain_text(key, **params))
         question.grid(row=0, column=0, columnspan=2, sticky=self.anchor, padx=self.px(6))
@@ -691,11 +734,53 @@ class Window:
             answer.append(True)
             box.destroy()
 
-        no = self._dialog_buttons(box, 1, agree, yes, color, "ui_cancel")
+        if hold:
+            note = self._paragraph(box, 460)
+            note.say(plain_text("ui_hold_note"))
+            note.grid(row=1, column=0, columnspan=2, sticky=self.anchor, padx=self.px(6), pady=(self.px(8), 0))
+        no = self._dialog_buttons(box, 2, agree, yes, color, "ui_cancel")
+        if hold:
+            self._must_hold(box.act, agree)
         self._place(box)
         no.focus_set()
         self.root.wait_window(box)
         return bool(answer)
+
+    def _must_hold(self, button, action):
+        """`action` runs only after the button was held for a while; its colour shows how long."""
+        plain, full = COLORS["plain"], COLORS["stop"]
+        state = {"timer": None, "steps": 0}
+
+        def color(share):
+            parts = [(int(plain[i:i + 2], 16), int(full[i:i + 2], 16)) for i in (1, 3, 5)]
+            return "#" + "".join(f"{round(a + (b - a) * share):02x}" for a, b in parts)
+
+        def release(_=None):
+            if state["timer"]:
+                button.after_cancel(state["timer"])
+            state.update(timer=None, steps=0)
+            if button.winfo_exists():
+                button.configure(bg=full)
+
+        def step():
+            state["steps"] += 1
+            if state["steps"] > HOLD_STEPS:
+                state["timer"] = None
+                return action()
+            button.configure(bg=color(state["steps"] / HOLD_STEPS), activebackground=color(state["steps"] / HOLD_STEPS))
+            state["timer"] = button.after(HOLD_MS // HOLD_STEPS, step)
+            return None
+
+        def press(_=None):
+            if not state["timer"]:  # a held key repeats itself
+                step()
+
+        button.configure(command=lambda: None)
+        button.unbind("<Return>")
+        for event in ("<ButtonPress-1>", "<KeyPress-space>", "<KeyPress-Return>"):
+            button.bind(event, press)
+        for event in ("<ButtonRelease-1>", "<Leave>", "<KeyRelease-space>", "<KeyRelease-Return>", "<FocusOut>"):
+            button.bind(event, release, add=True)
 
     def _copy(self, value, notice):
         """Copy, and say so for a moment in the label `notice`."""
@@ -781,40 +866,77 @@ class Window:
         """The button that acts, and the one that only closes, which is returned."""
         line = tk.Frame(box, bg=COLORS["card"])
         line.grid(row=row, column=0, columnspan=2, pady=(self.px(12), 0))
-        act = self._button(line, label or text("ui_save"), color, save)
+        act = box.act = self._button(line, label or text("ui_save"), color, save)
         leave = self._button(line, text(close), "plain", box.destroy)
         for button in (act, leave):
             button.pack(side=self.start, padx=self.px(4))
         return leave
 
     def show_history(self):
-        """Every event, newest last, to read, copy or clear."""
-        box, problem = self._dialog("ui_history")
-        lines = self._lines(box, COLORS["back"], width=64, height=14)
+        """Every event, newest last, to read, copy, save or clear."""
+        box, problem_line = self._dialog("ui_history")
+        top = tk.Frame(box, bg=COLORS["card"])
+        top.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, self.px(8)))
+        self._label(top, text("ui_period"), SMALL, "dim").pack(side=self.start, padx=self._after(8))
+        names = {text(f"period_{days}"): days for days in PERIODS}
+        chosen = tk.StringVar(box, next(iter(names)))
+        self._menu(top, chosen, names, lambda _: show()).pack(side=self.start)
+        totals = self._label(top, "", SMALL, "dim")
+        totals.pack(side=self.start, padx=self._before(16))
+        lines = self._lines(box, COLORS["back"], width=76, height=14)
         bar = ttk.Scrollbar(box, command=lines.yview)
         lines.configure(yscrollcommand=bar.set)
         words, side = (1, 0) if is_rtl() else (0, 1)
-        lines.grid(row=0, column=words, sticky="nsew")
-        bar.grid(row=0, column=side, sticky="ns")
+        lines.grid(row=1, column=words, sticky="nsew")
+        bar.grid(row=1, column=side, sticky="ns")
         box.columnconfigure(words, weight=1)
-        events = [
-            plain_text("history_line", time=e["time"], event=plain_text("event_" + e["event"]),
-                       before=e["before"] or "-", after=e["after"] or "-")
-            for e in history.read()
-        ]  # fmt: skip
-        for event in events or [plain_text("history_empty")]:
-            self._draw_line(lines, directed(event), "text" if events else "dim", self.start)
+        everything = history.read()
         row = tk.Frame(box, bg=COLORS["card"])
-        row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(self.px(12), 0))
+        row.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(self.px(12), 0))
         copied = self._label(row, "", SMALL, "good")
 
+        def period():
+            return history.recent(names[chosen.get()])
+
+        def written(events):
+            for e in events:
+                line = plain_text("history_line", time=e["time"], event=plain_text("event_" + e["event"]),
+                                  before=e["before"] or "-", after=e["after"] or "-")  # fmt: skip
+                yield f"{line}  ({history.explain(e)})" if history.tries(e) else line
+
+        def show():
+            events = period()
+            lines.configure(state="normal")
+            lines.delete("1.0", "end")
+            empty = plain_text("history_empty_period" if everything else "history_empty")
+            for line in list(written(events)) or [empty]:
+                self._draw_line(lines, directed(line), "text" if events else "dim", self.start)
+            found = history.totals(events)
+            totals.configure(text=text("history_totals", **found) if found["tried"] else "")
+            for button in (copy, save):
+                button.configure(state="normal" if events else "disabled")
+
         def steps():
-            shown = "\n".join(line.strip(RTL_START + RTL_END) for line, *_ in self.log_lines)
-            self._copy(f"{plain_text('app_title')} {__version__}\n{shown}", copied)
+            self._copy(privacy.clean(f"{plain_text('app_title')} {__version__}\n" + "\n".join(self._steps())), copied)
+
+        def to_file():
+            path = filedialog.asksaveasfilename(
+                parent=box, title=plain_text("ui_save_csv"), defaultextension=".csv",
+                initialfile="we-ip-history.csv", filetypes=[("CSV", "*.csv")],
+            )  # fmt: skip
+            if not path:
+                return
+            events = period()
+            try:
+                history.save_csv(Path(path), events, lambda event: plain_text("event_" + event))
+            except OSError as e:
+                return problem_line.say(e)
+            self.write(plain_text("history_saved", count=len(events), path=path), "good")
+            box.destroy()
 
         def clear():
             box.destroy()  # only one dialog can be the active one
-            if self._ask("ask_clear_history", text("ui_clear_history"), "stop"):
+            if self._ask("ask_clear_history", text("ui_clear_history"), "stop", hold=True):
                 try:
                     history.clear()
                     self.write(plain_text("history_cleared"), "good")
@@ -822,14 +944,42 @@ class Window:
                     self.write(e, "bad")
 
         copy = self._button(row, text("ui_copy_history"), "plain",
-                            lambda: self._copy("\n".join(events), copied))  # fmt: skip
+                            lambda: self._copy(privacy.clean("\n".join(written(period()))), copied))  # fmt: skip
+        save = self._button(row, text("ui_save_csv"), "plain", to_file)
         wipe = self._button(row, text("ui_clear_history"), "plain", clear)
-        for button in (copy, wipe):
-            button.configure(state="normal" if events else "disabled")
-        for button in (copy, self._button(row, text("ui_copy_steps"), "plain", steps), wipe):
+        wipe.configure(state="normal" if everything else "disabled")
+        for button in (copy, save, self._button(row, text("ui_copy_steps"), "plain", steps), wipe):
             button.pack(side=self.start, padx=self._after(8))
         self._button(row, text("ui_close"), "plain", box.destroy).pack(side=self.end)
+        problem_line.grid(row=3, column=0, columnspan=2, sticky=self.anchor)
         copied.pack(side=self.start)
+        show()
+        self._place(box)
+
+    def _steps(self):
+        return [line.strip(RTL_START + RTL_END) for line, *_ in self.log_lines]
+
+    def report_problem(self):
+        """Shows what would be written on GitHub, and opens the page. The user sends it there."""
+        body = problem.report(self._steps(), self._model(self._saved_login()).title)
+        box, _ = self._dialog("ui_problem")
+        note = self._paragraph(box, 640, "text")
+        note.say(plain_text("problem_note"))
+        note.pack(anchor=self.anchor)
+        shown = self._lines(box, COLORS["back"], width=72, height=12)
+        shown.pack(fill="both", expand=True, pady=(self.px(10), 0))
+        for line in body.splitlines():
+            self._draw_line(shown, directed(line), "text", self.start)
+        shown.see("1.0")
+        row = tk.Frame(box, bg=COLORS["card"])
+        row.pack(fill="x", pady=(self.px(12), 0))
+        copied = self._label(row, "", SMALL, "good")
+        visit = self._button(row, text("ui_open_github"), "main", lambda: webbrowser.open(problem.link(body)))
+        copy = self._button(row, text("ui_copy_text"), "plain", lambda: self._copy(body, copied))
+        for button in (visit, copy):
+            button.pack(side=self.start, padx=self._after(8))
+        copied.pack(side=self.start)
+        self._button(row, text("ui_close"), "plain", box.destroy).pack(side=self.end)
         self._place(box)
 
     def open_setup(self):
@@ -877,13 +1027,29 @@ class Window:
             values = host.get().strip(), user.get().strip(), password.get(), model
             if not values[2]:
                 return problem.say(plain_text("password_empty"))
+            usual = models[chosen.get()].default_host
             box.destroy()
-            self.run(lambda service: service.setup(*values), lambda _: self.check())
+            known = usual, saved.host if saved else usual
+            if values[0] not in known and not self._ask("ask_host", text("ui_use_address"), host=values[0], usual=usual):
+                return None
+            return self._link(*values)
 
         password.bind("<Return>", save)
         self._dialog_buttons(box, after + 3, save, text("ui_setup"))
         self._place(box)
         password.focus_set()
+
+    def _link(self, host, *login):
+        """Try the login once. When nothing answers at this address, no password was sent, so the
+        address that the system knows can still be offered."""
+        def failed(e):
+            found = network.gateway()
+            if e.code != "router_unreachable" or not found or found == host:
+                return
+            if self._ask("ask_gateway", text("ui_use_address"), host=host, gateway=found):
+                self._link(found, *login)
+
+        self.run(lambda service: service.setup(host, *login), lambda _: self.check(), failed=failed)
 
     def open_phone(self):
         """The switch, and what to type on the phone. The watcher runs the page."""

@@ -1,8 +1,9 @@
 import pytest
 from fake_router import PASSWORD, USER, real_wans
 
-from we_ip_changer import config, credentials, history, publicip, vault
+from we_ip_changer import config, credentials, history, household, publicip, vault
 from we_ip_changer.errors import AppError, Cancelled
+from we_ip_changer.i18n import text
 from we_ip_changer.service import Service
 
 RESET = ("/api/ntwk/wan", "pppreset")
@@ -205,3 +206,111 @@ def test_heal(fake, service):
     fake.link, fake.down_polls = "Down", 5
     fails("line_down", service.heal)
     assert fake.count(*RESET) == 1
+
+
+# --- the pause between attempts ---
+
+LOGIN = "/api/system/user_login"
+
+
+def test_the_pauses_grow_and_the_history_has_every_attempt(fake, service, pace, emitted):
+    waits, left = [], []
+    service.countdown = left.append
+    service.emit = lambda key, **p: (emitted(key, **p), waits.append(p["seconds"]) if key == "cooling_down" else None)
+    assert service.change(attempts=5).tries == ("same",) * 5
+    assert waits == [30, 60, 180, 180]
+    assert left[:2] == [30, 29] and left.count(0) == 4 and len(left) == sum(waits) + 4
+    assert history.read()[-1]["tries"] == ["same"] * 5
+    assert fake.count(*RESET) == fake.count(LOGIN) == 5, "logged out during each pause"
+
+
+def test_nothing_waits_after_success(fake, service, pace, emitted):
+    fake.next_ips = [NEW]
+    assert service.change().tries == ("changed",)
+    assert "cooling_down" not in emitted.keys and pace.time < 30
+
+
+def test_stopping_a_pause_keeps_the_result(fake, service, pace):
+    def stop(left):
+        assert fake.session is None
+        if left == 20:
+            pace.cancel.set()
+
+    service.countdown = stop
+    outcome = service.change()
+    assert (outcome.changed, outcome.tries) == (False, ("same",))
+    assert fake.count(*RESET) == 1
+    assert history.read()[-1]["event"] == history.UNCHANGED
+
+
+def test_a_refused_password_is_never_tried_again(fake, service, monkeypatch):
+    """Three mistakes lock the router, so the second attempt may not become a third login."""
+    def new_password(left):
+        if left == 1:
+            monkeypatch.setattr("fake_router.PASSWORD", "changed-meanwhile")
+
+    service.countdown = new_password
+    fails("saved_password_wrong", service.change)
+    assert fake.failures == 1 and fake.count(LOGIN) == 2
+    assert not credentials.exist()
+    assert history.read()[-1]["tries"] == ["same"]
+    assert fake.count(*RESET) == 1
+
+
+def test_a_line_that_stays_down_is_connected_once_more(fake, service, emitted):
+    real, sent = fake.wans, []
+
+    def wans():
+        if fake.count(*RESET) and 2 not in fake.triggers:
+            sent.append(1)
+            fake.stay_down = True
+        return real()
+
+    fake.wans, fake.next_ips = wans, [NEW]
+    assert service.change().changed
+    assert fake.triggers == [2] and "bringing_back" in emitted.keys and sent
+
+
+def test_an_attempt_that_broke_is_noted_too(fake, service):
+    real = fake.wans
+    fake.wans = lambda: setattr(fake, "stay_down", bool(fake.count(*RESET))) or real()
+    fails("did_not_come_back", service.change)
+    event = history.read()[-1]
+    assert (event["event"], event["after"], event["tries"]) == (history.UNCHANGED, None, ["failed"])
+
+
+# --- restarting ---
+
+
+def test_a_restart_is_followed_until_the_router_answers(fake, service, emitted, pace):
+    service.reboot()
+    assert emitted.keys[-2:] == ["rebooting", "reboot_done"]
+    fake.sleeps = 0
+    service.reboot()
+    assert emitted.keys[-1] == "reboot_unseen"
+    fake.sleeps = 10**6
+    fails("reboot_not_back", service.reboot)
+    fake.asleep = 0
+
+
+# --- the quick check ---
+
+
+@pytest.mark.parametrize("router, answers, cut, key", [
+    (True, {"a": "41.1.1.1", "b": "41.1.1.1"}, False, "health_good"),
+    (True, {"a": "41.1.1.1", "b": ""}, False, "health_unsure"),
+    (True, {}, False, "health_no_internet"),
+    (True, {}, True, "health_cut"),
+    (False, {"a": "41.1.1.1", "b": "41.1.1.1"}, False, "health_no_router"),
+    (False, {}, False, "health_nothing"),
+])  # fmt: skip
+def test_one_sentence_says_what_is_wrong(fake, service, monkeypatch, pace, router, answers, cut, key):
+    ip = "41.1.1.1" if len(set(answers.values())) == 1 else None
+    monkeypatch.setattr(publicip, "lookup", lambda *a: publicip.PublicIP(ip, False, answers))
+    household.note_own(pace.clock() if cut else None)
+    fake.asleep = 0 if router else 5
+    found = service.health()
+    assert found.key == key and found.good == (key == "health_good")
+    assert text(key, **found.params)
+    assert fake.count(LOGIN) == 0, "the quick check never logs in"
+    fake.asleep = 0

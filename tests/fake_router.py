@@ -82,6 +82,8 @@ class FakeRouter:
         self.stay_down = False
         self.reject_tokens = 0  # answer this many POSTs with a token error
         self.expire_after_reset = False
+        self.sleeps = 2  # how many requests get no answer after a restart
+        self.asleep = 0
         self.drop_reset_reply = False
         self.extra_wans = []
         self.link = "Up"
@@ -231,6 +233,10 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         r = self.router
         r.log.append(("GET", self.path, None))
+        if r.asleep > 0:
+            r.asleep -= 1
+            self.close_connection = True
+            return self.connection.close()
         if self.path in ("/", "/html/advance.html"):
             r.rotate()
             self.send(f'<meta name="csrf_param" content="{r.csrf[0]}"/>\n'
@@ -306,7 +312,9 @@ class _Handler(BaseHTTPRequestHandler):
             if action in r.ignored:
                 return self.send_json({"errcode": 0, **fresh})
             return self.send_json({"errcode": r.change_rule(action, body["data"]), **fresh})
-        elif self.path != "/api/service/reboot.cgi":
+        elif self.path == "/api/service/reboot.cgi":
+            r.session, r.asleep = None, r.sleeps
+        else:
             return self.send("", status=404)
         self.send_json({"errcode": 0, **fresh})
 

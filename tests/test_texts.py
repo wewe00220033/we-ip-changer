@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from we_ip_changer import autostart, cli, config, gui_devices, history, i18n
+from we_ip_changer import autostart, cli, config, gui, gui_devices, history, i18n
 from we_ip_changer.reconnect import METHODS
 from we_ip_changer.routers.huawei_hg630 import LOGIN_ERRORS
 
@@ -36,6 +36,9 @@ def computed_keys():
     yield from (f"{who}_cut_{end}" for who in ("line", "others") for end in ("open", "until"))
     yield from (f"{what}_{end}" for what in ("wifi_open", "ask_wifi_open") for end in ("open", "until"))
     yield from ("column_" + name for name in gui_devices.COLUMNS)
+    yield from (f"period_{days}" for days in gui.PERIODS)
+    yield from (f"try_{result}" for result in history.TRIES)
+    yield from (f"result_{result}" for result in ("changed", "same", "cgnat", "unconfirmed"))
     yield from ("unit_" + unit for unit in gui_devices.UNITS)
     yield from (f"length_{unit}_{number}" for unit, number in gui_devices.PRESETS)
     yield from (f"ask_cut{what}_{end}" for what in ("", "_others", "_these", "_line") for end in ("open", "until"))

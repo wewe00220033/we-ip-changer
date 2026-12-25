@@ -36,6 +36,10 @@ def is_rtl():
     return catalog(_current)["_direction"] == "rtl"
 
 
+def listed(items):
+    return ("، " if is_rtl() else ", ").join(items)
+
+
 def has(key):
     return key in catalog(FALLBACK)
 

@@ -373,7 +373,7 @@ class DailyTest {
     }
 
     @Test fun `asking a server`() {
-        for ((flags, count, good) in listOf(Triple(0x80, 1, true), Triple(0x83, 0, false), Triple(0x80, 0, false), Triple(-1, 0, false))) {
+        for ((flags, count, good) in listOf(Triple(0x80, 1, true), Triple(0x83, 0, false), Triple(0x83, 1, false), Triple(0x80, 0, false), Triple(-1, 0, false))) {
             DatagramSocket(0, InetAddress.getByName("127.0.0.1")).use { server ->
                 val helper = thread {
                     val question = DatagramPacket(ByteArray(512), 512).also(server::receive)

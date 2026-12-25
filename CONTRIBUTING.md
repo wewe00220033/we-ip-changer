@@ -35,6 +35,7 @@ The watcher hosts the page for phones (`phone.py`, `web/phone.html`). `network` 
 - Always log out: the router accepts one admin.
 - Never call a change successful unless several sources agree on a different IP.
 - Never change or delete a router rule whose name does not start with `weip-`.
+- Never change the mode of a Wi-Fi list, and never write one that was not fully understood: the router replaces the whole list at once, and a wrong one locks everybody out.
 - Never cut this computer or a protected device without `sure=True`, and never cut everyone else without knowing which device this computer is.
 - Never use the router's Wi-Fi access list: a mistake there locks everyone out.
 - Never let the page for phones show or ask for the router password, and never answer an address outside the home network.

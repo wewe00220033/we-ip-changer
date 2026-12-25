@@ -10,11 +10,14 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 
 from we_ip_changer import config, history, household, network, reconnect
-from we_ip_changer.devices import DEVICE, HOME, MAX_CUT, Clock, Device, Rule, cut_rule, end_of, mac_key
+from we_ip_changer.devices import (
+    DEVICE, GUEST, HOME, MAX_CUT, Clock, Device, Rule, cut_rule, end_of, mac_key, one_device,
+)  # fmt: skip
 from we_ip_changer.errors import AppError, NoReply
 from we_ip_changer.wan import pick
 
 CHECKS = 3  # how often to look whether the router has taken a rule
+WIFI_CHECKS, WIFI_PAUSE = 12, 5  # the Wi-Fi itself may be gone for a while after its list changed
 STAYS_DOWN_SECONDS = 15  # a router set to "always online" dials again within this time
 
 
@@ -32,6 +35,8 @@ class Row:
     mates: tuple = ()  # all addresses that the user gave this name, its own included
     guarded: bool = False  # one of these is this computer or protected
     looks_like: str | None = None  # the name of another row that may be the same device
+    guest: Rule | None = None  # online only until this ends
+    named: bool = False  # by the user
 
 
 @dataclass(frozen=True)
@@ -41,6 +46,7 @@ class Home:
     offset: timedelta  # this computer's time minus the router's
     line: household.Line | None
     left_out: tuple = ()  # names that a cut of the whole home did not include
+    wifi: tuple = ()  # every `WifiList` that keeps strangers out
 
     @property
     def cut(self):
@@ -50,7 +56,7 @@ class Home:
     @property
     def outside(self):
         """Devices that joined after everyone else was cut."""
-        free = [r for r in self.rows if not (r.cut or r.guarded or r.other_rule)]
+        free = [r for r in self.rows if not (r.cut or r.guarded or r.other_rule or r.guest)]
         return tuple(r.name for r in free) if self.cut else ()
 
     @property
@@ -58,10 +64,44 @@ class Home:
         """Those that a cut of everyone else is for, online or not."""
         return tuple(r for r in self.rows if not (r.guarded or r.other_rule))
 
+    @property
+    def people(self):
+        """The rows by person: a name that the user gave to several addresses is one person."""
+        groups = {}
+        for row in self.rows:
+            groups.setdefault(row.mates, []).append(row)
+        return tuple(map(tuple, groups.values()))
+
+    def lets_in(self, key):
+        """May this address join the router's own Wi-Fi? None when everybody may."""
+        return all(key in one.keys for one in self.wifi) if self.wifi else None
+
+    def find(self, written):
+        """The address for a MAC or an IP that the user typed."""
+        if key := mac_key(written):
+            if not one_device(key):
+                raise AppError("mac_wrong")
+            return key
+        ip = str(written).strip()
+        found = [r for r in self.rows if ip and r.device.ip == ip]
+        found.sort(key=lambda r: not r.device.active)  # old devices may still have the same one
+        if found:
+            return found[0].device.key
+        raise AppError("ip_unknown" if re.fullmatch(r"[\d.]+", ip) else "mac_wrong")
+
+    def add(self, written, name):
+        """Name a device by its address, whether it has ever been here or not."""
+        key = self.find(written)
+        if not name.strip():
+            raise AppError("name_missing")
+        household.rename([key], name)
+        return key
+
     def link(self, key, other):
-        """Say that two rows are one device. Both get one name, which nobody else has."""
+        """Say that two rows are one person's. Both get one name, which nobody else has."""
         names = household.book().names
-        keys = dict.fromkeys((*self.row(key).mates, *self.row(other).mates))
+        others = self.row(other).mates if self.row(other) else (other,)
+        keys = dict.fromkeys((*self.row(key).mates, *others))
         taken = {name.casefold() for k, name in names.items() if k not in keys}
         wanted = names.get(key) or names.get(other) or self.row(key).name
         name, number = wanted, 2
@@ -77,8 +117,8 @@ class Home:
         return next((r for r in self.rows if r.device.key == key), None)
 
     def with_book(self, book):
-        """The same devices after a name or a protection has changed."""
-        return replace(self, rows=_named(self.rows, book))
+        """The same devices after a name, a protection or the list itself has changed."""
+        return replace(self, rows=_named(_listed(self.rows, book), book))
 
     def to_dict(self):
         return {
@@ -86,7 +126,8 @@ class Home:
                 {"name": r.name, "mac": r.device.key, "ip": r.device.ip, "online": r.device.active,
                  "port": r.device.port, "source": r.device.source, "lease": r.device.lease, "mine": r.mine,
                  "protected": r.protected, "made_up_mac": r.device.made_up_mac, "cut": bool(r.cut),
-                 "until": r.cut and r.cut.until and self.end(r.cut).isoformat()}
+                 "until": r.cut and r.cut.until and self.end(r.cut).isoformat(),
+                 "guest_until": r.guest and self.end(r.guest).isoformat()}
                 for r in self.rows
             ],
             "line": self.line and asdict(self.line),
@@ -106,13 +147,29 @@ def _alike(one, two):
     return bool(names[0] & names[1])  # a row without any name has its own address, which is unique
 
 
+def _blank(key):
+    """A device that the router does not list."""
+    return Row(Device(key, "", "", False, "", 0), "", False, False, False, None, None)
+
+
+def _listed(rows, book):
+    """With everyone who has a name, so that a person's other phone is there before it joins, and
+    without those taken off the list. What a rule is about stays in sight."""
+    rows = [r for r in rows if r.device.key not in book.hidden or r.device.active or r.cut or r.guest]
+    there = {r.device.key for r in rows}
+    # A row that is here only for its name goes when the name does.
+    listed = [r for r in rows if r.device.source or r.device.port or r.device.name or r.device.ip
+              or r.device.active or r.cut or r.guest or r.device.key in book.names]  # fmt: skip
+    return [*listed, *(_blank(key) for key in book.names if key not in there)]
+
+
 def _named(rows, book):
     """Names and protection from the book. Rows that the user gave the same name are one device
     with several addresses, as with a phone that uses two access points: they are cut, restored
     and protected together."""
     rows = [
         replace(r, name=book.names.get(r.device.key) or r.device.name or r.device.key,
-                protected=r.device.key in book.protected)
+                protected=r.device.key in book.protected, named=r.device.key in book.names)
         for r in rows
     ]  # fmt: skip
     groups = {}
@@ -160,7 +217,7 @@ class Control:
         rules = self._tidy(session, clock)
         devices = {d.key: d for d in session.do(lambda r: r.devices())}
         book, own = household.book(), self._own(devices.values())
-        new = household.meet(devices)
+        new = household.meet(devices, {d.key for d in devices.values() if d.active})
         offset = self._offset(clock)
         ends = [rule.until + offset for rule in rules if rule.kind and rule.until]
         household.note_due(min(ends).timestamp() if ends else None)
@@ -174,10 +231,20 @@ class Control:
             its = [rule for rule in rules if key in rule.keys and rule.enabled]
             rows.append(Row(
                 device, "", mine=key in own, protected=False, new=key in new,
-                cut=next((rule for rule in its if rule.kind), None),
+                cut=next((rule for rule in its if rule.kind in (DEVICE, HOME)), None),
+                guest=next((rule for rule in its if rule.kind == GUEST), None),
                 other_rule=next((rule.name or "-" for rule in its if not rule.kind), None),
             ))  # fmt: skip
-        return Home(_named(rows, book), clock, offset, household.cuts().line, tuple(left_out))
+        rows = _named(_listed(rows, household.book()), book)
+        return Home(rows, clock, offset, household.cuts().line, tuple(left_out), self._wifi(session))
+
+    @staticmethod
+    def _wifi(session):
+        """Extra knowledge: a router that does not tell still shows its devices."""
+        try:
+            return tuple(one for one in session.do(lambda r: r.wifi_lists()) if one.lets_in)
+        except AppError:
+            return ()
 
     def _own(self, devices):
         """Which of these is this computer. An address that it has now may have belonged to
@@ -192,10 +259,15 @@ class Control:
         return datetime.fromtimestamp(self.pace.clock()) - clock.now
 
     def _tidy(self, session, clock):
-        """Delete the rules that have ended: next week they would cut the same hours again."""
+        """Delete the rules that have ended: next week they would cut the same hours again.
+        A guest whose time is over stays offline, so another rule takes over first."""
         rules = session.do(lambda r: r.rules())
         ended = [rule for rule in rules if rule.ended(clock)]
         for rule in ended:
+            if rule.kind == GUEST and rule.macs:
+                cut = cut_rule(DEVICE, rule.macs, clock.now, None)
+                if self._save(session, cut, instead=rule.id).id == rule.id:
+                    continue
             self._send(session, lambda r, rule=rule: r.remove_rule(rule.id))
         if not ended:
             return rules
@@ -212,24 +284,35 @@ class Control:
     # --- one device, or everyone else ------------------------------------------------
 
     def cut(self, keys, length, sure=False):
-        """Keep these devices offline for `length` (a timedelta), or until restored for None.
-        `sure` is needed for this computer and for protected devices."""
+        """Keep these addresses offline for `length` (a timedelta), or until restored for None.
+        For a whole person pass all of `Row.mates`. `sure` is needed for this computer and for
+        protected devices."""
         with self._session() as session:
             home = self._look(session)
-            if any(home.row(key) is None for key in keys):
-                raise AppError("device_gone")
-            rows = [home.row(key) for key in self._with_mates(home, keys)]
-            for row in rows:
-                if row.guarded and not sure:
-                    raise AppError("device_guarded", name=row.name)
-                if row.other_rule:
-                    raise AppError("device_other_rule", name=row.name, rule=row.other_rule)
+            rows = self._rows(home, keys, sure)
             self._cut(session, DEVICE, rows, self._end(home, length), home)
             return self._look(session)
 
+    def welcome(self, keys, length):
+        """Guests: online for `length` and offline after it. The router ends it by itself."""
+        with self._session() as session:
+            home = self._look(session)
+            if length is None:
+                raise AppError("cut_length", days=MAX_CUT.days)
+            self._cut(session, GUEST, self._rows(home, keys, False), self._end(home, length), home)
+            return self._look(session)
+
     @staticmethod
-    def _with_mates(home, keys):
-        return dict.fromkeys(mate for key in keys if home.row(key) for mate in home.row(key).mates)
+    def _rows(home, keys, sure):
+        rows = [home.row(key) for key in dict.fromkeys(keys)]
+        if not rows or None in rows:
+            raise AppError("device_gone")
+        for row in rows:
+            if row.guarded and not sure:
+                raise AppError("device_guarded", name=row.name)
+            if row.other_rule:
+                raise AppError("device_other_rule", name=row.name, rule=row.other_rule)
+        return rows
 
     def cut_others(self, length):
         """Everyone except this computer and the protected devices."""
@@ -259,18 +342,26 @@ class Control:
         return end_of(home.clock.now, length)
 
     def _cut(self, session, kind, rows, end, home):
-        rules = session.do(lambda r: r.rules())
         rule = cut_rule(kind, [row.device.mac for row in rows], home.clock.now, end)
-        if twin := next((r for r in rules if r.name == rule.name), None):
-            # Cuts with the same end share a rule: names stay different and rules are few.
-            old = () if kind == HOME else [m for m in twin.macs if mac_key(m) not in rule.keys]
-            rule = replace(rule, id=twin.id, macs=(*old, *rule.macs))
-        self._send(session, lambda r: r.save_rule(rule))
-        self._wait_for(session, lambda rules: any(rule.same_as(r) for r in rules), "cut_unconfirmed")
-        gone = {HOME, DEVICE} if kind == HOME else {DEVICE, HOME}
-        self._drop(session, rule.keys, gone, keep=rule.name)
+        rule = self._save(session, rule)
+        # Never two rules for one device: which of them would count is up to the router.
+        self._drop(session, rule.keys, {DEVICE, HOME, GUEST}, keep=rule.name)
         if kind == HOME:  # an earlier cut of everyone else may have had other devices in it
             self._drop(session, None, {HOME}, keep=rule.name)
+
+    def _save(self, session, rule, instead=""):
+        """Returns what was saved. It joins a rule with the same name, or takes the place of the
+        one with the id `instead`, which works on a router that has no room for another."""
+        rules = session.do(lambda r: r.rules())
+        if twin := next((r for r in rules if r.name == rule.name), None):
+            # Cuts with the same end share a rule: names stay different and rules are few.
+            old = () if rule.kind == HOME else [m for m in twin.macs if mac_key(m) not in rule.keys]
+            rule = replace(rule, id=twin.id, macs=(*old, *rule.macs))
+        else:
+            rule = replace(rule, id=instead)
+        self._send(session, lambda r: r.save_rule(rule))
+        self._wait_for(session, lambda rules: any(rule.same_as(r) for r in rules), "cut_unconfirmed")
+        return rule
 
     def _wait_for(self, session, fine, problem):
         for check in range(CHECKS):
@@ -302,10 +393,60 @@ class Control:
             raise AppError("restore_unconfirmed")
 
     def restore(self, keys):
+        """Online again without an end, also for a guest."""
         with self._session() as session:
-            mates = self._with_mates(self._look(session), keys)
-            self._drop(session, frozenset(keys) | frozenset(mates), {DEVICE, HOME})
+            self._drop(session, frozenset(keys), {DEVICE, HOME, GUEST})
             return self._look(session)
+
+    def allow(self, keys, on):
+        """Put addresses on the router's own Wi-Fi list, or take them off. Its mode never changes,
+        and neither this computer, a protected device nor the last entry is ever taken off."""
+        keys = frozenset(keys)
+        with self._session() as session:
+            home = self._look(session)
+            if not home.wifi:
+                raise AppError("wifi_open")
+            guarded = [r for r in home.rows if r.guarded and r.device.key in keys]
+            if guarded and not on:
+                raise AppError("wifi_guarded", name=guarded[0].name)
+            own = [r.device.key for r in home.rows if r.mine]
+            for old in home.wifi:
+                new = old.with_keys(sorted(keys)) if on else old.without(keys)
+                if len(new.entries) > new.MOST:
+                    raise AppError("wifi_full", most=new.MOST)
+                if not on and not own:
+                    raise AppError("own_device_unknown")
+                if not new.entries:
+                    raise AppError("wifi_last")
+                if not new.same_as(old):
+                    household.keep_wifi_lists(home.wifi)
+                    self._save_wifi(session, old, new)
+            return self._look(session)
+
+    def _save_wifi(self, session, old, new):
+        self._send(session, lambda r: r.save_wifi_list(new))
+        now = self._wifi_list(session, new)
+        if now and now.same_as(new):
+            return
+        if now and not now.same_as(old):  # somebody was lost, or the mode changed
+            self._send(session, lambda r: r.save_wifi_list(old))
+            self._wifi_list(session, old)
+        raise AppError("wifi_unconfirmed")
+
+    def _wifi_list(self, session, wanted):
+        """The list as it is on the router once it looks like `wanted`, or after a minute."""
+        found = None
+        for check in range(WIFI_CHECKS):
+            if check:
+                self.pace.sleep_through(WIFI_PAUSE)
+            try:
+                lists = session.do(lambda r: r.wifi_lists())
+            except NoReply:
+                continue
+            found = next((one for one in lists if one.id == wanted.id), None)
+            if found and found.same_as(wanted):
+                break
+        return found
 
     def restore_others(self):
         """End the cut of everyone else. A device that was cut on its own stays cut."""

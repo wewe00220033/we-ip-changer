@@ -15,7 +15,9 @@ FILTERS = {  # a device that is cut stays visible, so that nobody forgets it
     "online": lambda row: row.device.active or row.cut or row.mine,
     "all": lambda row: True,
     "cut": lambda row: row.cut,
+    "new": lambda row: not (row.named or row.mine),
 }
+CARD = "+"  # begins the id of a line that stands for a whole person
 MOST_ROWS, USUAL_ROWS, FEWEST_ROWS = 20, 8, 3
 PRESETS = (
     ("minutes", 5), ("minutes", 30), ("hours", 1), ("hours", 2), ("hours", 6), ("hours", 12), ("days", 1),
@@ -65,9 +67,14 @@ class DevicesDialog:
         self.problem.pack(anchor=w.anchor)
         for title, actions in (
             ("ui_one_device", (
-                ("ui_cut", "main", self.cut_or_restore), ("ui_rename", "plain", self.rename),
-                ("ui_link", "plain", self.link_or_part),
-                ("ui_protect", "plain", self.protect), ("ui_copy_ip", "plain", lambda: self._copy("ip")),
+                ("ui_cut", "main", self.cut_or_restore), ("ui_guest", "plain", self.guest),
+                ("ui_rename", "plain", self.rename), ("ui_link", "plain", self.link_or_part),
+                ("ui_protect", "plain", self.protect),
+            )),
+            ("ui_the_list", (
+                ("ui_add", "plain", self.add), ("ui_forget", "plain", self.forget),
+                ("ui_wifi", "plain", self.wifi),
+                ("ui_copy_ip", "plain", lambda: self._copy("ip")),
                 ("ui_copy_mac", "plain", lambda: self._copy("key")),
             )),
             ("ui_whole_home", (
@@ -89,11 +96,16 @@ class DevicesDialog:
         """Room for every device and its whole name, as far as the screen allows. Too many rows
         would push the buttons at the bottom off a small screen."""
         w, rows = self.window, self.home.rows if self.home else ()
+        people = self.home.people if self.home else ()
         names = [self.directed(row.name) for row in rows]
-        if self.fitted == names:
+        names += [self._name(rows[0], len(rows)) for rows in people if len(rows) > 1]
+        names += [self._inside(row) for row in rows if len(row.mates) > 1]
+        links = [self._links(rows) for rows in people]
+        if self.fitted == (names, links):
             return  # the user may have moved the dialog or changed its size
-        self.fitted = names
+        self.fitted = names, links
         wanted = self.widths | {"name": max(map(self.measure, [*names, "M" * 14])) + w.px(24)}
+        wanted["via"] = max(wanted["via"], *(self.measure(link) + w.px(24) for link in links), 0)
         edges = self.bar.winfo_reqwidth() + 2 * w.px(20) + w.px(8)
         for spare in ("mac", "via"):  # the explanation and the copy button still have these
             if sum(wanted.values()) + edges > w.space[0]:
@@ -111,7 +123,8 @@ class DevicesDialog:
         longest = max((" ".join(self._facts(row)) for row in rows), key=len, default="")
         self.details.say(longest)
         self.details.configure(text=self.details["text"] + "\n" * 2)  # a cut adds a sentence
-        for height in range(min(max(len(rows), USUAL_ROWS), MOST_ROWS), FEWEST_ROWS - 1, -1):
+        lines = len(rows) + sum(len(rows) > 1 for rows in people)
+        for height in range(min(max(lines, USUAL_ROWS), MOST_ROWS), FEWEST_ROWS - 1, -1):
             self.table.configure(height=height)
             self.box.update_idletasks()
             if self.box.winfo_reqheight() <= w.space[1]:
@@ -129,7 +142,7 @@ class DevicesDialog:
         row.pack(fill="x")
         if title:
             about = w._label(row, self.directed(text(title)), 12, "dim")
-            about.configure(width=13, anchor=w.anchor)
+            about.configure(width=15, anchor=w.anchor)
             about.pack(side=w.start)
         for key, color, action in actions:
             self.buttons[key] = self._button(row, text(key), color, action)
@@ -163,7 +176,7 @@ class DevicesDialog:
             self.table.heading(name, text=self.directed(text("column_" + name)), anchor=w.anchor)
             self.table.column(name, width=width, anchor=w.anchor,
                               stretch=name in ("name", "state"))  # fmt: skip
-        for tag in ("text", "dim", "title", "bad"):
+        for tag in ("text", "dim", "title", "bad", "good"):
             self.table.tag_configure(tag, foreground=colors[tag])
         self.room = tk.Frame(parent, bg=colors["card"], height=0)
         self.room.pack()
@@ -178,17 +191,30 @@ class DevicesDialog:
     @property
     def row(self):
         chosen = self.table.selection()
-        return self.home.row(chosen[0]) if self.home and chosen else None
+        return self.home.row(chosen[0].removeprefix(CARD)) if self.home and chosen else None
+
+    @property
+    def rows(self):
+        """What the chosen line stands for: one device, or everything that a person has."""
+        row = self.row
+        if row and self.table.selection()[0].startswith(CARD):
+            return self._mates(row)
+        return (row,) if row else ()
+
+    def _mates(self, row):
+        return tuple(self.home.row(key) for key in row.mates)
 
     def _state(self, row):
         if row.cut:
             end = self.home.end(row.cut)
             yield text("device_cut_until", time=when(end)) if end else text("device_cut_open")
+        if row.guest:
+            yield text("device_guest", time=when(self.home.end(row.guest)))
         if row.mine:
             yield text("device_mine")
         if row.protected:
             yield text("device_protected")
-        if row.new:
+        if row.new and not row.named:
             yield text("device_new")
         if row.device.made_up_mac:
             yield text("device_made_up")
@@ -198,18 +224,57 @@ class DevicesDialog:
     def _fill(self):
         chosen = self.table.selection()
         self.table.delete(*self.table.get_children())
-        for row in filter(FILTERS[self.window.settings.devices_shown], self.home.rows):
-            plain = "text" if row.device.active else "dim"
-            color = "bad" if row.cut else "title" if row.guarded else plain
-            d = row.device
-            state = self.directed(" · ".join(self._state(row)))
-            shown = self.directed(row.name), self._via(d), d.ip or "—", d.key, state
-            self.table.insert("", "end", iid=d.key, tags=(color,), values=shown)
+        for rows in self.home.people:
+            # One device that fits is enough to show the person with all the others.
+            if not any(map(FILTERS[self.window.settings.devices_shown], rows)):
+                continue
+            if len(rows) > 1:
+                shown = self._name(rows[0], len(rows)), self._links(rows), "", "", self._person_state(rows)
+                self.table.insert("", "end", iid=CARD + rows[0].device.key, tags=(self._color(rows),), values=shown)
+            for row in rows:
+                d = row.device
+                name = self._inside(row) if len(rows) > 1 else self.directed(row.name)
+                state = self.directed(" · ".join(self._state(row)))
+                self.table.insert("", "end", iid=d.key, tags=(self._color((row,)),),
+                                  values=(name, self._via(d), d.ip or "—", d.key, state))  # fmt: skip
         self._fit()
         if chosen and self.table.exists(chosen[0]):
             self.table.selection_set(chosen[0])
         self.status.say(" ".join(self._summary()))
         self._selected()
+
+    @staticmethod
+    def _color(rows):
+        if all(row.cut for row in rows):
+            return "bad"
+        if any(row.guest for row in rows):
+            return "good"
+        if rows[0].guarded:
+            return "title"
+        return "text" if any(row.device.active for row in rows) else "dim"
+
+    def _name(self, row, count):
+        return self.directed(text("person_line", name=row.name, count=count))
+
+    def _inside(self, row):
+        """A device below its person, by the name that the router knows."""
+        name = row.device.name or row.device.host or row.device.key
+        return self.directed(f"    •  {name}")  # a sign that the font has, or the line is split
+
+    def _links(self, rows):
+        """How a person is connected right now, which may be in two ways."""
+        links = dict.fromkeys(self._via(row.device) for row in rows if row.device.active)
+        return self.directed(" + ".join(links)) if links else "—"
+
+    def _person_state(self, rows):
+        cut = [row for row in rows if row.cut]
+        if cut and len(cut) < len(rows):
+            return self.directed(text("person_partly_cut", cut=len(cut), count=len(rows)))
+        states = [part for row in rows for part in self._state(row)]
+        states = [part for part in dict.fromkeys(states) if part != text("device_made_up")]
+        if any(row.device.active for row in rows) and text("device_away") in states:
+            states.remove(text("device_away"))
+        return self.directed(" · ".join(states))
 
     def _via(self, device):
         """The number of a Wi-Fi network matters only when the router has several."""
@@ -247,13 +312,21 @@ class DevicesDialog:
     def _selected(self):
         """The buttons follow the chosen device and what is cut now."""
         row, free, home = self.row, not self.window.worker, self.home
-        cut = bool(row and row.cut)
+        rows = self.rows
+        cut = bool(rows) and all(r.cut for r in rows)
         self._set("ui_cut", free and row, text("ui_restore" if cut else "ui_cut"), "main" if cut else "stop")
         self._set("ui_rename", free and row)
         guarded = bool(row and self._any_protected(row))
         self._set("ui_protect", free and row, text("ui_unprotect" if guarded else "ui_protect"))
-        self._set("ui_copy_ip", row and row.device.ip)
-        self._set("ui_copy_mac", row)
+        one = len(rows) == 1  # a person has several addresses
+        self._set("ui_copy_ip", one and row.device.ip)
+        self._set("ui_copy_mac", one)
+        guest = any(r.guest for r in (self._mates(row) if row else ()))
+        self._set("ui_guest", free and row, text("ui_guest_end" if guest else "ui_guest"))
+        self._set("ui_add", free and home)
+        self._set("ui_forget", free and row)
+        inside = bool(row) and all(home.lets_in(r.device.key) for r in rows)
+        self._set("ui_wifi", free and row and home.wifi, text("ui_wifi_off" if inside else "ui_wifi"))
         others, line = bool(home and home.cut), bool(home and home.line)
         self._set("ui_cut_others", free and home, text("ui_restore_others" if others else "ui_cut_others"),
                   "main" if others else "stop")  # fmt: skip
@@ -262,18 +335,28 @@ class DevicesDialog:
         self._set("ui_restore_all", free and home and any(r.cut for r in home.rows))
         self._set("ui_refresh", free)
         self._set("ui_report", free)
-        self._set("ui_link", free and row and len(home.rows) > 1,
-                  text("ui_part" if row and len(row.mates) > 1 else "ui_link"))  # fmt: skip
+        self._set("ui_link", free and row, text("ui_part" if one and len(row.mates) > 1 else "ui_link"))
         rows = home.rows if home else ()
-        counts = {"online": sum(r.device.active for r in rows), "all": len(rows), "cut": sum(bool(r.cut) for r in rows)}
+        counts = {name: sum(bool(fits(r)) for r in rows) for name, fits in FILTERS.items()}
+        counts["online"] = sum(r.device.active for r in rows)
         for name, count in counts.items():
             chosen = name == self.window.settings.devices_shown
             self._set("filter_" + name, True, f"{text('choice_' + name)} ({count})", "plain" if chosen else "back")
         hint = text("devices_choose" if self.table.get_children() else "devices_filtered") if rows else ""
-        self.details.say(" ".join(self._facts(row)) if row else hint)
+        self.details.say(" ".join(self._facts(row, self.rows)) if row else hint)
 
-    def _facts(self, row):
+    def _facts(self, row, rows=()):
         d = row.device
+        if len(rows) > 1:
+            yield text("person_note", count=len(rows))
+        elif not (d.source or d.name or d.ip or row.cut or row.guest):
+            yield text("device_unseen")
+        if row.guest:
+            yield text("device_guest_note")
+        if len(rows) > 1:
+            return
+        if self.home.wifi and not d.wired:
+            yield text("device_wifi_in" if self.home.lets_in(d.key) else "device_wifi_out")
         if d.source == "DHCP":
             # The router says 0 when it does not know, as for devices that have left.
             hours, minutes = divmod(d.lease // 60, 60)
@@ -367,17 +450,141 @@ class DevicesDialog:
     # --- one device ------------------------------------------------------------------
 
     def cut_or_restore(self):
-        row = self.row
-        if row.cut:
-            return self._run(lambda control: control.restore([row.device.key]))
+        row, back = self.row, all(r.cut for r in self.rows)
+        rows = self._which(back)
+        if not rows:
+            return None
+        keys, name = [r.device.key for r in rows], self._called(rows)
+        if back:
+            return self._run(lambda control: control.restore(keys))
         if row.guarded:
             for key in ("ask_cut_guarded", "ask_cut_guarded_again"):
                 if not self._ask(key, self.directed(text("ui_go_on")), "stop", name=row.name):
                     return None
-        length = self._ask_length(row.name)
-        if length is GIVEN_UP or not self._sure("ask_cut", length, "main", name=row.name):
+        length = self._ask_length(name)
+        if length is GIVEN_UP or not self._sure("ask_cut", length, "main", name=name):
             return None
-        return self._run(lambda control: control.cut([row.device.key], length, sure=row.guarded))
+        return self._run(lambda control: control.cut(keys, length, sure=row.guarded))
+
+    def _called(self, rows):
+        """For the questions, which must say what they are about."""
+        if len(rows) > 1:
+            return text("person_all", name=rows[0].name, count=len(rows))
+        if len(rows[0].mates) > 1:
+            return text("person_one", name=rows[0].name, link=self._link(rows[0]))
+        return rows[0].name
+
+    def _link(self, row):
+        known = " · ".join(filter(None, (self._via(row.device).strip("—"), row.device.name or row.device.key)))
+        return known if row.device.active else f"{known} ({text('device_away')})"
+
+    def _which(self, back):
+        """Everything that a person has, or one connection. Empty when the user gave up."""
+        chosen, mates = self.rows, self._mates(self.row)
+        if back:  # only what is cut can be restored
+            mates = tuple(r for r in mates if r.cut)
+        if len(mates) == 1:
+            return chosen
+        w, answer = self.window, []
+
+        def choose(rows):
+            answer.extend(rows)
+            box.destroy()
+
+        box, _ = w._dialog("ui_which_back" if back else "ui_which")
+        w._label(box, self.directed(self.row.name), 14, "text", bold=True).pack(anchor=w.anchor)
+        note = w._paragraph(box, 560)
+        note.say(text("which_note"))
+        note.pack(anchor=w.anchor, pady=(0, w.px(8)))
+        choices = [(text("which_all", count=len(mates)), "main", mates)]
+        for r in mates if len(chosen) > 1 else chosen:
+            choices.append((text("which_one", link=self._link(r)), "plain", (r,)))
+        for label, color, rows in choices:
+            button = self._button(box, label, color, lambda rows=rows: choose(rows))
+            button.pack(fill="x", pady=(w.px(6), 0))
+        cancel = self._button(box, text("ui_cancel"), "plain", box.destroy)
+        cancel.pack(anchor=w.anchor, pady=(w.px(16), 0))
+        w._place(box)
+        cancel.focus_set()
+        w.root.wait_window(box)
+        self._take_over()
+        return tuple(answer)
+
+    def guest(self):
+        """The internet for a while, for everything that this person has."""
+        row = self.row
+        rows = self._mates(row)
+        keys, name = [r.device.key for r in rows], self._called(rows)
+        if any(r.guest for r in rows):
+            if self._ask("ask_guest_end", self.directed(text("ui_go_on")), name=name):
+                self._run(lambda control: control.restore(keys))
+            return None
+        if row.guarded:
+            return self.problem.say(text("guest_guarded", name=name))
+        length = self._ask_length(name, guest=True)
+        if length is GIVEN_UP or not self._ask(
+            "ask_guest", self.directed(text("ui_yes_guest")), name=name, time=when(datetime.now() + length)
+        ):
+            return None
+        return self._run(lambda control: control.welcome(keys, length))
+
+    # --- the list itself -----------------------------------------------------------------
+
+    def add(self):
+        """A device by its address, whether it has been here or not."""
+        w = self.window
+        box, problem = w._dialog("ui_add")
+        name, address = w._entry(box, width=30, justify=w.start), w._entry(box, width=30, justify="center")
+        w._grid(box, 0, text("device_name"), name, text("add_name_note"))
+        w._grid(box, 1, self.directed(text("add_address")), address, text("add_address_note"))
+        wifi = tk.BooleanVar(box, False)
+        if self.home.wifi:
+            w._grid(box, 2, text("ui_wifi"), w._check(box, None, wifi), text("add_wifi_note"))
+        problem.grid(row=3, column=0, columnspan=2)
+
+        def save(_=None):
+            try:
+                key = self.home.add(address.get(), name.get())
+            except (AppError, OSError) as e:
+                return problem.say(e)
+            box.destroy()
+            self._show(self.home.with_book(household.book()))
+            if wifi.get() and not self.home.lets_in(key):
+                self._run(lambda control: control.allow([key], True))
+            return None
+
+        for field in (name, address):
+            field.bind("<Return>", save)
+        w._dialog_buttons(box, 4, save, text("ui_add"))
+        w._place(box)
+        name.focus_set()
+        w.root.wait_window(box)
+        self._take_over()
+
+    def forget(self):
+        rows = self.rows
+        name = self._called(rows)
+        if any(r.device.active or r.cut or r.guest or r.mine or r.protected for r in rows):
+            return self.problem.say(text("forget_not_now", name=name))
+        if not self._ask("ask_forget", self.directed(text("ui_forget")), "stop", name=name):
+            return None
+        keys = [r.device.key for r in rows]
+        listed = [key for key in keys if self.home.lets_in(key)]
+        out = listed and self._ask("ask_forget_wifi", self.directed(text("ui_wifi_off")), "stop", name=name)
+        self._remember(lambda: household.forget(keys))
+        return self._run(lambda control: control.allow(listed, False)) if out else None
+
+    def wifi(self):
+        """On or off the list of the router's own Wi-Fi."""
+        rows = self.rows
+        keys, name = [r.device.key for r in rows], self._called(rows)
+        on = not all(self.home.lets_in(key) for key in keys)
+        if not on and rows[0].guarded:
+            return self.problem.say(text("wifi_guarded", name=rows[0].name))
+        question, yes, color = ("ask_wifi_on", "ui_wifi", "main") if on else ("ask_wifi_off", "ui_wifi_off", "stop")
+        if not self._ask(question, self.directed(text(yes)), color, name=name):
+            return None
+        return self._run(lambda control: control.allow(keys, on))
 
     def _sure(self, key, length, color, **params):
         """The last question always repeats the end that was chosen."""
@@ -396,7 +603,7 @@ class DevicesDialog:
         def save(_=None):
             name = entry.get()
             box.destroy()
-            self._remember(lambda: household.rename([row.device.key], name))
+            self._remember(lambda: household.rename(row.mates, name))
 
         entry.bind("<Return>", save)
         self.window._dialog_buttons(box, 2, save)
@@ -407,17 +614,17 @@ class DevicesDialog:
         self._take_over()
 
     def link_or_part(self):
-        """Two rows for one device: choose the other one, instead of typing the same name twice."""
+        """Another address of the same person: from the list, or typed when it is not there yet."""
         row, w = self.row, self.window
-        if len(row.mates) > 1:
+        if len(row.mates) > 1 and len(self.rows) == 1:
             return self._remember(lambda: household.rename([row.device.key], ""))
-        box, _ = w._dialog("ui_link")
+        box, problem = w._dialog("ui_link")
         w._label(box, self.directed(row.name), 14, "text", bold=True).pack(anchor=w.anchor)
         note = w._paragraph(box, 560)
         note.say(text("device_link_note"))
         note.pack(anchor=w.anchor, pady=(0, w.px(8)))
-        others = [r for r in self.home.rows if r.device.key not in row.mates]
-        others.sort(key=lambda r: r.name != row.looks_like)
+        others = [rows for rows in self.home.people if rows[0].mates != row.mates]
+        others.sort(key=lambda rows: rows[0].name != row.looks_like)
         columns = [c for c in ("name", "via", "ip", "state") if c in self.wanted]
         middle = tk.Frame(box, bg=self.colors["card"])
         middle.pack(fill="both", expand=True)
@@ -427,26 +634,45 @@ class DevicesDialog:
         for name in columns:
             table.heading(name, text=self.directed(text("column_" + name)), anchor=w.anchor)
             table.column(name, width=self.wanted[name], anchor=w.anchor)
-        for r in others:
-            values = {"name": self.directed(r.name), "via": self._via(r.device), "ip": r.device.ip or "—",
-                      "state": self.directed(" · ".join(self._state(r)))}  # fmt: skip
+        for rows in others:
+            r, one = rows[0], len(rows) == 1
+            values = {"name": self.directed(r.name) if one else self._name(r, len(rows)),
+                      "via": self._via(r.device) if one else self._links(rows), "ip": r.device.ip or "—",
+                      "state": self._person_state(rows)}  # fmt: skip
             table.insert("", "end", iid=r.device.key, values=[values[c] for c in columns])
         bar = ttk.Scrollbar(middle, command=table.yview)
         table.configure(yscrollcommand=bar.set)
         bar.pack(side=w.end, fill="y")
         table.pack(side=w.start, fill="both", expand=True)
 
+        typed = tk.Frame(box, bg=self.colors["card"])
+        typed.pack(fill="x", pady=(w.px(12), 0))
+        w._label(typed, self.directed(text("link_typed")), 12, "text").pack(side=w.start, padx=w._after(8))
+        written = tk.StringVar(box)
+        address = w._entry(typed, width=20, justify="center", textvariable=written)
+        address.pack(side=w.start)
+        problem.pack(anchor=w.anchor)
+
         def save():
-            other = table.selection()[0]
+            try:
+                chosen = table.selection()
+                other = self.home.find(address.get()) if address.get().strip() else chosen[0]
+            except AppError as e:
+                return problem.say(e)
             box.destroy()
-            self._remember(lambda: self.home.link(row.device.key, other))
+            return self._remember(lambda: self.home.link(row.device.key, other))
+
+        def ready(_=None):
+            able = bool(table.selection() or address.get().strip())
+            act.configure(state="normal" if able else "disabled", bg=self.colors["main" if able else "off"])
 
         last = tk.Frame(box, bg=self.colors["card"])
         last.pack(fill="x", pady=(w.px(12), 0))
         act = self._button(last, text("ui_link_these"), "off", save)
         act.configure(state="disabled")
         act.pack(side=w.start)
-        table.bind("<<TreeviewSelect>>", lambda _: act.configure(state="normal", bg=self.colors["main"]))
+        table.bind("<<TreeviewSelect>>", ready)
+        written.trace_add("write", lambda *_: ready())  # typed, or pasted with the mouse
         self._button(last, text("ui_cancel"), "plain", box.destroy).pack(side=w.end)
         w._place(box)
         w.root.wait_window(box)
@@ -475,6 +701,9 @@ class DevicesDialog:
             return self._run(lambda control: control.restore_others())
         length = self._ask_length(text("ui_cut_others"))
         if length is GIVEN_UP or not self._sure("ask_cut_these", length, "stop", **self._these()):
+            return None
+        guests = sum(bool(r.guest) for r in self.home.others)
+        if guests and not self._ask("ask_cut_guests", self.directed(text("ui_go_on")), "stop", count=guests):
             return None
         return self._run(lambda control: control.cut_others(length))
 
@@ -507,10 +736,10 @@ class DevicesDialog:
 
     # --- how long ----------------------------------------------------------------------
 
-    def _ask_length(self, title):
-        """A timedelta, None for "until I bring it back", or GIVEN_UP."""
+    def _ask_length(self, title, guest=False):
+        """A timedelta, None for "until I bring it back", or GIVEN_UP. A guest always has an end."""
         w = self.window
-        box, problem = w._dialog("ui_how_long", "bad")
+        box, problem = w._dialog("ui_how_long_guest" if guest else "ui_how_long", "bad")
         answer = [GIVEN_UP]
 
         def choose(length):
@@ -548,7 +777,8 @@ class DevicesDialog:
         self._button(own, text("ui_use_length"), "plain", use).pack(side=w.start)
         last = tk.Frame(box, bg=self.colors["card"])
         last.pack(fill="x", pady=(w.px(16), 0))
-        self._button(last, text("ui_until_restored"), "plain", lambda: choose(None)).pack(side=w.start)
+        if not guest:
+            self._button(last, text("ui_until_restored"), "plain", lambda: choose(None)).pack(side=w.start)
         cancel = self._button(last, text("ui_cancel"), "plain", box.destroy)
         cancel.pack(side=w.end)
         w._place(box)

@@ -92,6 +92,13 @@ class FakeRouter:
             host(PC, "desktop", PC_IP), host(PHONE, "phone", "192.168.1.8"),
             host(TV, "tv", "192.168.1.9", source="Static"), host(MADE_UP, "", "192.168.1.10", active=False),
         ]  # fmt: skip
+        self.wifi_lists = [
+            {"ID": "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.", "Name": "SSID1", "SSID": "HOME-WIFI",
+             "FrequencyBand": "2.4GHz", "MACAddressControlEnabled": False, "MacFilterPolicy": 1, "MACAddresses": []},
+            {"ID": "InternetGatewayDevice.LANDevice.1.WLANConfiguration.2.", "Name": "SSID2", "SSID": "SPARE",
+             "FrequencyBand": "2.4GHz", "MACAddressControlEnabled": False, "MacFilterPolicy": 0, "MACAddresses": []},
+        ]  # fmt: skip
+        self.wifi_fault = None  # what goes wrong when a list is saved
         self.rules = []
         self.max_rules = 8
         self.next_rule = 1
@@ -164,6 +171,27 @@ class FakeRouter:
         self.next_rule += 1
         return 0
 
+    def allow_only(self, *macs):
+        """The list as it is after "Only allow specific computers" was chosen on the page."""
+        self.wifi_lists[0] |= {"MACAddressControlEnabled": True, "MACAddresses": [{"MACAddress": m} for m in macs]}
+
+    def allowed(self):
+        return [e["MACAddress"] for e in self.wifi_lists[0]["MACAddresses"]]
+
+    def change_wifi(self, data):
+        """The whole list and its mode are replaced by what was sent, as on the router."""
+        known = next((one for one in self.wifi_lists if one["ID"] == data["ID"]), None)
+        fields = {"ID", "FrequencyBand", "MACAddressControlEnabled", "MacFilterPolicy", "MacFilters"}
+        if not known or set(data) != fields or len(data["MacFilters"]) > 32:
+            return 9003
+        fault, self.wifi_fault = self.wifi_fault, None
+        if fault == "ignored":
+            return 0
+        kept = data["MacFilters"][:1] if fault == "loses" else data["MacFilters"]
+        known |= {"MACAddressControlEnabled": data["MACAddressControlEnabled"] and fault != "opens",
+                  "MacFilterPolicy": data["MacFilterPolicy"], "MACAddresses": kept}  # fmt: skip
+        return 0
+
     def wans(self):
         up = not self.stay_down and self.down_polls <= 0
         self.down_polls -= 1
@@ -211,6 +239,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_json(r.hosts)
         elif self.path == "/api/ntwk/macfilter" and self.authed():
             self.send_json(r.rules)
+        elif self.path == "/api/ntwk/wlanfilterone" and self.authed():
+            self.send_json(r.wifi_lists)
         elif self.path == "/api/ntwk/sntp" and self.authed():
             self.send_json({"Enable": True, "CurrentLocalTime": f"{r.now():%Y-%m-%dT%H:%M:%S}",
                             "Status": r.clock_status, "TimeZone": "+02:00"})  # fmt: skip
@@ -256,6 +286,13 @@ class _Handler(BaseHTTPRequestHandler):
             r.down_polls = 0 if connect else 2
             if connect and r.next_ips:
                 r.ip = r.next_ips.pop(0)
+        elif self.path == "/api/ntwk/wlanfilterone":
+            lost = r.wifi_fault == "no answer"
+            code = r.change_wifi(body["data"])
+            if lost:
+                self.close_connection = True
+                return self.connection.close()
+            return self.send_json({"errcode": code, **fresh})
         elif self.path == "/api/ntwk/macfilter":
             for lost in (r.lost_requests, r.lost_replies):
                 if action in lost:

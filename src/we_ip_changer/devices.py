@@ -6,7 +6,7 @@ rule has to be deleted within a week after that, or the same hours would be cut 
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 
 MAX_CUT = timedelta(days=6)  # a rule only knows days of the week
@@ -17,8 +17,8 @@ ALL_DAY = 0, LAST_MINUTE
 NEVER = 4 * 60, 4 * 60 + 1
 RANDOM_BIT = 0x02  # set in addresses that a device made up instead of the factory
 
-DEVICE, HOME = "dev", "home"
-_NAME = re.compile(rf"weip-({DEVICE}|{HOME})-(open|\d{{12}})")
+DEVICE, HOME, GUEST = "dev", "home", "guest"
+_NAME = re.compile(rf"weip-({DEVICE}|{HOME}|{GUEST})-(open|\d{{12}})")
 _STAMP = "%Y%m%d%H%M"
 
 
@@ -26,6 +26,11 @@ def mac_key(mac):
     """The same address in one spelling, or "" when it is not one."""
     digits = re.sub(r"[\s:.-]", "", str(mac or "")).upper()
     return ":".join(re.findall("..", digits)) if re.fullmatch(r"[0-9A-F]{12}", digits) else ""
+
+
+def one_device(key):
+    """False for addresses that mean several devices, or none."""
+    return bool(key) and not int(key[:2], 16) & 1 and key != "00:00:00:00:00:00"
 
 
 @dataclass(frozen=True)
@@ -87,7 +92,7 @@ class Rule:
 
     @property
     def kind(self):
-        """DEVICE or HOME, and None for a rule that this program did not make."""
+        """DEVICE, HOME or GUEST, and None for a rule that this program did not make."""
         found = _NAME.fullmatch(self.name)
         return found and found[1]
 
@@ -103,6 +108,43 @@ class Rule:
     def same_as(self, other):
         return (self.name, self.keys, self.week, self.enabled) == (
             other.name, other.keys, other.week, other.enabled,
+        )  # fmt: skip
+
+
+@dataclass(frozen=True)
+class WifiList:
+    """The addresses that one Wi-Fi network lets in, or keeps out, whatever the password."""
+
+    id: str
+    band: str
+    enabled: bool
+    policy: int
+    entries: tuple  # each one as the router sent it
+
+    ONLY_THESE = 1  # the router's page calls it "Only allow specific computers in the WLAN"
+    MOST = 32
+
+    @property
+    def lets_in(self):
+        """Is everyone who is not on it kept out? Only such a list is ever changed."""
+        return self.enabled and self.policy == self.ONLY_THESE
+
+    @property
+    def keys(self):
+        return frozenset(mac_key(e.get("MACAddress")) for e in self.entries)
+
+    def with_keys(self, keys):
+        """In the spelling that the list already uses."""
+        small = any(str(e.get("MACAddress")).islower() for e in self.entries)
+        new = [{"MACAddress": k.lower() if small else k} for k in keys if k not in self.keys]
+        return replace(self, entries=(*self.entries, *new))
+
+    def without(self, keys):
+        return replace(self, entries=tuple(e for e in self.entries if mac_key(e.get("MACAddress")) not in keys))
+
+    def same_as(self, other):
+        return (self.id, self.enabled, self.policy, self.keys) == (
+            other.id, other.enabled, other.policy, other.keys,
         )  # fmt: skip
 
 
@@ -130,7 +172,17 @@ def week_until(now, end):
     return tuple(week)
 
 
+def guest_week(now, end):
+    """The other way round: online from now until `end`, and offline after it."""
+    week = [NEVER] * 7
+    for days in range((end.date() - now.date()).days):
+        week[(now + timedelta(days=days)).weekday()] = ALL_DAY
+    if minute := end.hour * 60 + end.minute:
+        week[end.weekday()] = 0, minute
+    return tuple(week)
+
+
 def cut_rule(kind, macs, now, end):
     """Both programs, this one and the Android app, know their rules by these names."""
     name = f"weip-{kind}-{end.strftime(_STAMP) if end else 'open'}"
-    return Rule("", name, tuple(macs), week_until(now, end))
+    return Rule("", name, tuple(macs), guest_week(now, end) if kind == GUEST else week_until(now, end))

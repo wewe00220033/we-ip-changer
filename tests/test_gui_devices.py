@@ -466,3 +466,166 @@ def test_the_question_colours(devices, window, monkeypatch):  # noqa: F811
     inner(window, lambda: devices._sure("ask_cut_line", HOUR, "stop"),
           lambda box: seen.append(set(colors_of(box).values())))  # fmt: skip
     assert seen == [{GREEN, GREY}, {RED, GREY}]
+
+
+# --- persons, guests and the list ----------------------------------------------------------
+
+
+@pytest.fixture
+def family(devices, window, fake):  # noqa: F811
+    """One person with a phone on two access points, of which one is in use."""
+    fake.hosts.append(host(GUEST, "kid-phone", "192.168.1.20", active=False, port="LAN4"))
+    household.rename([PHONE, GUEST], "Kid")
+    devices.refresh()
+    window.settle()
+    return devices
+
+
+CARD = gui_devices.CARD + PHONE
+
+
+def test_a_person_has_a_card_with_everything_below_it(family):
+    shown = family.table.get_children()
+    at = shown.index(CARD)
+    assert shown[at : at + 3] == (CARD, PHONE, GUEST), "also the one that is away"
+    assert "Kid" in family.table.set(CARD, "name") and "kid-phone" in family.table.set(GUEST, "name")
+    assert i18n.text("via_wifi") in family.table.set(CARD, "via")
+    family.choose(CARD)
+    assert family.buttons["ui_copy_mac"]["state"] == "disabled", "a person has several"
+
+
+@pytest.mark.parametrize("line, press_, expected", [
+    (CARD, 0, {PHONE, GUEST}), (CARD, 1, {PHONE}), (CARD, 2, {GUEST}), (CARD, 3, set()),
+    (PHONE, 0, {PHONE, GUEST}), (PHONE, 1, {PHONE}), (PHONE, 2, set()),
+])  # fmt: skip
+def test_a_cut_asks_which_links(family, window, fake, line, press_, expected):  # noqa: F811
+    family.choose(line)
+
+    def pick(box):
+        [w for w in walk(box) if w.winfo_class() == "Button"][press_].invoke()
+
+    inner(window, lambda: family.click("ui_cut"), pick)
+    window.settle()
+    assert fake.offline() == expected
+    if len(expected) == 1:
+        assert i18n.text("person_partly_cut", cut=1, count=2) in family.table.set(CARD, "state")
+
+
+def test_restoring_asks_only_when_both_are_cut(family, window, fake):  # noqa: F811
+    Control(Service(lambda *a, **k: None)).cut([PHONE, GUEST], HOUR)
+    family.refresh()
+    window.settle()
+    family.choose(PHONE)
+    inner(window, lambda: family.click("ui_cut"),
+          lambda box: [w for w in walk(box) if w.winfo_class() == "Button"][1].invoke())  # fmt: skip
+    window.settle()
+    assert fake.offline() == {GUEST}
+    family.choose(GUEST)
+    family.click("ui_cut")
+    assert fake.rules == [] and family.asked == []
+
+
+def test_a_guest(family, window, fake, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(gui_devices.DevicesDialog, "_ask_length", lambda self, title, guest: HOUR)
+    family.choose(PHONE)
+    family.click("ui_guest")
+    assert family.asked == [("ask_guest", "main")]
+    assert {d["MACAddress"] for d in fake.rules[0]["Devices"]} == {PHONE, GUEST}
+    assert fake.offline() == set() and "guest" in fake.rules[0]["RuleName"]
+    assert i18n.text("ui_guest_end") in family.buttons["ui_guest"]["text"]
+    family.click("ui_guest")
+    assert fake.rules == [] and family.asked[-1][0] == "ask_guest_end"
+    family.choose(PC)
+    family.click("ui_guest")
+    assert fake.rules == [] and one_line(family.problem)
+
+
+def test_a_guest_has_no_endless_length(devices, window):  # noqa: F811
+    def look(box):
+        labels = [w["text"] for w in walk(box) if w.winfo_class() == "Button"]
+        assert not any(i18n.text("ui_until_restored") in label for label in labels)
+
+    inner(window, lambda: REAL_LENGTH(devices, "x", guest=True), look)
+
+
+def test_cutting_everyone_warns_about_guests(devices, window, fake):  # noqa: F811
+    Control(Service(lambda *a, **k: None)).welcome([PHONE], HOUR)
+    devices.refresh()
+    window.settle()
+    devices.answers[:] = [True, False]
+    devices.click("ui_cut_others")
+    assert devices.asked[-1] == ("ask_cut_guests", "stop") and len(fake.rules) == 1
+
+
+def fill_in(box, *values):
+    for field, value in zip([w for w in walk(box) if w.winfo_class() == "Entry"], values, strict=True):
+        field.delete(0, "end")
+        field.insert(0, value)
+
+
+def test_adding_a_device(devices, window, fake):  # noqa: F811
+    fake.allow_only(PC)
+    devices.refresh()
+    window.settle()
+
+    def add(box):
+        fill_in(box, "Cousin", "nonsense")
+        press(box, "ui_add")
+        assert box.winfo_exists(), "a mistake keeps the dialog open"
+        fill_in(box, "Cousin", GUEST)
+        next(w for w in walk(box) if w.winfo_class() == "Checkbutton").invoke()
+        press(box, "ui_add")
+
+    inner(window, lambda: devices.buttons["ui_add"].invoke(), add)
+    window.settle()
+    assert devices.home.row(GUEST).name == "Cousin" and fake.allowed() == [PC, GUEST]
+
+
+def test_linking_a_typed_address(devices, window):  # noqa: F811
+    devices.choose(PHONE)
+
+    def link(box):
+        fill_in(box, "00005E005304")
+        next(w for w in walk(box) if w.winfo_class() == "Button").invoke()
+
+    inner(window, lambda: devices.click("ui_link"), link)
+    assert set(devices.home.row(PHONE).mates) == {PHONE, GUEST}
+
+
+def test_removing_a_device(devices, window, fake):  # noqa: F811
+    fake.allow_only(PC, MADE_UP)
+    devices.click("filter_all")
+    devices.refresh()
+    window.settle()
+    devices.choose(PHONE)
+    devices.click("ui_forget")
+    assert devices.asked == [] and one_line(devices.problem), "it is online"
+    devices.choose(MADE_UP)
+    devices.click("ui_forget")
+    assert [key for key, _ in devices.asked] == ["ask_forget", "ask_forget_wifi"]
+    assert MADE_UP not in shown(devices) and fake.allowed() == [PC]
+
+
+def test_the_wifi_button(devices, window, fake):  # noqa: F811
+    devices.choose(PHONE)
+    assert devices.buttons["ui_wifi"]["state"] == "disabled", "everybody may join"
+    fake.allow_only(PC, TV)
+    devices.refresh()
+    window.settle()
+    devices.choose(PHONE)
+    devices.click("ui_wifi")
+    assert fake.allowed() == [PC, TV, PHONE] and devices.asked == [("ask_wifi_on", "main")]
+    devices.click("ui_wifi")
+    assert fake.allowed() == [PC, TV] and devices.asked[-1] == ("ask_wifi_off", "stop")
+    devices.choose(PC)
+    devices.click("ui_wifi")
+    assert fake.allowed() == [PC, TV] and one_line(devices.problem)
+
+
+def test_devices_without_a_name(family):
+    family.click("filter_new")
+    assert shown(family) == {TV, MADE_UP}
+    household.rename([TV, MADE_UP], "x")
+    family.refresh()
+    family.window.settle()
+    assert not shown(family)

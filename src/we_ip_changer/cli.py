@@ -170,7 +170,7 @@ def cut(args):
         raise AppError("device_guarded", name=row.name)
     if not _agree_to_cut("ask_cut", args, name=row.name):
         return EXIT_ERROR
-    return _show_home(control.cut([row.device.key], args.length, sure=args.sure))
+    return _show_home(control.cut(row.mates, args.length, sure=args.sure))
 
 
 def restore(args):
@@ -181,7 +181,7 @@ def restore(args):
         return _show_home(control.restore_all())
     if args.target == "others":
         return _show_home(control.restore_others())
-    return _show_home(control.restore([_find(control.look(), args.target).device.key]))
+    return _show_home(control.restore(_find(control.look(), args.target).mates))
 
 
 def router_report(args):

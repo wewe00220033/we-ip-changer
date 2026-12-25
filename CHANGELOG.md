@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.0
+
+Cutting a device behind a second access point on a `LAN` port has now worked on a real HG630 V2. What is new here was tested against a fake router only.
+
+- **One card for each person** with all devices and links, and how the person is connected now. **Same device** is now **Same person**, and also takes a typed MAC address.
+- A cut of somebody with several devices asks: all of them, or only one? All of them includes those that are away.
+- **Guest for a while**: internet until a time that you choose. The router ends it by itself.
+- **Add a device** by its MAC or IP address, even before it has joined, and **Remove** it from the list.
+- **Allow on Wi-Fi** and **Keep off Wi-Fi** change the router's own allow list (WLAN Access), if that is in use. Its mode is never changed, this computer and protected devices are never taken off, the old list is kept in `wifi-lists.json`, and it is put back when the router does something else.
+- **No name** shows the devices that you have not named yet.
+- Renaming a device renames everything of that person. **Unlink** parts one device.
+
 ## 0.6.1
 
 - The list of devices starts with those that are online and those that are cut. **All** and **Cut** show the rest, and the choice is remembered (`devices_shown`).

@@ -51,7 +51,7 @@ class Settings:
     phone_port: int = _setting(8765, "phone", low=1024, high=65535)
 
     full_window: bool = _setting(True, "interface")
-    devices_shown: str = _setting("online", "interface", options=lambda: ("online", "all", "cut"))
+    devices_shown: str = _setting("online", "interface", options=lambda: ("online", "all", "cut", "new"))
     text_size: int = _setting(100, "interface", low=50, high=200)
     window_language: str = _setting("ar", "interface", options=languages)
     terminal_language: str = _setting("en", "interface", options=languages)

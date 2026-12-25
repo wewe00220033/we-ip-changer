@@ -37,7 +37,7 @@ The phone must be on the same Wi-Fi and the computer must be on. To have the pag
 
 ## Devices, and cutting the internet
 
-> **Status:** tried on a real Huawei HG630 V2: a 5-minute cut stopped the internet of one Wi-Fi device, and it came back by itself on time with the program closed. That was one test. Cutting devices on a cable, everyone else, or the whole line was tested against a fake router only. Start with **Check the router**, then one unimportant device.
+> **Status:** tried on a real Huawei HG630 V2: a 5-minute cut stopped the internet and it came back by itself on time, once for a device on the router's own Wi-Fi and once for one behind a second access point on a `LAN` port. Guests, the Wi-Fi allow list, cutting everyone else and cutting the whole line were tested against a fake router only. Start with **Check the router**, then one unimportant device.
 
 ![The devices](docs/devices-en.png)
 
@@ -48,8 +48,11 @@ The phone must be on the same Wi-Fi and the computer must be on. To have the pag
 - **Cut everyone else** covers the devices known at that moment, except this computer and the protected ones. Devices that join later are not cut, and the program names them.
 - **Cut everyone and me** disconnects the router's own line. The same button brings it back without a reset. A timed one is ended by this program, so it stays cut while the computer is off.
 - **Protection:** your own and protected devices need two more confirmations.
-- **One device in two rows?** That happens with a second access point on a cable: a phone appears once on the router's Wi-Fi and once on a `LAN` port. Choose one row, press **Same device** and pick the other. Both get one name, and they are cut, restored and protected together.
-- **A long list?** At first it shows only the devices that are online, and any that are cut. **All** and **Cut** above the list show the others, and the choice is remembered.
+- **One card for each person:** somebody may have several devices, or join once on the router's Wi-Fi and once through a second access point on a `LAN` port. Choose one row, press **Same person**, and pick the other or type its MAC address. They share one card, which shows how the person is connected now. A cut then asks: everything, or only one link? Everything includes what is away, so nobody escapes to the other access point.
+- **Guest for a while:** online for as long as you choose. After that the router stops the internet by itself, even while the computer is off. Open the program within a week, so that it can make the cut permanent.
+- **Adding and removing:** add a device by its MAC address without the router's page, even before it has ever joined, and cut it in advance. Removing takes it off the list, and it shows as new if it comes back.
+- **Allow on Wi-Fi:** when WLAN Access on the router's page is set to allow only specific computers, this puts a device on that list, and **Keep off Wi-Fi** takes it off. The mode of the list never changes, and this computer and protected devices stay on it. It is about the router's own Wi-Fi, not a second access point.
+- **A long list?** At first it shows only the devices that are online, and any that are cut. **All**, **Cut** and **No name** above the list show the others, and the choice is remembered. **No name** has the devices that you have not recognised yet.
 - **Random MAC:** a phone can change its address and escape a cut. The list marks such devices.
 - The router allows a cut device one minute a day, at 4 am. Rules made on the router's own page are never touched.
 

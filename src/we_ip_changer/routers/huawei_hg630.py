@@ -1,7 +1,7 @@
 """Huawei HG630 V2 (firmware V100R001).
 
 The request shapes come from the router's own scripts: user_login.js, wan.js, link.js,
-menu.js, device_mngt.js, landevices.js, parent_control.js and sntp.js.
+menu.js, device_mngt.js, landevices.js, parent_control.js, sntp.js and wlan_access.js.
 """
 
 import base64
@@ -17,7 +17,7 @@ import urllib.request
 from dataclasses import replace
 from datetime import datetime
 
-from we_ip_changer.devices import ALL_DAY, Clock, Device, Rule, mac_key
+from we_ip_changer.devices import ALL_DAY, Clock, Device, Rule, WifiList, mac_key
 from we_ip_changer.errors import AppError, LoginRefused, NoReply, SessionExpired
 from we_ip_changer.routers.base import Router
 from we_ip_changer.wan import Connection, clean_ipv4
@@ -27,6 +27,7 @@ WAN_API = "/api/ntwk/wan"
 DEVICES_API = "/api/system/HostInfo"
 RULES_API = "/api/ntwk/macfilter"  # "Time Rules" on the parental control page
 CLOCK_API = "/api/ntwk/sntp"
+WIFI_LISTS_API = "/api/ntwk/wlanfilterone"  # "WLAN Access", one entry for each network
 # Values of "errcode". The router explains the second one as "maximum number reached".
 CSRF_REJECTED, DENIED = 1, 9004
 DISCONNECT, CONNECT = 1, 2  # values of "Trigger" in wan.js
@@ -183,6 +184,25 @@ def parse_rules(reply):
                 raise AppError("reply_unreadable") from None
         rules.append(rule)
     return rules
+
+
+def parse_wifi_lists(reply):
+    lists = []
+    for item in _items(reply):
+        entries, policy = item.get("MACAddresses"), str(item.get("MacFilterPolicy"))
+        if not item.get("ID") or not isinstance(entries, list) or not policy.isdigit():
+            raise AppError("reply_unreadable")
+        if not all(isinstance(e, dict) and mac_key(e.get("MACAddress")) for e in entries):
+            raise AppError("reply_unreadable")  # writing it back would lose somebody
+        lists.append(WifiList(str(item["ID"]), str(item.get("FrequencyBand") or ""),
+                              _yes(item.get("MACAddressControlEnabled")), int(policy), tuple(entries)))  # fmt: skip
+    return lists
+
+
+def wifi_list_data(changed):
+    """The router replaces the whole list and its mode at once, so both are always sent."""
+    return {"ID": changed.id, "FrequencyBand": changed.band, "MACAddressControlEnabled": changed.enabled,
+            "MacFilterPolicy": changed.policy, "MacFilters": list(changed.entries)}  # fmt: skip
 
 
 def rule_data(rule):
@@ -363,9 +383,15 @@ class HuaweiHG630(Router):
     def remove_rule(self, rule_id):
         self._command(RULES_API, action="delete", data={"ID": rule_id})
 
+    def wifi_lists(self):
+        return parse_wifi_lists(self._read(WIFI_LISTS_API))
+
+    def save_wifi_list(self, changed):
+        self._command(WIFI_LISTS_API, data=wifi_list_data(changed))
+
     def raw_replies(self):
         replies = {}
-        for path in (DEVICES_API, RULES_API, CLOCK_API, WAN_API):
+        for path in (DEVICES_API, RULES_API, CLOCK_API, WAN_API, WIFI_LISTS_API):
             try:
                 replies[path] = self._read(path)
             except AppError as e:

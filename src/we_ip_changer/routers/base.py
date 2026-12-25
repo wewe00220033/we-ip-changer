@@ -71,6 +71,13 @@ class Router(ABC):
     def remove_rule(self, rule_id):
         raise AppError("devices_unsupported", title=self.title)
 
+    def wifi_lists(self):
+        """A `WifiList` for each Wi-Fi network, where the model has them."""
+        return []
+
+    def save_wifi_list(self, changed):
+        raise AppError("devices_unsupported", title=self.title)
+
     def raw_replies(self):
         """{what was asked: the undecoded answer, or an AppError}, to see how a router differs.
         Only reads."""

@@ -9,7 +9,8 @@ from fake_router import GUEST, MADE_UP, PC, PC_IP, PHONE, TV, WAN_ID, host, real
 from we_ip_changer import cli, config, credentials, history, household, i18n, network, watcher
 from we_ip_changer.control import Control, shape
 from we_ip_changer.devices import NEVER, cut_rule, end_of, mac_key, week_until
-from we_ip_changer.errors import AppError
+from we_ip_changer.errors import AppError, NoReply
+from we_ip_changer.routers.huawei_hg630 import HuaweiHG630 as Router
 from we_ip_changer.service import Service
 
 RULES, WAN = "/api/ntwk/macfilter", "/api/ntwk/wan"
@@ -270,8 +271,12 @@ def test_one_phone_in_two_rows(control, fake):
     household.rename([PHONE], "Kid")
     household.rename([GUEST], "kid")
     home = control.cut([PHONE], HOUR)
-    assert fake.offline() == {PHONE, GUEST} and home.row(PHONE).looks_like is None
+    assert fake.offline() == {PHONE} and home.row(PHONE).looks_like is None, "one link of a person"
+    home = control.cut(home.row(PHONE).mates, HOUR)
+    assert fake.offline() == {PHONE, GUEST}
     control.restore([GUEST])
+    assert fake.offline() == {PHONE}
+    control.restore(home.row(GUEST).mates)
     assert fake.offline() == set() and fake.rules == []
 
 
@@ -326,6 +331,221 @@ def test_the_right_line_among_those_of_a_real_router(control, fake):
     assert fake.stay_down
     control.restore_line()
     assert not fake.stay_down
+
+
+# --- persons and the list ------------------------------------------------------------------
+
+
+def test_a_person_has_everything_with_the_same_name(control, fake):
+    two_access_points(fake)
+    household.rename([PHONE, GUEST], "Kid")
+    people = control.look().people
+    assert [[r.device.key for r in rows] for rows in people] == [[PC], [PHONE, GUEST], [TV]]
+
+
+def test_a_device_added_by_hand_is_cut_before_it_ever_joins(control, fake):
+    home = control.look()
+    assert home.add("00-00-5e-00-53-04", "Cousin") == GUEST
+    home = home.with_book(household.book())
+    assert home.row(GUEST).name == "Cousin" and not home.row(GUEST).device.active
+    control.cut([GUEST], None)
+    fake.hosts.append(host(GUEST, "their-phone", "192.168.1.20"))
+    assert GUEST in fake.offline()
+    row = control.look().row(GUEST)
+    assert row.name == "Cousin" and row.cut
+
+
+def test_adding_by_ip_and_what_is_no_address(control, fake):
+    fake.hosts.insert(0, host(GUEST, "old", "192.168.1.8", active=False))
+    home = control.look()
+    assert home.add("192.168.1.8", "Kid") == PHONE, "the one that has this IP now"
+    for wrong, code in (("192.168.1.77", "ip_unknown"), ("hello", "mac_wrong"), ("", "mac_wrong"),
+                        ("01:00:5E:00:53:01", "mac_wrong"), ("FF:FF:FF:FF:FF:FF", "mac_wrong"),
+                        ("00:00:00:00:00:00", "mac_wrong")):  # fmt: skip
+        assert problem(lambda wrong=wrong: home.add(wrong, "x")) == code
+    assert problem(lambda: home.add(TV, " ")) == "name_missing"
+    assert household.book().names == {PHONE: "Kid"}
+
+
+def test_a_person_keeps_a_device_that_the_router_forgot(control, fake):
+    two_access_points(fake)
+    household.rename([PHONE, GUEST], "Kid")
+    fake.hosts = [h for h in fake.hosts if h["MACAddress"] != GUEST]
+    home = control.look()
+    assert set(home.row(PHONE).mates) == {PHONE, GUEST}
+    control.cut(home.row(PHONE).mates, None)
+    assert {d["MACAddress"] for d in fake.rules[0]["Devices"]} == {PHONE, GUEST}
+
+
+def test_a_forgotten_device_comes_back_as_a_new_one(control, fake):
+    control.look()
+    household.rename([MADE_UP], "Visitor")
+    household.forget([MADE_UP])
+    assert control.look().row(MADE_UP) is None, "the router still lists it, offline"
+    assert control.look().row(MADE_UP) is None
+    fake.hosts[3] |= {"Active46": True, "Active": True}
+    row = control.look().row(MADE_UP)
+    assert row.new and row.name != "Visitor" and not row.named
+    fake.hosts[3] |= {"Active46": False, "Active": False}
+    assert control.look().row(MADE_UP), "and stays until it is removed again"
+
+
+def test_a_file_from_before_0_7(control, home):
+    household.protect([PHONE], True)
+    path = home / "devices.json"
+    old = json.loads(path.read_text())
+    del old["hidden"]
+    path.write_text(json.dumps(old))
+    assert household.book().protected == (PHONE,) and control.look().row(PHONE).protected
+
+
+# --- guests --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("start", STARTS)
+@pytest.mark.parametrize("length", LENGTHS)
+def test_a_guest_is_online_exactly_for_the_time(fake, start, length):
+    start = datetime.fromisoformat(start)
+    end = end_of(start, length)
+    fake.hosts = [host(PHONE, "", "")]
+    from we_ip_changer.routers.huawei_hg630 import rule_data
+
+    assert fake.change_rule("create", rule_data(cut_rule("guest", [PHONE], start, end))) == 0
+    now = start
+    while now < end:
+        assert fake.allows(PHONE, now) or (now.hour, now.minute) == (23, 59)
+        now += MINUTE
+    for now in (end + timedelta(minutes=n) for n in range(int((start + 6 * DAY - end) / MINUTE))):
+        assert not fake.allows(PHONE, now) or (now.hour * 60 + now.minute) == NEVER[0]
+
+
+def test_a_guest_ends_with_the_computer_off_and_stays_offline(control, fake, pace):
+    home = control.welcome([PHONE], 2 * HOUR)
+    row = home.row(PHONE)
+    assert row.guest and not row.cut and PHONE not in fake.offline()
+    assert home.end(row.guest) == datetime.fromtimestamp(pace.clock()) + 2 * HOUR
+    pace.time += 2 * 3600
+    assert PHONE in fake.offline() and control.is_due(), "the router did it"
+    pace.time += 24 * 3600
+    control.catch_up()
+    row = control.look().row(PHONE)
+    assert row.cut and row.cut.until is None and not row.guest and len(fake.rules) == 1
+    assert len(offline_minutes(fake, PHONE, fake.now(), 14)) == 14 * (24 * 60 - 1)
+    control.restore([PHONE])
+    assert fake.rules == []
+
+
+def test_ended_guests_join_the_open_cut_even_on_a_full_router(control, fake, pace):
+    control.welcome([PHONE], HOUR)
+    control.welcome([TV], 2 * HOUR)
+    fake.max_rules = 2
+    pace.time += 3 * 3600
+    control.look()
+    assert fake.offline() == {PHONE, TV} and [r["RuleName"] for r in fake.rules] == ["weip-dev-open"]
+
+
+def test_a_device_never_has_two_rules(control, fake):
+    for act in (lambda: control.cut([PHONE], None), lambda: control.welcome([PHONE], HOUR),
+                lambda: control.cut_others(HOUR), lambda: control.welcome([PHONE], DAY),
+                lambda: control.cut([PHONE], HOUR)):  # fmt: skip
+        act()
+        assert sum(PHONE in [d["MACAddress"] for d in r["Devices"]] for r in fake.rules) == 1
+    assert fake.offline() == {PHONE, TV, MADE_UP}
+
+
+def test_who_can_be_a_guest(control, fake):
+    household.protect([TV], True)
+    for key in (PC, TV):
+        assert problem(lambda key=key: control.welcome([key], HOUR)) == "device_guarded"
+    for length in (None, timedelta(days=7)):
+        assert problem(lambda length=length: control.welcome([PHONE], length)) == "cut_length"
+    fake.clock_status = "Unsynchronized"
+    assert problem(lambda: control.welcome([PHONE], HOUR)) == "router_clock_wrong"
+    assert fake.rules == []
+
+
+# --- the router's own Wi-Fi list --------------------------------------------------------------
+
+WIFI = "/api/ntwk/wlanfilterone"
+
+
+def test_the_wifi_list_gets_one_more_and_nothing_else_changes(control, fake, home):
+    fake.allow_only(PC, PHONE)
+    before = json.loads(json.dumps(fake.wifi_lists))
+    seen = control.look()
+    assert seen.lets_in(PHONE) and seen.lets_in(TV) is False and fake.count(WIFI) == 0
+    seen = control.allow([TV], True)
+    assert fake.allowed() == [PC, PHONE, TV] and seen.lets_in(TV)
+    kept = json.loads((home / "wifi-lists.json").read_text())
+    assert [e["MACAddress"] for e in kept[0]["entries"]] == [PC, PHONE]
+    control.allow([TV], False)
+    assert fake.wifi_lists == before
+    control.allow([PHONE], True)
+    assert fake.count(WIFI) == 2, "nothing to change, nothing sent"
+
+
+def test_the_list_keeps_its_spelling(control, fake):
+    fake.allow_only(PC.lower())
+    control.allow([PHONE], True)
+    assert fake.allowed() == [PC.lower(), PHONE.lower()]
+
+
+def test_nobody_locks_themselves_out(control, fake, monkeypatch):
+    fake.allow_only(PC, TV, PHONE)
+    household.protect([TV], True)
+    for key in (PC, TV):
+        assert problem(lambda key=key: control.allow([PHONE, key], False)) == "wifi_guarded"
+    monkeypatch.setattr(network, "own_address", lambda: None)
+    assert problem(lambda: control.allow([PHONE], False)) == "own_device_unknown"
+    monkeypatch.setattr(network, "own_address", lambda: PC_IP)
+    fake.allow_only(PHONE)
+    assert problem(lambda: control.allow([PHONE], False)) == "wifi_last"
+    fake.allow_only(*(f"00:00:5E:00:53:{n:02X}" for n in range(1, 33)))
+    assert problem(lambda: control.allow([MADE_UP], True)) == "wifi_full"
+    assert fake.count(WIFI) == 0
+
+
+@pytest.mark.parametrize("mode", [
+    {"MACAddressControlEnabled": False}, {"MacFilterPolicy": 0},
+])  # fmt: skip
+def test_only_a_list_that_lets_in_is_ever_changed(control, fake, mode):
+    fake.allow_only(PC)
+    fake.wifi_lists[0] |= mode
+    assert control.look().lets_in(TV) is None
+    assert problem(lambda: control.allow([TV], True)) == "wifi_open"
+    assert fake.count(WIFI) == 0
+
+
+@pytest.mark.parametrize("fault", ["loses", "opens", "ignored"])
+def test_a_wifi_list_that_came_out_wrong_is_put_back(control, fake, fault):
+    fake.allow_only(PC, PHONE)
+    before = json.loads(json.dumps(fake.wifi_lists))
+    fake.wifi_fault = fault
+    assert problem(lambda: control.allow([TV], True)) == "wifi_unconfirmed"
+    assert fake.wifi_lists == before
+
+
+def test_wifi_that_drops_while_it_changes(control, fake, monkeypatch):
+    fake.allow_only(PC)
+    fake.wifi_fault = "no answer"
+    read, gone = Router.wifi_lists, [True] * 4
+
+    def flaky(self):
+        if fake.count(WIFI) and gone:
+            gone.pop()
+            raise NoReply("router_unreachable", host="", reason="")
+        return read(self)
+
+    monkeypatch.setattr(Router, "wifi_lists", flaky)
+    control.allow([TV], True)
+    assert fake.allowed() == [PC, TV]
+
+
+def test_an_unreadable_wifi_list_is_never_written(control, fake):
+    fake.allow_only(PC)
+    fake.wifi_lists[0]["MACAddresses"].append({"MACAddress": "?"})
+    assert len(control.look().rows) == 4
+    assert problem(lambda: control.allow([TV], True)) == "wifi_open" and fake.count(WIFI) == 0
 
 
 # --- everyone else -------------------------------------------------------------------------

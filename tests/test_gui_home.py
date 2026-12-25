@@ -48,7 +48,8 @@ def look(dialog, line):
 
 
 def badge(dialog, line, key, **params):
-    return i18n.text(key, **params) in dialog.table.set(line, "state")
+    """One of them, not a part of one: the word for "away" can contain the word for "online"."""
+    return i18n.text(key, **params) in dialog.table.set(line, "state").strip("\u202b\u202c").split(" · ")
 
 
 def test_each_state_has_a_colour_and_a_word(devices, window, fake):  # noqa: F811

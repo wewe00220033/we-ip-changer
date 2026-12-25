@@ -47,6 +47,8 @@ class HandoverTest {
         assertEquals(listOf("Phone" to "أحمد"), news.renamed)
         assertEquals("without a name, the address", listOf(one), news.guarded)
         assertFalse(news.isEmpty)
+        val only = Handover(mapOf(two to "New"), emptySet()).news(old)
+        assertEquals("changed, not added", listOf("Phone" to "New") to emptyList<String>(), only.renamed to only.named)
         assertTrue("a second time nothing is left", real.news(old.take(real)).isEmpty)
         assertEquals(listOf("أحمد", "التليفزيون / TV+ \uD83D\uDCFA"), real.news(Book()).named)
     }

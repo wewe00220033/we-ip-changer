@@ -7,7 +7,7 @@
 - It never goes back while this computer or a protected device is on the router's Wi-Fi without being on the list. Everyone else who would lose the Wi-Fi is named first.
 - The list is kept on this computer before a change, read back after it, and restored if the router lost it. As long as the Wi-Fi is open, both windows say so.
 - The third mode of the router, which keeps certain devices out, is shown and never changed.
-- Not tried on a real router yet.
+- Tried on a real router after the release: opened, and back to the listed devices.
 
 ## 0.7.2
 

@@ -8,6 +8,8 @@
 
 نسخة الويندوز في [فرع main](https://github.com/wewe00220033/we-ip-changer).
 
+📖 **نسيت حاجة أو حصلت مشكلة؟** [الدليل الكامل](https://github.com/wewe00220033/we-ip-changer/blob/main/docs/GUIDE.md): إيه الممكن وإيه لأ، وخطوة بخطوة، والمشاكل وحلها، والطوارئ.
+
 <p dir="ltr">
 <img src="docs/ar-1-start.png" width="24%" alt="البداية">
 <img src="docs/ar-2-link.png" width="24%" alt="ربط الراوتر">

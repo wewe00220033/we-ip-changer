@@ -10,6 +10,8 @@ The Windows program is on the [main branch](https://github.com/wewe00220033/we-i
 
 The pictures come from the app's tests, and the addresses in them are examples.
 
+📖 **Full guide, in Arabic:** [what it can and cannot do, step by step, problems and emergencies](https://github.com/wewe00220033/we-ip-changer/blob/main/docs/GUIDE.md).
+
 ## Install
 
 1. On the phone, open the [releases page](https://github.com/wewe00220033/we-ip-changer/releases) and download `we-ip-changer.apk`. It needs Android 8 or later.

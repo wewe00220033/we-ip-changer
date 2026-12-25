@@ -50,7 +50,7 @@ Tap **Devices**, and then any device:
 - **Add a device** by its MAC address without the router's page, and remove it from the list. **No name** shows the devices that you have not recognised yet.
 - **Allow on Wi-Fi** is there when WLAN Access on the router's page is set to allow only specific computers. The mode of the list never changes, and this phone and protected devices stay on it.
 - **Random MAC:** a phone that changes its address escapes a cut. The list marks such devices.
-- Rules made on the router's own page are never touched. The app's own rules are the same as those of the Windows program, so you can cut here and restore there. Cutting the line of the whole home, you included, is only in the Windows program.
+- Rules made on the router's own page are never touched. The app's own rules are the same as those of the Windows program, so you can cut here and restore there. Cutting the whole home, you included, is only in the Windows program.
 
 ## Security
 

@@ -8,6 +8,8 @@ Changes the public IP of a WE (Telecom Egypt) line through a **Huawei HG630 V2**
 
 > **Status:** tried on a real Huawei HG630 V2 and WE line: the IP changed at the first attempt, in 28 seconds, without a reboot. That was one run, and yours may take longer or shorter.
 
+📖 **Full guide, in Arabic:** [what it can and cannot do, step by step, problems and emergencies](docs/GUIDE.md).
+
 ## Start
 
 You need [Python](https://www.python.org/downloads/) 3.10 or newer. There are no other dependencies.

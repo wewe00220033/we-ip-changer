@@ -1,5 +1,7 @@
 package weip
 
+import java.time.LocalDateTime
+
 /** Waiting that can be cancelled, and replaced by fake time in tests. */
 open class Pace {
     private val lock = Object()
@@ -7,6 +9,9 @@ open class Pace {
 
     /** Seconds from any fixed moment. */
     open fun now(): Double = System.nanoTime() / 1e9
+
+    /** The time on the phone's own clock. */
+    open fun clock(): LocalDateTime = LocalDateTime.now()
 
     open fun sleep(seconds: Int) {
         val end = now() + seconds

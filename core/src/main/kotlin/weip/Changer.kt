@@ -49,47 +49,7 @@ class Changer(
 ) {
     private fun say(text: Text, vararg args: Any) = emit(Message(text, *args))
 
-    /** A logged-in router. It is always logged out at the end, whatever happens. */
-    private inner class Session(private val login: Login) {
-        private val model = routers.firstOrNull { it.id == login.model } ?: throw AppError(Text.SAVED_UNREADABLE)
-        private val router = model.open(login.host, login.fingerprint, net, limits.requestSeconds)
-        private var renewals = 2
-
-        fun signIn() = try {
-            router.login(login.user, login.password)
-        } catch (e: LoginRefused) {
-            if (!e.wrongPassword) throw e
-            logins.forget() // trying it again next time would soon lock the router
-            throw AppError(Text.SAVED_WRONG)
-        }
-
-        fun close() {
-            if (!router.logout() && !router.logout()) say(Text.LOGOUT_UNCONFIRMED)
-        }
-
-        /** If the login had ended, log in and run the action again. */
-        fun <T> ask(action: (Router) -> T): T {
-            while (true) {
-                try {
-                    return action(router)
-                } catch (e: SessionExpired) {
-                    if (renewals-- <= 0) throw e
-                    say(Text.SESSION_RENEWED)
-                    signIn()
-                }
-            }
-        }
-    }
-
-    private fun <T> session(work: (Session) -> T): T {
-        val session = Session(logins.load() ?: throw AppError(Text.NOT_LINKED))
-        try {
-            session.signIn()
-            return work(session)
-        } finally {
-            session.close()
-        }
-    }
+    private val sessions = Sessions(logins, net, limits, routers, emit)
 
     /** Try the login once and save it only if it works. */
     fun link(host: String, user: String, password: String, model: RouterModel = routers.first()) {
@@ -105,7 +65,7 @@ class Changer(
         say(Text.SETUP_DONE)
     }
 
-    fun status() = Status(session { it.ask(Router::connections) }, lookup.ask())
+    fun status() = Status(sessions.open { it.ask(Router::connections) }, lookup.ask())
 
     /** Dial until the public IP is proven to be different. */
     fun change(): Outcome {
@@ -113,7 +73,7 @@ class Changer(
         say(Text.CHECKING_IP)
         val before = confirmedIp(0) ?: throw AppError(Text.IP_UNKNOWN_BEFORE)
         say(Text.IP_NOW, before)
-        return session { session ->
+        return sessions.open { session ->
             val target = pick(session.ask(Router::connections))
             say(Text.CONNECTION, target.name, target.ipv4)
             change(session, target, before)
@@ -182,7 +142,7 @@ class Changer(
 
     /** Only ever on the user's own request. */
     fun reboot() {
-        session { session ->
+        sessions.open { session ->
             pace.stopIfCancelled()
             try {
                 session.ask(Router::reboot)

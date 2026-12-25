@@ -6,7 +6,11 @@ import java.net.InetAddress
 import java.net.Socket
 import java.security.KeyStore
 import java.security.Security
+import java.time.DayOfWeek
+import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
 import java.util.Base64
+import java.util.Locale
 import java.util.UUID
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
@@ -37,6 +41,84 @@ class FakeRouter : AutoCloseable {
     val calls: MutableList<Call> = java.util.Collections.synchronizedList(mutableListOf())
 
     val problems: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+
+    /** The fields of a real HG630 V2 that matter here. The addresses are reserved for examples. */
+    class Host(val mac: String, val name: String, val ip: String, @Volatile var active: Boolean = true, val port: String = "SSID1")
+
+    val hosts = mutableListOf(
+        Host(PHONE, "my-phone", PHONE_IP), Host(TV, "tv", "192.168.1.9"), Host(PC, "desktop", "192.168.1.7", port = "LAN1"),
+        Host(KID, "Kid-Phone-Wireless", "192.168.1.10", active = false), Host(KID_CABLE, "Kid-Phone-Ethernet", "192.168.1.31", port = "LAN4"),
+    )
+    val rules: MutableList<Map<String, Any>> = java.util.Collections.synchronizedList(mutableListOf())
+    @Volatile var maxRules = 8
+    @Volatile var clock: () -> LocalDateTime = { LocalDateTime.now() }
+    @Volatile var clockStatus = "Synchronized"
+    val lostReplies = mutableListOf<String>() // actions on rules that are carried out without an answer
+    val ignored = mutableListOf<String>() // actions on rules that are accepted without any effect
+    @Volatile var allowed: List<String>? = null // the Wi-Fi's allow list; null while everybody may join
+    @Volatile var wifiFault = "" // what goes wrong when it is saved: "ignored", "loses", "opens" or "no answer"
+    private var nextRule = 1
+
+    /** Does the internet work for this device then? What the rules are for. */
+    fun allows(mac: String, moment: LocalDateTime): Boolean = synchronized(this) {
+        val time = "%02d:%02d".format(Locale.ROOT, moment.hour, moment.minute)
+        val day = nameOf(moment.dayOfWeek)
+        rules.filter { it["Enable"] == 1 && mac in macsOf(it) }.all {
+            val from = if (it["TimeMode"] == "0") "Daily" else day
+            (from == "Daily" || it[day + "enable"] == true) &&
+                time >= it[from + "From"].toString() && time < it[from + "To"].toString()
+        }
+    }
+
+    fun offline(moment: LocalDateTime = clock()) = hosts.map { it.mac }.filterNot { allows(it, moment) }.toSet()
+
+    fun macsOf(rule: Map<String, Any>) = (rule["Devices"] as List<*>).map { (it as Map<*, *>)["MACAddress"].toString() }
+
+    private fun nameOf(day: DayOfWeek) = day.name.lowercase(Locale.ROOT).replaceFirstChar { it.uppercase(Locale.ROOT) }
+
+    /** The error number. */
+    private fun changeRule(action: String, data: JSONObject): Int {
+        val known = rules.firstOrNull { it["ID"] == data.text("ID") }
+        if (action == "delete") return if (known != null && rules.remove(known)) 0 else 9003
+        val rule = plain(data)
+        val times = (listOf("Daily") + DayOfWeek.values().map(::nameOf)).map { data.text(it + "From") to data.text(it + "To") }
+        val good = times.all { (from, to) -> from.length == 5 && to.length == 5 && from < to }
+        if (!good || macsOf(rule).isEmpty() || data.text("RuleName").length !in 1..64) return 9003
+        if (rules.any { it["RuleName"] == data.text("RuleName") && it !== known }) return 9003
+        if (action == "update") {
+            if (known == null) return 9003
+            rules[rules.indexOf(known)] = rule
+            return 0
+        }
+        if (rules.size >= maxRules) return 9004
+        rules += rule + ("ID" to "InternetGatewayDevice.X_TimeRule.${nextRule++}.")
+        return 0
+    }
+
+    /** A rule made on the router's own page. */
+    fun ownRule(mac: String) {
+        rules += mapOf(
+            "ID" to "InternetGatewayDevice.X_TimeRule.${nextRule++}.", "RuleName" to "homework", "Enable" to 1, "TimeMode" to "0",
+            "DailyFrom" to "08:00", "DailyTo" to "23:00", "Devices" to listOf(mapOf("MACAddress" to mac)),
+        )
+    }
+
+    private fun plain(data: JSONObject): Map<String, Any> = data.keys().asSequence().associateWith { key ->
+        val value = data.get(key)
+        if (value is org.json.JSONArray) (0 until value.length()).map { plain(value.getJSONObject(it)) } else value
+    }
+
+    /** The whole list and its mode are replaced by what was sent, as on the router. */
+    private fun changeWifi(data: JSONObject): Int {
+        val macs = data.getJSONArray("MacFilters").let { list -> (0 until list.length()).map { list.getJSONObject(it).text("MACAddress") } }
+        if (data.text("ID") != WIFI_ID || data.text("FrequencyBand") != "2.4GHz" || macs.size > 32) return 9003
+        val fault = wifiFault
+        if (fault != "no answer") wifiFault = ""
+        if (fault == "ignored") return 0
+        val on = data.getBoolean("MACAddressControlEnabled") && data.getInt("MacFilterPolicy") == 1 && fault != "opens"
+        allowed = if (!on) null else if (fault == "loses") macs.take(1) else macs
+        return 0
+    }
 
     private var downPolls = 0
     private var csrf = Csrf("p0", "t0")
@@ -115,9 +197,35 @@ class FakeRouter : AutoCloseable {
                     "<meta name=\"csrf_token\" content=\"${csrf.token}\"/>")
             }
             path == WAN && authed -> Reply("while(1); /*[${wans().joinToString(",") { toJson(it) }}]*/")
+            !authed -> Reply("", 404)
+            path == DEVICES -> list(hosts.map(::fields))
+            path == RULES -> list(rules)
+            path == CLOCK -> {
+                val time = clock().truncatedTo(ChronoUnit.SECONDS).plusNanos(1).toString().take(19) // with its seconds
+                Reply("while(1); /*${toJson(mapOf("CurrentLocalTime" to "$time+02:00", "Status" to clockStatus))}*/")
+            }
+            path == WIFI -> list(
+                listOf(
+                    wifi(WIFI_ID, allowed != null, allowed.orEmpty()),
+                    wifi(WIFI_ID.replace("1.", "2."), false, emptyList()), // the guest network, turned off
+                ),
+            )
             else -> Reply("", 404)
         }
     }
+
+    private fun list(items: List<Map<String, Any>>) = Reply("while(1); /*${toJson(items)}*/")
+
+    private fun fields(host: Host) = mapOf(
+        "ID" to "InternetGatewayDevice.LANDevice.1.Hosts.Host.${host.mac.last()}.", "ActualName" to "", "HostName" to host.name,
+        "MACAddress" to host.mac, "IPAddress" to host.ip, "Active46" to host.active, "Active" to host.active,
+        "AddressSource" to "DHCP", "LeaseTime" to "7260", "Layer2Interface" to host.port, "ParentControl" to false,
+    )
+
+    private fun wifi(id: String, on: Boolean, macs: List<String>) = mapOf(
+        "ID" to id, "FrequencyBand" to "2.4GHz", "Name" to "x", "SSID" to "example", "MACAddressControlEnabled" to on,
+        "MacFilterPolicy" to 1, "MACAddresses" to macs.map { mapOf("MACAddress" to it) },
+    )
 
     private fun wans(): List<Map<String, Any>> {
         val up = downPolls-- <= 0
@@ -152,6 +260,17 @@ class FakeRouter : AutoCloseable {
                 expireAfterReset = false
                 if (dropResetReply) return null
             }
+            path == RULES -> {
+                if (action!! in ignored) return json("errcode" to 0)
+                val code = changeRule(action, data!!)
+                return if (lostReplies.remove(action)) null else json("errcode" to code)
+            }
+            path == WIFI -> {
+                val lost = wifiFault == "no answer"
+                val code = changeWifi(data!!)
+                if (lost) wifiFault = ""
+                return if (lost) null else json("errcode" to code)
+            }
             path != REBOOT -> return Reply("", 404)
         }
         return json("errcode" to 0)
@@ -180,6 +299,18 @@ class FakeRouter : AutoCloseable {
         const val LOGIN = "/api/system/user_login"
         const val LOGOUT = "/api/system/user_logout"
         const val REBOOT = "/api/service/reboot.cgi"
+        const val DEVICES = "/api/system/HostInfo"
+        const val RULES = "/api/ntwk/macfilter"
+        const val CLOCK = "/api/ntwk/sntp"
+        const val WIFI = "/api/ntwk/wlanfilterone"
+        const val WIFI_ID = "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1."
+        const val PHONE_IP = "192.168.1.8"
+        const val PC = "00:00:5E:00:53:01"
+        const val PHONE = "00:00:5E:00:53:02"
+        const val TV = "00:00:5E:00:53:03"
+        const val KID = "02:00:5E:00:53:05" // made up by the phone
+        const val KID_CABLE = "00:00:5E:00:53:08"
+        const val STRANGER = "00:00:5E:00:53:77"
         const val WAN_ID = "InternetGatewayDevice.WANDevice.2.WANConnectionDevice.1.WANPPPConnection.1."
 
         private fun secureServer(): SSLServerSocket {
@@ -207,11 +338,23 @@ class FakeLogins(var saved: Login? = null) : Logins {
     override fun forget() { saved = null }
 }
 
+/** Keeps the book in memory. */
+class FakeBooks(var book: Book = Book()) : Books {
+    val kept = mutableListOf<List<WifiList>>()
+    override fun load() = book
+    override fun save(book: Book) { this.book = book }
+    override fun keepWifi(lists: List<WifiList>) { kept += lists }
+}
+
 /** Time that passes at once. `onSleep` can act in the middle of a job. */
 class FakePace(var onSleep: (FakePace) -> Unit = {}) : Pace() {
     private var time = 0.0
 
+    /** A Monday evening. */
+    var start: LocalDateTime = LocalDateTime.of(2026, 3, 2, 20, 0)
+
     override fun now() = time
+    override fun clock(): LocalDateTime = start.plusSeconds(time.toLong())
 
     override fun sleep(seconds: Int) {
         if (seconds > 0) onSleep(this)

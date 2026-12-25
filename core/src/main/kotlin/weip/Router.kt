@@ -17,6 +17,25 @@ interface Router {
     fun pppReset(id: String)
 
     fun reboot()
+
+    // --- the devices at home -----------------------------------------------------------
+
+    fun devices(): List<Device>
+
+    fun clock(): Clock
+
+    /** The time rules, also those that the user made on the router's own page. */
+    fun rules(): List<Rule>
+
+    /** Replaces the rule with this id, or makes a new one when the id is empty. */
+    fun saveRule(rule: Rule)
+
+    fun removeRule(id: String)
+
+    fun wifiLists(): List<WifiList>
+
+    /** Replaces the whole list and its mode at once, so a wrong one locks everybody out. */
+    fun saveWifiList(changed: WifiList)
 }
 
 /** `id` is saved with the login, so it must never change. */

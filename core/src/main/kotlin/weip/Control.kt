@@ -1,0 +1,336 @@
+package weip
+
+import java.time.Duration
+import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
+
+/** One device as the user sees it. */
+data class Row(
+    val device: Device,
+    val name: String = "",
+    val named: Boolean = false, // by the user
+    val mine: Boolean = false,
+    val guardedItself: Boolean = false,
+    val new: Boolean = false,
+    val cut: Rule? = null,
+    val guest: Rule? = null, // online only until this ends
+    val otherRule: String? = null, // the name of a rule that somebody else made for it
+    val mates: List<String> = emptyList(), // all addresses that the user gave this name, its own included
+    val guarded: Boolean = false, // one of these is this phone or protected
+    val looksLike: String? = null, // the name of another row that may be the same device
+)
+
+data class Home(
+    val rows: List<Row>,
+    val clock: Clock,
+    val offset: Duration, // this phone's time minus the router's
+    val wifi: List<WifiList> = emptyList(), // those that keep strangers out
+) {
+    /** The rule for everyone else, while there is one. */
+    val cut = rows.firstNotNullOfOrNull { row -> row.cut?.takeIf { it.use == Use.HOME } }
+
+    /** Devices that joined after everyone else was cut. */
+    val outside = if (cut == null) emptyList() else others.filter { it.cut == null && it.guest == null }.map { it.name }
+
+    /** Those that a cut of everyone else is for, online or not. */
+    val others get() = rows.filter { !it.guarded && it.otherRule == null }
+
+    /** The rows by person: a name that the user gave to several addresses is one person. */
+    val people get() = rows.groupBy { it.mates }.values.toList()
+
+    fun row(key: String) = rows.firstOrNull { it.device.key == key }
+
+    fun mates(row: Row) = row.mates.mapNotNull(::row)
+
+    /** May this address join the router's own Wi-Fi? Null when everybody may. */
+    fun letsIn(key: String) = if (wifi.isEmpty()) null else wifi.all { key in it.keys }
+
+    /** The end of a rule on this phone's clock, in whole minutes. */
+    fun end(rule: Rule): LocalDateTime? = rule.until?.plus(offset)?.plusSeconds(30)?.truncatedTo(ChronoUnit.MINUTES)
+
+    /** The same devices after a name, a protection or the list itself has changed. */
+    fun with(book: Book) = copy(rows = named(listed(rows, book), book))
+
+    /** The address for a MAC or an IP that the user typed. */
+    fun find(written: String): String {
+        val key = macKey(written)
+        if (key.isNotEmpty()) return key.takeIf(::oneDevice) ?: throw AppError(Text.MAC_WRONG)
+        val ip = cleanIpv4(written)
+        if (ip.isEmpty()) throw AppError(Text.MAC_WRONG)
+        val found = rows.filter { it.device.ip == ip }.maxByOrNull { it.device.active } // old ones may still have it
+        return found?.device?.key ?: throw AppError(Text.IP_UNKNOWN)
+    }
+
+    /** Says that two addresses are one person's. Both get one name, which nobody else has. */
+    fun link(book: Book, key: String, other: String): Book {
+        val keys = (row(key)?.mates ?: listOf(key)) + (row(other)?.mates ?: listOf(other))
+        val taken = book.names.filterKeys { it !in keys }.values.map { it.lowercase() }
+        val wanted = book.names[key] ?: book.names[other] ?: row(key)?.name ?: key
+        var name = wanted
+        var number = 2
+        while (name.lowercase() in taken) name = "$wanted ${number++}"
+        return book.rename(keys, name)
+    }
+
+    companion object {
+        private val HOW = Regex("-(wireless|ethernet)$")
+
+        /** The router adds how a device is connected, so one phone appears under two names. */
+        private fun names(row: Row) = listOf(row.name, row.device.name, row.device.host)
+            .filter { it.isNotEmpty() }.map { it.lowercase().replace(HOW, "") }.toSet()
+
+        /** May these be one device? One that is online twice is two devices, perhaps of one model. */
+        private fun alike(one: Row, two: Row) =
+            !(one.device.active && two.device.active) && names(one).any { it in names(two) }
+
+        /** With everyone who has a name, so that a person's other phone is there before it joins, and
+         * without those taken off the list. What a rule is about stays in sight. */
+        internal fun listed(rows: List<Row>, book: Book): List<Row> {
+            val there = rows.filter {
+                val device = it.device
+                val busy = device.active || it.cut != null || it.guest != null
+                // A row that is here only for its name goes when the name does.
+                val real = (device.source + device.port + device.name + device.ip).isNotEmpty() || device.key in book.names
+                busy || device.key !in book.hidden && real
+            }
+            val keys = there.map { it.device.key }.toSet()
+            return there + book.names.keys.filter { it !in keys }.map { Row(Device(it)) }
+        }
+
+        /** Names and protection from the book. Rows that the user gave the same name are one person
+         * with several addresses, as with a phone that uses two access points. */
+        internal fun named(rows: List<Row>, book: Book): List<Row> {
+            val named = rows.map {
+                val key = it.device.key
+                val name = book.names[key] ?: it.device.name.ifEmpty { key }
+                it.copy(name = name, named = key in book.names, guardedItself = key in book.guarded)
+            }
+            val groups = named.groupBy { book.names[it.device.key]?.lowercase() ?: it.device.key }
+            return groups.values.flatMap { group ->
+                val mates = group.map { it.device.key }
+                val guarded = group.any { it.mine || it.guardedItself }
+                group.map { row ->
+                    val twin = named.firstOrNull { it.device.key !in mates && alike(row, it) }
+                    row.copy(mates = mates, guarded = guarded, looksLike = twin?.name)
+                }
+            }.sortedWith(compareBy({ !it.mine }, { !it.device.active }, { it.name.lowercase() }))
+        }
+    }
+}
+
+/** Who is online at home, and cutting the internet of one device or of everyone else.
+ *
+ * It is done with time rules on the router (`Devices.kt`), so the Wi-Fi stays connected and the
+ * router ends a timed cut by itself. The Windows program works with the same rules. `own` is this
+ * phone's address: Android does not tell an app its MAC. */
+class Control(
+    private val sessions: Sessions,
+    private val books: Books,
+    private val own: String?,
+    private val pace: Pace = Pace(),
+) {
+    // --- reading -----------------------------------------------------------------------
+
+    /** Everyone at home. Rules that have ended are deleted on the way. */
+    fun look(): Home = sessions.open { look(it) }
+
+    private fun look(session: Session): Home {
+        val before = books.load() // damage is noticed before anything is done
+        val clock = session.ask(Router::clock)
+        val rules = tidy(session, clock)
+        val devices = session.ask(Router::devices).associateBy { it.key }.toMutableMap()
+        books.edit { book -> book.meet(devices.keys, devices.values.filter { it.active }.map { it.key }.toSet()) }
+        // A device that the router has forgotten can still be in a rule, and must stay visible.
+        for (mac in rules.filter { it.use != null }.flatMap { it.macs }) {
+            val key = macKey(mac)
+            if (key.isNotEmpty()) devices.getOrPut(key) { Device(mac) }
+        }
+        val rows = devices.map { (key, device) ->
+            val its = rules.filter { key in it.keys && it.enabled }
+            Row(
+                device,
+                mine = device.active && !own.isNullOrEmpty() && device.ip == own,
+                new = before.known.isNotEmpty() && key !in before.known,
+                cut = its.firstOrNull { it.use == Use.DEVICE || it.use == Use.HOME },
+                guest = its.firstOrNull { it.use == Use.GUEST },
+                otherRule = its.firstOrNull { it.use == null }?.let { it.name.ifEmpty { "-" } },
+            )
+        }
+        val book = books.load()
+        return Home(Home.named(Home.listed(rows, book), book), clock, Duration.between(clock.now, pace.clock()), wifi(session))
+    }
+
+    /** Extra knowledge: a router that does not tell still shows its devices. */
+    private fun wifi(session: Session) = try {
+        session.ask(Router::wifiLists).filter { it.letsIn }
+    } catch (e: AppError) {
+        emptyList()
+    }
+
+    /** Deletes the rules that have ended: next week they would cut the same hours again. A guest
+     * whose time is over stays offline, so another rule takes over first. */
+    private fun tidy(session: Session, clock: Clock): List<Rule> {
+        val rules = session.ask(Router::rules)
+        val ended = rules.filter { it.ended(clock) }
+        for (rule in ended) {
+            if (rule.use == Use.GUEST && rule.macs.isNotEmpty()) {
+                val saved = save(session, cutRule(Use.DEVICE, rule.macs, clock.now, null), instead = rule.id)
+                if (saved.id == rule.id) continue
+            }
+            session.send { it.removeRule(rule.id) }
+        }
+        return if (ended.isEmpty()) rules else session.ask(Router::rules)
+    }
+
+    // --- one device, a person, or everyone else ------------------------------------------
+
+    /** Keeps these addresses offline for `length`, or until restored for null. For a whole person
+     * pass all of `Row.mates`. `sure` is needed for this phone and for protected devices. */
+    fun cut(keys: Collection<String>, length: Duration?, sure: Boolean = false): Home = sessions.open { session ->
+        val home = look(session)
+        cut(session, Use.DEVICE, chosen(home, keys, sure), end(home, length), home)
+        look(session)
+    }
+
+    /** Guests: online for `length` and offline after it. The router ends it by itself. */
+    fun welcome(keys: Collection<String>, length: Duration): Home = sessions.open { session ->
+        val home = look(session)
+        cut(session, Use.GUEST, chosen(home, keys, false), end(home, length), home)
+        look(session)
+    }
+
+    private fun chosen(home: Home, keys: Collection<String>, sure: Boolean): List<Row> {
+        val rows = keys.distinct().map { home.row(it) ?: throw AppError(Text.DEVICE_GONE) }
+        if (rows.isEmpty()) throw AppError(Text.DEVICE_GONE)
+        rows.firstOrNull { it.guarded && !sure }?.let { throw AppError(Text.DEVICE_GUARDED, it.name) }
+        rows.firstOrNull { it.otherRule != null }?.let { throw AppError(Text.DEVICE_OTHER_RULE, it.name, it.otherRule!!) }
+        return rows
+    }
+
+    /** Everyone except this phone and the protected devices. */
+    fun cutOthers(length: Duration?): Home = sessions.open { session ->
+        val home = look(session)
+        if (home.rows.none { it.mine }) throw AppError(Text.OWN_DEVICE_UNKNOWN)
+        val end = end(home, length)
+        // Somebody who is cut for longer than this stays so.
+        val rows = home.others.filterNot { it.cut?.use == Use.DEVICE && outlasts(it.cut, end) }
+        if (rows.isEmpty()) throw AppError(Text.NOBODY_TO_CUT)
+        cut(session, Use.HOME, rows, end, home)
+        look(session)
+    }
+
+    private fun outlasts(rule: Rule, end: LocalDateTime?) = rule.until == null || end != null && rule.until.isAfter(end)
+
+    private fun end(home: Home, length: Duration?): LocalDateTime? {
+        if (length == null) return null
+        if (length < Duration.ofMinutes(1) || length > MAX_CUT) throw AppError(Text.CUT_LENGTH, MAX_CUT.toDays())
+        if (!home.clock.right) throw AppError(Text.ROUTER_CLOCK_WRONG)
+        return endOf(home.clock.now, length)
+    }
+
+    private fun cut(session: Session, use: Use, rows: List<Row>, end: LocalDateTime?, home: Home) {
+        val rule = save(session, cutRule(use, rows.map { it.device.mac }, home.clock.now, end))
+        // Never two rules for one device: which of them would count is up to the router.
+        drop(session, rule.keys, Use.entries.toSet(), keep = rule.name)
+        // An earlier cut of everyone else may have had other devices in it.
+        if (use == Use.HOME) drop(session, null, setOf(Use.HOME), keep = rule.name)
+    }
+
+    /** Returns what was saved. It joins a rule with the same name, or takes the place of the one
+     * with the id `instead`, which works on a router that has no room for another. */
+    private fun save(session: Session, rule: Rule, instead: String = ""): Rule {
+        val twin = session.ask(Router::rules).firstOrNull { it.name == rule.name }
+        // Cuts with the same end share a rule: names stay different and rules are few.
+        val old = if (rule.use == Use.HOME) emptyList() else twin?.macs.orEmpty().filter { macKey(it) !in rule.keys }
+        val full = rule.copy(id = twin?.id ?: instead, macs = old + rule.macs)
+        session.send { it.saveRule(full) }
+        for (check in 1..CHECKS) {
+            if (session.ask(Router::rules).any(full::sameAs)) return full
+            if (check < CHECKS) pace.sleep(1)
+        }
+        throw AppError(Text.CUT_UNCONFIRMED)
+    }
+
+    /** Takes devices out of our rules, or all of them for null. Safe to repeat. */
+    private fun drop(session: Session, keys: Set<String>?, uses: Set<Use>, keep: String? = null) {
+        for (round in 0..CHECKS) {
+            val rules = session.ask(Router::rules)
+                .filter { it.use in uses && it.name != keep && (keys == null || it.keys.any(keys::contains)) }
+            if (rules.isEmpty()) return
+            if (round == CHECKS) break
+            for (rule in rules) {
+                val left = if (keys == null) emptyList() else rule.macs.filter { macKey(it) !in keys }
+                session.send { if (left.isEmpty()) it.removeRule(rule.id) else it.saveRule(rule.copy(macs = left)) }
+            }
+        }
+        throw AppError(Text.RESTORE_UNCONFIRMED)
+    }
+
+    /** Online again without an end, also for a guest. */
+    fun restore(keys: Collection<String>): Home = sessions.open { session ->
+        drop(session, keys.toSet(), Use.entries.toSet())
+        look(session)
+    }
+
+    /** Ends every cut. Guests keep their time. */
+    fun restoreAll(): Home = sessions.open { session ->
+        drop(session, null, setOf(Use.DEVICE, Use.HOME))
+        look(session)
+    }
+
+    // --- the router's own Wi-Fi list -------------------------------------------------------
+
+    /** Puts addresses on it, or takes them off. Its mode never changes, and neither this phone, a
+     * protected device nor the last entry is ever taken off. */
+    fun allow(keys: Collection<String>, on: Boolean): Home = sessions.open { session ->
+        val home = look(session)
+        if (home.wifi.isEmpty()) throw AppError(Text.WIFI_OPEN)
+        if (!on) {
+            home.rows.firstOrNull { it.guarded && it.device.key in keys }?.let { throw AppError(Text.WIFI_GUARDED, it.name) }
+            if (home.rows.none { it.mine }) throw AppError(Text.OWN_DEVICE_UNKNOWN)
+        }
+        val changes = home.wifi.map { it to if (on) it.plus(keys.distinct().sorted()) else it.minus(keys) }
+        for ((_, new) in changes) {
+            if (new.macs.size > WifiList.MOST) throw AppError(Text.WIFI_FULL, WifiList.MOST)
+            if (new.macs.isEmpty()) throw AppError(Text.WIFI_LAST)
+        }
+        for ((old, new) in changes.filterNot { (old, new) -> new.sameAs(old) }) {
+            books.keepWifi(home.wifi)
+            saveWifi(session, old, new)
+        }
+        look(session)
+    }
+
+    private fun saveWifi(session: Session, old: WifiList, new: WifiList) {
+        session.send { it.saveWifiList(new) }
+        val now = wifiList(session, new)
+        if (now?.sameAs(new) == true) return
+        if (now != null && !now.sameAs(old)) { // somebody was lost, or the mode changed
+            session.send { it.saveWifiList(old) }
+            wifiList(session, old)
+        }
+        throw AppError(Text.WIFI_UNCONFIRMED)
+    }
+
+    /** The list as it is on the router once it looks like `wanted`, or after a minute: the Wi-Fi
+     * itself may be gone for a while after its list changed. */
+    private fun wifiList(session: Session, wanted: WifiList): WifiList? {
+        var found: WifiList? = null
+        for (check in 0 until WIFI_CHECKS) {
+            if (check > 0) pace.sleep(WIFI_PAUSE)
+            found = try {
+                session.ask(Router::wifiLists).firstOrNull { it.id == wanted.id }
+            } catch (e: NoReply) {
+                continue
+            }
+            if (found?.sameAs(wanted) == true) break
+        }
+        return found
+    }
+
+    private companion object {
+        const val CHECKS = 3 // how often to look whether the router has taken a rule
+        const val WIFI_CHECKS = 12
+        const val WIFI_PAUSE = 5
+    }
+}

@@ -9,7 +9,8 @@ import org.json.JSONTokener
  * reader may not understand. */
 fun toJson(value: Any): String = when (value) {
     is Map<*, *> -> value.entries.joinToString(",", "{", "}") { "${toJson(it.key!!)}:${toJson(it.value!!)}" }
-    is Number -> value.toString()
+    is Iterable<*> -> value.joinToString(",", "[", "]") { toJson(it!!) }
+    is Number, is Boolean -> value.toString()
     else -> value.toString().map { c ->
         when {
             c == '"' || c == '\\' -> "\\$c"

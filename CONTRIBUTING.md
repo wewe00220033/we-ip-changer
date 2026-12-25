@@ -26,11 +26,13 @@ routers/ reconnect.py publicip.py   the router, the method, the proof
 
 `control.py` cuts and restores the internet of devices, through `service.py`. `devices.py` turns a length into a router rule, `household.py` remembers names, protected devices and what is cut, and `gui_devices.py` is the dialog.
 
-The watcher hosts the page for phones (`phone.py`, `web/phone.html`). `network` knows the home network and `vault` protects saved secrets. `config`, `credentials`, `history`, `locks` and `paths` handle files; `pace` handles waiting and cancelling. `updates` replaces the program with a newer release.
+The watcher hosts the page for phones (`phone.py`, `web/phone.html`). `network` knows the home network and `vault` protects saved secrets. `config`, `credentials`, `history`, `locks` and `paths` handle files; `pace` handles waiting and cancelling. `updates` replaces the program with a newer release. `privacy` takes the password, public addresses, MAC addresses and names out of everything that is copied, reported or logged, and `problem` makes the report for GitHub.
 
 ## Rules that protect the user
 
 - Never send a wrong password twice: the router locks after three.
+- Wait and try again only when the address did not change, never after a refused login.
+- Never write a log, or copy text for somebody else, that did not go through `privacy`.
 - Never repeat a reconnect command whose outcome is unknown (`NoReply`).
 - Always log out: the router accepts one admin.
 - Never call a change successful unless several sources agree on a different IP.

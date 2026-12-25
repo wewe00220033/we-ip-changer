@@ -690,6 +690,16 @@ def test_pointer_does_not_split_a_line(window):
     assert chosen == log.get(f"{line}.0", f"{line}.end")  # whole, so it can be copied
 
 
+def test_a_split_line_heals_by_itself(window):
+    """Seen once in a picture, with the pointer resting while a dialog was open."""
+    window.speak("ar")
+    window.write("العنوان ما اتغيّرش")
+    window.log.mark_set("current", "end-2l linestart+20c")
+    assert split_lines(window.log) == ["current"]
+    window._poll()
+    assert split_lines(window.log) == []
+
+
 # --- copy and paste ---
 
 

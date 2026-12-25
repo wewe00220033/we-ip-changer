@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.9.0
+
+Tested against a fake router only, apart from looking at a real one without changing it.
+
+- **Private by default:** copied steps, the copied history and the watcher's log no longer contain the password, the public IP, MAC addresses, names of devices or your Windows user name. Logs from older versions are cleaned too. The same address keeps the same number, such as `[IP-1]`, so a change can still be followed.
+- **Report a problem** prepares an issue on GitHub with the cleaned steps. The program sends nothing itself.
+- **The address did not change** is now a clear result of its own. The next attempt waits 30 seconds, then 1 minute, then 3 minutes, with a countdown and **Stop**, and the router is logged out meanwhile. There are 4 attempts instead of 3. A refused password is still never tried again. The setting `attempt_pause` is gone.
+- A line that stays down after an attempt gets one connect command before the program gives up.
+- **Quick check** says in one sentence what is wrong, also before a router is linked. New command: `we-ip check`.
+- Restarting the router, clearing the history and cutting the whole home need a long press, after a question that says what stops and when it returns. A restart waits until the router answers again.
+- If the router is not at its usual address, linking offers the one that the network names, and waits for your yes.
+- **History:** the number of attempts and the result of each, a choice of period, saving as CSV, and a setting for how many days to keep.
+- **New devices** are named until you press **I know them**. Nothing is cut by itself.
+- The guide has a checklist for a safer router, answers about public and local addresses, PPPoE, DHCP and CGNAT, and what we found about CVE-2020-37220.
+- Not built: a speed limit for each device. The pages for it do not exist on the firmware `C105B025`.
+- Confirmed on a real router since 0.8.0: **Cut everyone else** from the Android app.
+
 ## 0.8.0
 
 - **Open Wi-Fi to all**, for a router that lets in only the devices on its list: a guest joins with the password, shows up in the list, and **Allow on Wi-Fi** adds them. **Listed devices only** goes back. Both ask first.

@@ -8,7 +8,9 @@ Changes the public IP of a WE (Telecom Egypt) line through a **Huawei HG630 V2**
 
 > **Status:** tried on a real Huawei HG630 V2 and WE line: the IP changed at the first attempt, in 28 seconds, without a reboot. That was one run, and yours may take longer or shorter.
 
-📖 **Full guide, in Arabic:** [what it can and cannot do, step by step, problems and emergencies](docs/GUIDE.md).
+**No Telnet, no ads, no account, and the router password never leaves your home.**
+
+📖 **Full guide, in Arabic:** [what it can and cannot do, step by step, problems, emergencies and a checklist for a safer router](docs/GUIDE.md).
 
 ## Start
 
@@ -21,7 +23,9 @@ You need [Python](https://www.python.org/downloads/) 3.10 or newer. There are no
 - **Icon:** choose **Desktop icon** to get `WE IP Changer` on the desktop and in the Start menu. If you move the project folder, make it again from the new place.
 - **Text size:** use **A+** and **A-** at the top, or `Ctrl` with `+`, `-` or the mouse wheel. `Ctrl+0` brings back the normal size.
 - **Full size:** the window opens maximised. **Settings** can turn that off.
-- **History:** every change of the IP, to copy or to clear. **Copy the steps on the screen** is there too, to send them when something goes wrong. These copies contain your IP.
+- **Quick check:** one sentence that says where the problem is: the router, the line, or a cut of your own. It works before the router is linked, too.
+- **History:** every run with its number of attempts and the result of each. Choose a period, save it as CSV (that file has your real addresses), or copy it without addresses.
+- **Report a problem** opens a prepared page on GitHub with the last steps, without the password, the public IP, MAC addresses and names of devices. You read it and send it yourself.
 - **The question before a change** can be turned off in **Settings**, which also show the version and the link to GitHub.
 - **With Windows:** turn on **Start the watcher automatically with Windows**.
 - **Updates:** press **Check for updates**. If there is a new version, the program asks, installs it and opens again. The password, the settings and the history stay as they are, and the replaced files are kept in `previous-version`. With a version older than 0.5.0, download the new one yourself once and move your `data` folder into it.
@@ -56,6 +60,7 @@ The phone must be on the same Wi-Fi and the computer must be on. To have the pag
 - **Allow on Wi-Fi:** when WLAN Access on the router's page is set to allow only specific computers, this puts a device on that list, and **Keep off Wi-Fi** takes it off. This computer and protected devices stay on it. It is about the router's own Wi-Fi, not a second access point.
 - **Open Wi-Fi to all:** for a guest whose address you do not know yet. Everybody who has the password may join, for as long as you choose, and the windows keep saying so. Press **Allow on Wi-Fi** for the guest, then **Listed devices only** to go back. The program refuses that while this computer or a protected device is on the router's Wi-Fi without being on the list, and names everyone else who would lose the Wi-Fi. The router has no timer for this, so going back on time needs the program or the watcher to be running; if the computer was off, it happens when the program is next opened. Tried on a real router: opened, and back to the listed devices.
 - **A long list?** At first it shows only the devices that are online, and any that are cut. **All**, **Cut** and **No name** above the list show the others, and the choice is remembered. **No name** has the devices that you have not recognised yet.
+- **New devices:** an address that was never seen before is named until you press **I know them**. Nothing is cut by itself.
 - **Random MAC:** a phone can change its address and escape a cut. The list marks such devices.
 - The router allows a cut device one minute a day, at 4 am. Rules made on the router's own page are never touched.
 
@@ -75,6 +80,7 @@ The commands, the watcher and the phone page also run on Linux: `python3 we-ip.p
 | Command | What it does |
 |---|---|
 | `we-ip setup` | save the router password, encrypted |
+| `we-ip check` | a quick check in one sentence, without a login |
 | `we-ip status` | show the active connection, the IP and whether you are behind CGNAT; `--all` adds the inactive connections |
 | `we-ip change-ip` | change the IP |
 | `we-ip doctor` | check that everything is in order |
@@ -83,7 +89,7 @@ The commands, the watcher and the phone page also run on Linux: `python3 we-ip.p
 | `we-ip phone on` | allow control from a phone, and show the address and code |
 | `we-ip watch` | run the watcher now |
 | `we-ip config` | show or change settings |
-| `we-ip history` | show past IP changes |
+| `we-ip history` | show past IP changes; `--days 7` for a period, `--csv file.csv` to save them |
 | `we-ip devices` | list the devices at home and what is cut |
 | `we-ip cut <device> 2h` | cut a device; `others` or `all` instead of a device, `open` instead of a length |
 | `we-ip restore <device>` | restore the internet |
@@ -97,7 +103,7 @@ From the project folder, type `.\we-ip.bat` instead of `we-ip`, or run `pip inst
 
 ## If the IP does not change
 
-WE may hand back the same IP. Wait a few minutes and try again, or use the second method, which stays offline longer. It is still experimental:
+WE may hand back the same IP. The program says that the address did not change and tries again after 30 seconds, 1 minute and 3 minutes; you can stop it. If it stays the same, try later, or use the second method, which stays offline longer. It is still experimental:
 
 ```powershell
 .\we-ip.bat config method redial

@@ -368,12 +368,18 @@ class Window:
         That puts the end of an Arabic line at its beginning, so marks go to the line's end
         and whole lines are selected."""
         log = event.widget
-        for mark in log.mark_names():
-            log.mark_set(mark, f"{mark} lineend")
+        self._mend(log)
         if log.tag_ranges("sel"):
             log.tag_add("sel", "sel.first linestart", "sel.last lineend")
         if event.type == tk.EventType.ButtonRelease or not event.state & HELD:
             log.event_generate("<Leave>")  # or Tk moves its mark back when it draws again
+
+    def _mend(self, log):
+        """Moves the marks out of the lines, and says whether one was inside."""
+        inside = [m for m in log.mark_names() if log.compare(m, "!=", f"{m} lineend")]
+        for mark in inside:
+            log.mark_set(mark, f"{mark} lineend")
+        return bool(inside)
 
     def write(self, line, color="text"):
         entry = directed(f"[{time.strftime('%H:%M:%S')}]  {line}"), color, self.start
@@ -413,6 +419,9 @@ class Window:
                     self.write(*rest)
                 else:  # a callback with its result
                     kind(*rest)
+        # A pointer that rests while a dialog opens can leave its mark behind without an event.
+        if self._mend(self.log) and not self.log.tag_ranges("sel"):
+            self.log.event_generate("<Leave>")
         if self.worker:
             seconds = int(time.monotonic() - self.started)
             self.timer.configure(text=f"{seconds // 60:02}:{seconds % 60:02}")

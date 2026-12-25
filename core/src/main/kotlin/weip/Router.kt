@@ -42,6 +42,15 @@ interface Router {
 
     /** Replaces the whole list and its mode at once, so a wrong one locks everybody out. */
     fun saveWifiList(changed: WifiList)
+
+    /** Null on a router without one. */
+    fun guestWifi(): GuestWifi?
+
+    fun saveGuestWifi(changed: GuestWifi)
+
+    fun homeDns(): HomeDns
+
+    fun saveHomeDns(changed: HomeDns)
 }
 
 /** `id` is saved with the login, so it must never change. */

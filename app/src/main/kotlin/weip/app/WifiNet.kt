@@ -6,6 +6,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import java.io.IOException
+import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.URL
@@ -54,6 +55,8 @@ class WifiNet(context: Context) : Net, AutoCloseable {
 
     override fun open(url: URL) =
         (network ?: throw IOException("no Wi-Fi")).openConnection(url) as HttpURLConnection
+
+    override fun datagram() = DatagramSocket().also { (network ?: throw IOException("no Wi-Fi")).bindSocket(it) }
 
     override fun close() = manager.unregisterNetworkCallback(callback)
 }

@@ -1,5 +1,6 @@
 package weip
 
+import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.Socket
@@ -16,6 +17,9 @@ import javax.net.ssl.X509TrustManager
  * a phone switches to mobile data, and its address there would look like a changed one. */
 fun interface Net {
     fun open(url: URL): HttpURLConnection
+
+    /** For questions to a DNS server. */
+    fun datagram(): DatagramSocket = DatagramSocket()
 }
 
 fun sha256(data: ByteArray): String =

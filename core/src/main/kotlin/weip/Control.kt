@@ -1,5 +1,6 @@
 package weip
 
+import java.net.DatagramSocket
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
@@ -18,6 +19,8 @@ data class Row(
     val mates: List<String> = emptyList(), // all addresses that the user gave this name, its own included
     val guarded: Boolean = false, // one of these is this phone or protected
     val looksLike: String? = null, // the name of another row that may be the same device
+    val daily: Daily? = null, // hours without internet every week, on the router's clock
+    val resting: Boolean = false, // these hours are now
 )
 
 data class Home(
@@ -72,6 +75,13 @@ data class Home(
     /** The end of a rule on this phone's clock, in whole minutes. */
     fun end(rule: Rule): LocalDateTime? = rule.until?.plus(offset)?.plusSeconds(30)?.truncatedTo(ChronoUnit.MINUTES)
 
+    /** Minutes to add to the router's daily hours for this phone's clock. A few minutes of
+     * difference are only a clock that is not exact. */
+    val zone get() = if (clock.right) Math.round(offset.seconds / (ZONE * 60.0)).toInt() * ZONE else 0
+
+    /** The daily hours of a device on this phone's clock. */
+    fun hours(row: Row) = row.daily?.shifted(zone)
+
     /** The same devices after a name, a protection or the list itself has changed. */
     fun with(book: Book) = copy(rows = named(listed(rows, book), book))
 
@@ -97,6 +107,7 @@ data class Home(
     }
 
     companion object {
+        private const val ZONE = 15 // time zones differ by whole quarters of an hour
         private val HOW = Regex("-(wireless|ethernet)$")
 
         /** The router adds how a device is connected, so one phone appears under two names. */
@@ -112,7 +123,7 @@ data class Home(
         internal fun listed(rows: List<Row>, book: Book): List<Row> {
             val there = rows.filter {
                 val device = it.device
-                val busy = device.active || it.cut != null || it.guest != null
+                val busy = device.active || it.cut != null || it.guest != null || it.daily != null
                 // A row that is here only for its name goes when the name does.
                 val real = (device.source + device.port + device.name + device.ip).isNotEmpty() || device.key in book.names
                 busy || device.key !in book.hidden && real
@@ -152,6 +163,7 @@ class Control(
     private val books: Books,
     private val own: String?,
     private val pace: Pace = Pace(),
+    private val dnsAnswers: (String) -> Boolean = { answers(it, ::DatagramSocket) },
 ) {
     // --- reading -----------------------------------------------------------------------
 
@@ -162,7 +174,10 @@ class Control(
     fun isCut(): Boolean = sessions.open { session ->
         val mine = session.ask(Router::devices).firstOrNull { it.active && !own.isNullOrEmpty() && it.ip == own }?.key ?: return@open false
         val clock = session.ask(Router::clock)
-        session.ask(Router::rules).any { mine in it.keys && it.enabled && !it.ended(clock) && it.use in listOf(Use.DEVICE, Use.HOME) }
+        session.ask(Router::rules).any {
+            val cut = it.use in listOf(Use.DEVICE, Use.HOME) && !it.ended(clock)
+            mine in it.keys && it.enabled && (cut || clock.right && it.daily?.offAt(clock.now) == true)
+        }
     }
 
     private fun look(session: Session): Home {
@@ -180,12 +195,15 @@ class Control(
         }
         val rows = devices.map { (key, device) ->
             val its = rules.filter { key in it.keys && it.enabled }
+            val daily = its.firstNotNullOfOrNull { it.daily }
             Row(
                 device,
                 mine = key in mine,
                 cut = its.firstOrNull { it.use == Use.DEVICE || it.use == Use.HOME },
                 guest = its.firstOrNull { it.use == Use.GUEST },
                 otherRule = its.firstOrNull { it.use == null }?.let { it.name.ifEmpty { "-" } },
+                daily = daily,
+                resting = daily != null && clock.right && daily.offAt(clock.now),
             )
         }
         val book = books.load()
@@ -215,15 +233,17 @@ class Control(
     }
 
     /** Deletes the rules that have ended: next week they would cut the same hours again. A guest
-     * whose time is over stays offline, so another rule takes over first. */
+     * whose time is over stays offline, and daily hours stay too, so another rule takes over first. */
     private fun tidy(session: Session, clock: Clock): List<Rule> {
         val rules = session.ask(Router::rules)
         val ended = rules.filter { it.ended(clock) }
         for (rule in ended) {
-            if (rule.use == Use.GUEST && rule.macs.isNotEmpty()) {
-                val saved = save(session, cutRule(Use.DEVICE, rule.macs, clock.now, null), instead = rule.id)
-                if (saved.id == rule.id) continue
+            val after = when {
+                rule.macs.isEmpty() -> null
+                rule.use == Use.GUEST -> cutRule(Use.DEVICE, rule.macs, clock.now, null, rule.daily)
+                else -> rule.daily?.let { dailyRule(rule.macs, it) }
             }
+            if (after != null && save(session, after, instead = rule.id).id == rule.id) continue
             session.send { it.removeRule(rule.id) }
         }
         return if (ended.isEmpty()) rules else session.ask(Router::rules)
@@ -242,7 +262,32 @@ class Control(
     /** Guests: online for `length` and offline after it. The router ends it by itself. */
     fun welcome(keys: Collection<String>, length: Duration): Home = sessions.open { session ->
         val home = look(session)
-        cut(session, Use.GUEST, chosen(home, keys, false), end(home, length), home)
+        val rows = chosen(home, keys, false)
+        rows.firstOrNull { it.daily != null }?.let { throw AppError(Text.GUEST_DAILY, it.name) }
+        cut(session, Use.GUEST, rows, end(home, length), home)
+        look(session)
+    }
+
+    /** Hours without internet that come back by themselves, on this phone's clock, or null for no
+     * more. A cut that is under way goes on, and they wait behind it. */
+    fun setDaily(keys: Collection<String>, daily: Daily?, sure: Boolean = false): Home = sessions.open { session ->
+        val home = look(session)
+        val rows = chosen(home, keys, sure || daily == null)
+        if (daily != null && !home.clock.right) throw AppError(Text.ROUTER_CLOCK_WRONG)
+        val there = daily?.shifted(-home.zone)
+        if (there != null) {
+            if (!there.possible) throw AppError(Text.DAILY_MIDNIGHT)
+            rows.firstOrNull { it.guest != null }?.let { throw AppError(Text.DAILY_GUEST, it.name) }
+        }
+        for (group in rows.groupBy { it.cut?.id }.values) {
+            val cut = group.first().cut
+            val macs = group.map { it.device.mac }
+            when {
+                cut != null -> takeOver(session, cutRule(cut.use!!, macs, home.clock.now, cut.until, there))
+                there != null -> takeOver(session, dailyRule(macs, there))
+                else -> drop(session, group.map { it.device.key }.toSet(), setOf(Use.DAILY))
+            }
+        }
         look(session)
     }
 
@@ -281,19 +326,28 @@ class Control(
     }
 
     private fun cut(session: Session, use: Use, rows: List<Row>, end: LocalDateTime?, home: Home) {
-        val rule = save(session, cutRule(use, rows.map { it.device.mac }, home.clock.now, end))
-        // Never two rules for one device: which of them would count is up to the router.
-        drop(session, rule.keys, Use.entries.toSet(), keep = rule.name)
+        // One rule for all, and one more for each kind of daily hours among them.
+        val rules = rows.groupBy({ it.daily }, { it.device.mac }).map { (daily, macs) -> cutRule(use, macs, home.clock.now, end, daily) }
+        for (rule in rules) takeOver(session, rule, alone = use == Use.HOME)
         // An earlier cut of the home may have had other devices in it.
-        if (use == Use.HOME) drop(session, null, setOf(Use.HOME), keep = rule.name)
+        if (use == Use.HOME) free(session, null, setOf(Use.HOME), keep = rules.map { it.name }.toSet())
     }
 
-    /** Returns what was saved. It joins a rule with the same name, or takes the place of the one
-     * with the id `instead`, which works on a router that has no room for another. */
-    private fun save(session: Session, rule: Rule, instead: String = ""): Rule {
+    /** Makes this the only rule of its devices: which of two would count is up to the router. */
+    private fun takeOver(session: Session, rule: Rule, alone: Boolean = false) {
+        // Daily hours need rules of their own, and the router has room for only a few.
+        val instead = if (rule.daily == null) null else session.ask(Router::rules).firstOrNull { it.use != null && rule.keys.containsAll(it.keys) }
+        save(session, rule, instead?.id.orEmpty(), alone)
+        drop(session, rule.keys, Use.entries.toSet(), keep = setOf(rule.name))
+    }
+
+    /** Returns what was saved. It joins a rule with the same name, unless it should be `alone`, or
+     * takes the place of the one with the id `instead`, which works on a router that has no room
+     * for another. */
+    private fun save(session: Session, rule: Rule, instead: String = "", alone: Boolean = false): Rule {
         val twin = session.ask(Router::rules).firstOrNull { it.name == rule.name }
         // Cuts with the same end share a rule: names stay different and rules are few.
-        val old = if (rule.use == Use.HOME) emptyList() else twin?.macs.orEmpty().filter { macKey(it) !in rule.keys }
+        val old = if (alone) emptyList() else twin?.macs.orEmpty().filter { macKey(it) !in rule.keys }
         val full = rule.copy(id = twin?.id ?: instead, macs = old + rule.macs)
         session.send { it.saveRule(full) }
         for (check in 1..CHECKS) {
@@ -303,11 +357,21 @@ class Control(
         throw AppError(Text.CUT_UNCONFIRMED)
     }
 
+    /** Ends cuts for these devices, or for all of them for null. Their daily hours go on. */
+    private fun free(session: Session, keys: Set<String>?, uses: Set<Use>, keep: Set<String> = emptySet()) {
+        for (rule in session.ask(Router::rules).filter { it.use in uses && it.name !in keep }) {
+            val macs = rule.macs.filter { keys == null || macKey(it) in keys }
+            if (rule.daily == null || macs.isEmpty()) continue
+            save(session, dailyRule(macs, rule.daily), instead = if (macs.size == rule.macs.size) rule.id else "")
+        }
+        drop(session, keys, uses, keep)
+    }
+
     /** Takes devices out of our rules, or all of them for null. Safe to repeat. */
-    private fun drop(session: Session, keys: Set<String>?, uses: Set<Use>, keep: String? = null) {
+    private fun drop(session: Session, keys: Set<String>?, uses: Set<Use>, keep: Set<String> = emptySet()) {
         for (round in 0..CHECKS) {
             val rules = session.ask(Router::rules)
-                .filter { it.use in uses && it.name != keep && (keys == null || it.keys.any(keys::contains)) }
+                .filter { it.use in uses && it.name !in keep && (keys == null || it.keys.any(keys::contains)) }
             if (rules.isEmpty()) return
             if (round == CHECKS) break
             for (rule in rules) {
@@ -318,21 +382,21 @@ class Control(
         throw AppError(Text.RESTORE_UNCONFIRMED)
     }
 
-    /** Online again without an end, also for a guest. */
+    /** Online again without an end, also for a guest. Daily hours stay as they are. */
     fun restore(keys: Collection<String>): Home = sessions.open { session ->
-        drop(session, keys.toSet(), Use.entries.toSet())
+        free(session, keys.toSet(), setOf(Use.DEVICE, Use.HOME, Use.GUEST))
         look(session)
     }
 
     /** Ends the cut of the home. A device that was cut on its own stays cut. */
     fun restoreHome(): Home = sessions.open { session ->
-        drop(session, null, setOf(Use.HOME))
+        free(session, null, setOf(Use.HOME))
         look(session)
     }
 
     /** Ends every cut. Guests keep their time. */
     fun restoreAll(): Home = sessions.open { session ->
-        drop(session, null, setOf(Use.DEVICE, Use.HOME))
+        free(session, null, setOf(Use.DEVICE, Use.HOME))
         look(session)
     }
 
@@ -403,29 +467,76 @@ class Control(
 
     private fun saveWifi(session: Session, old: WifiList, new: WifiList) {
         session.send { it.saveWifiList(new) }
-        val now = wifiList(session, new)
+        fun read(id: String) = { router: Router -> router.wifiLists().firstOrNull { it.id == id } }
+        val now = settled(session, read(new.id), new::became)
         if (now != null && new.became(now)) return
         if (now != null && !old.became(now)) { // somebody was lost, or the mode changed
             session.send { it.saveWifiList(old) }
-            wifiList(session, old)
+            settled(session, read(old.id), old::became)
         }
         throw AppError(Text.WIFI_UNCONFIRMED)
     }
 
-    /** The list as it is on the router once it looks like `wanted`, or after a minute: the Wi-Fi
-     * itself may be gone for a while after its list changed. */
-    private fun wifiList(session: Session, wanted: WifiList): WifiList? {
-        var found: WifiList? = null
+    /** What the router says once that is `fine`, or after a minute. It may not answer at all for a
+     * while, because such a change can restart the Wi-Fi. */
+    private fun <T> settled(session: Session, read: (Router) -> T?, fine: (T) -> Boolean): T? {
+        var found: T? = null
         for (check in 0 until WIFI_CHECKS) {
             if (check > 0) pace.sleep(WIFI_PAUSE)
             found = try {
-                session.ask(Router::wifiLists).firstOrNull { it.id == wanted.id }
+                session.ask(read)
             } catch (e: NoReply) {
                 continue
             }
-            if (found != null && wanted.became(found)) break
+            if (found != null && fine(found)) break
         }
         return found
+    }
+
+    // --- the guest network, and the DNS of the home -------------------------------------------
+
+    fun guestWifi(): GuestWifi = sessions.open { it.ask(Router::guestWifi) ?: throw AppError(Text.GUEST_WIFI_NONE) }
+
+    /** Only its switch, never its name or password. A network that anybody could enter is never
+     * turned on. */
+    fun switchGuestWifi(on: Boolean) = sessions.open { session ->
+        val old = session.ask(Router::guestWifi) ?: throw AppError(Text.GUEST_WIFI_NONE)
+        if (on && !old.safe) throw AppError(if (old.open) Text.GUEST_WIFI_OPEN else Text.GUEST_WIFI_WEAK)
+        if (old.on == on) return@open
+        val new = old.switched(on)
+        session.send { it.saveGuestWifi(new) }
+        val now = settled(session, Router::guestWifi, new::sameAs)
+        if (now != null && new.sameAs(now)) return@open
+        if (on && now != null && now.on) { // on, but not as it was: nobody knows who could enter
+            session.send { it.saveGuestWifi(old) }
+            settled(session, Router::guestWifi) { !it.on }
+        }
+        throw AppError(Text.GUEST_WIFI_UNCONFIRMED)
+    }
+
+    fun homeDns(): HomeDns = sessions.open { it.ask(Router::homeDns) }
+
+    /** Null brings back what was there before. The line of the provider and its login are not
+     * touched. */
+    fun setHomeDns(choice: Protective?) {
+        // The whole home would lose the internet with a server that is silent.
+        if (choice != null && choice.servers.none(dnsAnswers)) throw AppError(Text.DNS_SILENT)
+        sessions.open { session ->
+            val old = session.ask(Router::homeDns)
+            if (!old.used) throw AppError(Text.DNS_UNUSED)
+            if (choice == null && old.choice == null) return@open
+            if (choice != null && old.choice == null) books.noteDnsBefore(old.servers)
+            val new = old.with(choice?.servers ?: books.dnsBefore().orEmpty())
+            if (new.sameAs(old)) return@open
+            session.send { it.saveHomeDns(new) }
+            val now = settled(session, Router::homeDns, new::sameAs)
+            if (now != null && new.sameAs(now)) return@open
+            if (now != null && !old.sameAs(now)) { // something else changed too
+                session.send { it.saveHomeDns(old) }
+                settled(session, Router::homeDns, old::sameAs)
+            }
+            throw AppError(Text.DNS_UNCONFIRMED)
+        }
     }
 
     private companion object {

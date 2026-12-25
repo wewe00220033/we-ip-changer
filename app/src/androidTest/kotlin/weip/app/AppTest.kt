@@ -77,7 +77,7 @@ class AppTest {
         vault.forget()
         router.ip = "203.0.113.10" // an address reserved for examples
         router.nextIps += "203.0.113.77"
-        Work.connect = { Line({ it.openConnection() as HttpURLConnection }, { PublicIp(router.ip, true) }, FakeRouter.PHONE_IP) }
+        Work.connect = { Line({ it.openConnection() as HttpURLConnection }, { PublicIp(router.ip, true) }, FakeRouter.PHONE_IP, dns = { true }) }
         shell("mkdir -p /sdcard/weip")
         if (Build.VERSION.SDK_INT >= 33) shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
         Settings(context).run { askedNotices = true; askChange = true; historyDays = 0; found(null); devicesShown = null } // so nothing looks for updates by itself
@@ -744,7 +744,7 @@ class AppTest {
         assertTrue("$name is not in ${lines().map { it.said(R.id.name) }}", line != null && line.performClick())
     }
 
-    private fun DevicesActivity.state(name: String) = onScreen { lines().first { name in it.said(R.id.name) }.said(R.id.state) }
+    private fun DevicesActivity.state(name: String) = onScreen { lines().first { name in it.said(R.id.name) }.findViewById<Pills>(R.id.state).words.joinToString(" · ") }
 
     private fun Screen.type(field: Int, text: String) = onScreen { dialog!!.findViewById<EditText>(field).setText(text) }
 
@@ -811,6 +811,7 @@ class AppTest {
         try {
             atHome("ar") {
                 picture("ar-d11-biggest")
+                checkPills()
                 bottom()
                 picture("ar-d21-biggest-buttons")
                 press(R.id.wifi_mode)
@@ -831,11 +832,156 @@ class AppTest {
                 agree(R.color.stop, "ar-d14-biggest-ask")
                 assertFalse(router.allows(FakeRouter.TV, LocalDateTime.now().plusDays(2)))
                 assertTrue(router.allows(FakeRouter.TV, LocalDateTime.now().plusDays(4).withHour(12)))
+                tap("desktop")
+                choose(R.string.daily)
+                picture("ar-d36-biggest-daily")
+                onScreen { dialog!!.findViewById<View>(R.id.daily_result).run { parent.requestChildFocus(this, this) } }
+                picture("ar-d37-biggest-days")
+                choose(R.string.save)
+                waitForWork()
+                checkPills()
+                press(R.id.guest_wifi)
+                waitForWork()
+                picture("ar-d38-biggest-guest")
+                choose(R.string.close)
+                press(R.id.home_dns)
+                waitForWork()
+                picture("ar-d39-biggest-dns")
+                choose(R.string.close)
             }
         } finally {
             Settings(context).textSize = 100
         }
     }
+
+    /** Every word in a frame can be read, and no frame leaves its line. */
+    private fun DevicesActivity.checkPills() = onScreen {
+        val all = inside(findViewById(R.id.list)).filterIsInstance<Pills>()
+        assertTrue(all.sumOf { it.childCount } > 5)
+        for (pills in all) for (pill in (0 until pills.childCount).map { pills.getChildAt(it) as TextView }) {
+            assertTrue("${pill.text}", pill.left >= 0 && pill.right <= pills.width && pill.bottom <= pills.height)
+            assertTrue("${pill.text} is cut", pill.layout.height + pill.compoundPaddingTop + pill.compoundPaddingBottom <= pill.height)
+        }
+    }
+
+    /** WCAG AA asks for 4.5. */
+    @Test fun everyStateIsEasyToRead() {
+        fun light(colour: Int) = android.graphics.Color.luminance(context.getColor(colour)) + 0.05
+        fun contrast(one: Int, two: Int) = listOf(light(one), light(two)).sorted().let { (dark, bright) -> bright / dark }
+        for (look in Look.entries) {
+            for (back in listOf(look.back, R.color.card, R.color.person_head)) {
+                assertTrue("$look ${contrast(look.text, back)}", contrast(look.text, back) >= 4.5)
+            }
+        }
+        assertEquals("no two states look the same", Look.entries.size, Look.entries.map { context.getColor(it.text) to context.getColor(it.back) }.toSet().size)
+    }
+
+    private fun DevicesActivity.pressInside(id: Int) = assertTrue(onScreen { dialog!!.findViewById<View>(id).performClick() })
+
+    /** Turns the hands of the clock that a button opens. */
+    private fun DevicesActivity.setTime(button: Int, hour: Int, picture: String? = null) {
+        pressInside(button)
+        picture?.let(::picture)
+        onScreen {
+            clock!!.updateTime(hour, 0)
+            clock!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        }
+    }
+
+    private fun ruleNames() = router.rules.toList().associate { it["RuleName"].toString() to router.macsOf(it).toSet() }
+
+    private fun dailyHours(language: String) = atHome(language) {
+        onScreen { Shelf(context).save(Book(mapOf(FakeRouter.KID to "Sam", FakeRouter.KID_CABLE to "Sam"))) }
+        press(R.id.refresh)
+        waitForWork()
+        tap("Sam")
+        choose(R.string.daily)
+        choose(getString(R.string.which_all, "2"))
+        picture("$language-d30-daily")
+        setTime(R.id.daily_start, 14, "$language-d31-clock")
+        setTime(R.id.daily_end, 17)
+        assertEquals(getString(R.string.daily_midnight), onScreen { dialog!!.findViewById<TextView>(R.id.daily_result).text.toString() })
+        picture("$language-d32-refused")
+        choose(R.string.save)
+        assertTrue("still open", onScreen { dialog!!.isShowing } && router.rules.isEmpty())
+        pressInside(R.id.usual_1)
+        choose(R.string.save)
+        waitForWork()
+        assertEquals(mapOf("weip-daily-2200-0600-1111111" to setOf(FakeRouter.KID, FakeRouter.KID_CABLE)), ruleNames())
+        val sam = words(weip.Message(Text.DONE_DAILY, getString(R.string.person_all, isolated("Sam"), "2")))
+        assertEquals(sam, read(R.id.headline))
+        tap("tv")
+        choose(R.string.daily)
+        setTime(R.id.daily_start, 23)
+        onScreen { (0 until 7).forEach { day -> // only the nights before Friday and Saturday
+            val name = resources.getStringArray(R.array.days)[day]
+            inside(dialog!!.findViewById(R.id.daily_week)).filterIsInstance<android.widget.CheckBox>().first { it.text.toString() == name }.isChecked = day in 3..4
+        } }
+        choose(R.string.save)
+        waitForWork()
+        assertEquals(setOf(FakeRouter.TV), ruleNames()["weip-daily-2300-0600-0001100"])
+        tap("desktop")
+        choose(R.string.cut)
+        choose(R.string.until_i_restore)
+        agree(R.color.stop)
+        picture("$language-d33-hours")
+        tap("Sam")
+        choose(R.string.daily)
+        choose(getString(R.string.which_all, "2"))
+        choose(R.string.daily_off)
+        waitForWork()
+        assertEquals(setOf("weip-daily-2300-0600-0001100", "weip-dev-open"), ruleNames().keys)
+        tap("my-phone")
+        choose(R.string.daily)
+        choose(R.string.save)
+        checkQuestion(R.color.stop)
+        answer(R.id.no)
+        assertEquals(2, router.rules.size)
+    }
+
+    @Test fun dailyHoursInArabic() = dailyHours("ar")
+
+    @Test fun dailyHoursInEnglish() = dailyHours("en")
+
+    private fun homeSettings(language: String) = atHome(language) {
+        val before = router.lan
+        press(R.id.guest_wifi)
+        waitForWork()
+        picture("$language-d34-guest")
+        choose(R.string.guest_wifi_turn_on)
+        agree(R.color.main)
+        assertEquals(true, router.guest!!["Enable"])
+        assertEquals(getString(R.string.done_guest_wifi_on), read(R.id.headline))
+        press(R.id.guest_wifi)
+        waitForWork()
+        choose(R.string.guest_wifi_turn_off)
+        agree(R.color.stop)
+        assertEquals(false, router.guest!!["Enable"])
+        router.guest = router.guest!! + ("SecMode" to "Basic")
+        press(R.id.guest_wifi)
+        waitForWork()
+        picture("$language-d35-guest-weak")
+        val offered = onScreen { inside(dialog!!.window!!.decorView).filterIsInstance<Button>().filter { it.isShown }.map { it.text.toString() } }
+        assertEquals(listOf(getString(R.string.close)), offered)
+        choose(R.string.close)
+        press(R.id.home_dns)
+        waitForWork()
+        picture("$language-d40-dns")
+        choose(R.string.dns_cloudflare)
+        agree(R.color.main)
+        assertEquals("1.1.1.3", router.lan["DNSServerone"])
+        press(R.id.home_dns)
+        waitForWork()
+        picture("$language-d41-dns-on")
+        choose(R.string.dns_before)
+        agree(R.color.main)
+        assertEquals(before, router.lan)
+        assertEquals(getString(R.string.done_dns_before), read(R.id.headline))
+    }
+
+    @Test fun guestWifiAndDnsInArabic() = homeSettings("ar")
+
+    @Test fun guestWifiAndDnsInEnglish() = homeSettings("en")
 
     private fun wholeHome(language: String) = atHome(language) {
         tap("tv")
@@ -884,11 +1030,11 @@ class AppTest {
         waitForWork()
         tap("(2 devices)")
         choose(R.string.cut)
-        choose(getString(R.string.which_one, "LAN4  Kid-Phone-Ethernet"))
+        choose(getString(R.string.which_one, "Cable (LAN4)  Kid-Phone-Ethernet"))
         choose(R.string.until_i_restore)
         agree(R.color.stop)
         assertEquals(setOf(FakeRouter.KID_CABLE), router.offline())
-        assertEquals(getString(R.string.person_partly_cut, "1", "2"), state("(2 devices)"))
+        assertTrue(getString(R.string.person_partly_cut, "1", "2") in state("(2 devices)"))
         tap("Kid-Phone-Ethernet")
         choose(R.string.restore)
         waitForWork()

@@ -10,7 +10,7 @@ import org.json.JSONTokener
 fun toJson(value: Any): String = when (value) {
     is Map<*, *> -> value.entries.joinToString(",", "{", "}") { "${toJson(it.key!!)}:${toJson(it.value!!)}" }
     is Iterable<*> -> value.joinToString(",", "[", "]") { toJson(it!!) }
-    is Number, is Boolean -> value.toString()
+    is Number, is Boolean, JSONObject.NULL -> value.toString()
     else -> value.toString().map { c ->
         when {
             c == '"' || c == '\\' -> "\\$c"
@@ -30,6 +30,15 @@ fun unwrapJson(body: String): Any {
         null
     }
     return value.takeIf { it is JSONObject || it is JSONArray } ?: throw AppError(Text.REPLY_UNREADABLE)
+}
+
+/** Everything in it, so that it can be sent back as it came. */
+fun JSONObject.plain(): Map<String, Any> = keys().asSequence().associateWith { plain(get(it)) }
+
+private fun plain(value: Any): Any = when (value) {
+    is JSONObject -> value.plain()
+    is JSONArray -> (0 until value.length()).map { plain(value.get(it)) }
+    else -> value
 }
 
 fun JSONObject.text(key: String): String = if (isNull(key)) "" else get(key).toString()

@@ -1,0 +1,86 @@
+package weip.app
+
+import android.content.Context
+import android.graphics.drawable.GradientDrawable
+import android.util.AttributeSet
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+
+/** The colours of a state. Every pair is easy to read (WCAG AA), and the words in a pill always say
+ * what its colour means. */
+enum class Look(val text: Int, val back: Int) {
+    CUT(R.color.cut_text, R.color.cut_back),
+    REST(R.color.rest_text, R.color.rest_back), // hours that come back every week
+    OWN(R.color.own_text, R.color.own_back),
+    NOTICE(R.color.notice_text, R.color.notice_back), // a guest, a new one, or an address that may change
+    ON(R.color.on_text, R.color.on_back),
+    AWAY(R.color.away_text, R.color.away_back),
+    WIFI(R.color.wifi_text, R.color.wifi_back),
+    CABLE(R.color.cable_text, R.color.cable_back),
+}
+
+class Pill(val words: String, val look: Look)
+
+/** Short words in coloured frames, as many in a line as fit. */
+class Pills(context: Context, attributes: AttributeSet?) : ViewGroup(context, attributes) {
+    private val gap = (6 * resources.displayMetrics.density).toInt()
+
+    /** What they say, for the tests. */
+    val words get() = (0 until childCount).map { (getChildAt(it) as TextView).text.toString() }
+
+    fun show(pills: List<Pill>) {
+        removeAllViews()
+        for (pill in pills) {
+            val view = LayoutInflater.from(context).inflate(R.layout.pill, this, false) as TextView
+            view.text = pill.words
+            val colour = context.getColor(pill.look.text)
+            view.setTextColor(colour)
+            view.background = GradientDrawable().apply {
+                setColor(context.getColor(pill.look.back))
+                setStroke(resources.displayMetrics.density.toInt().coerceAtLeast(1), colour and 0xFFFFFF or EDGE)
+                cornerRadius = 14 * resources.displayMetrics.density
+            }
+            addView(view)
+        }
+        visibility = if (pills.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    /** Calls `place` with each view and where it goes, counted from the side where reading begins.
+     * Returns the height. */
+    private fun arrange(width: Int, place: (View, Int, Int) -> Unit): Int {
+        var across = 0
+        var down = 0
+        var tallest = 0
+        for (view in (0 until childCount).map(::getChildAt)) {
+            if (across > 0 && across + view.measuredWidth > width) {
+                down += tallest + gap
+                across = 0
+                tallest = 0
+            }
+            place(view, across, down)
+            across += view.measuredWidth + gap
+            tallest = maxOf(tallest, view.measuredHeight)
+        }
+        return down + tallest
+    }
+
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        val width = MeasureSpec.getSize(widthSpec)
+        val most = MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST) // a longer one gets a second line
+        measureChildren(most, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        setMeasuredDimension(width, arrange(width) { _, _, _ -> })
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        arrange(width) { view, across, down ->
+            val x = if (layoutDirection == LAYOUT_DIRECTION_RTL) width - across - view.measuredWidth else across
+            view.layout(x, down, x + view.measuredWidth, down + view.measuredHeight)
+        }
+    }
+
+    private companion object {
+        const val EDGE = 0x73000000 // see-through, so that the words stay the strongest part
+    }
+}

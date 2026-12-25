@@ -47,5 +47,10 @@
         <Button android:id="@+id/restore_all" style="@style/Action" android:text="@string/restore_all" />
         <Button android:id="@+id/wifi_mode" style="@style/Action" android:layout_marginTop="28dp"
             android:backgroundTint="@color/stop" android:text="@string/open_wifi" android:visibility="gone" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:baselineAligned="false">
+            <Button android:id="@+id/guest_wifi" style="@style/Action.Half" android:text="@string/guest_wifi" />
+            <Space android:layout_width="12dp" android:layout_height="match_parent" />
+            <Button android:id="@+id/home_dns" style="@style/Action.Half" android:text="@string/home_dns" />
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>

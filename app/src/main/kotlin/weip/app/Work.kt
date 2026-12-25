@@ -22,6 +22,7 @@ import weip.PublicLookup
 import weip.Sessions
 import weip.Text
 import weip.Updates
+import weip.answers
 import weip.isNewer
 
 enum class Tone { PLAIN, GOOD, WARN, BAD }
@@ -34,6 +35,7 @@ class Line(
     val lookup: Lookup,
     val own: String? = null, // this phone's address at home
     val gateway: String? = null, // where the Wi-Fi says that the router is
+    val dns: (String) -> Boolean = { answers(it, net::datagram) }, // does this DNS server answer?
     private val end: () -> Unit = {},
 ) : AutoCloseable {
     override fun close() = end()
@@ -66,13 +68,16 @@ object Work {
     var homeResult: Result? = null
         private set
 
+    /** What `ask` has found, until the screen has shown it. */
+    var answer: Any? = null
+
     /** The screen, while it can be seen. */
     var onChange: (() -> Unit)? = null
 
     /** Replaced by the tests. */
     var connect: (Context) -> Line = { context ->
         val wifi = WifiNet(context)
-        Line(wifi, PublicLookup(fetch = PublicLookup.fetcher(wifi)), wifi.address, wifi.gateway, wifi::close)
+        Line(wifi, PublicLookup(fetch = PublicLookup.fetcher(wifi)), wifi.address, wifi.gateway, end = wifi::close)
     }
 
     fun link(context: Context, host: String, user: String, password: String) = start(context, false) {
@@ -136,6 +141,22 @@ object Work {
                 Result(Message(Text.DEVICES_COUNT, found.rows.count { it.device.active }, found.rows.size), Tone.PLAIN)
             }
         }
+
+    /** Reads a setting of the home, for a dialog that shows it. */
+    fun ask(context: Context, question: Control.() -> Any) {
+        val rows = home?.rows.orEmpty()
+        start(context, canStop = false, atHome = true) {
+            val found = control.question()
+            main.post { answer = found }
+            Result(Message(Text.DEVICES_COUNT, rows.count { it.device.active }, rows.size), Tone.PLAIN)
+        }
+    }
+
+    /** Changes a setting of the home. */
+    fun set(context: Context, done: Text, name: String = "", action: Control.() -> Unit) = start(context, canStop = false, atHome = true) {
+        control.action()
+        Result(Message(done, name), Tone.GOOD)
+    }
 
     /** Says something about the devices without a job. */
     fun tell(message: Message, tone: Tone) {
@@ -207,6 +228,7 @@ object Work {
     fun clear() {
         home = null
         homeResult = null
+        answer = null
         result = null
         lines.clear()
         onChange?.invoke()
@@ -243,7 +265,7 @@ object Work {
                     val changer = Changer(
                         Vault(app), it.net, it.lookup, limits, now, emit = report, record = History(app)::add, countdown = ::countDown,
                     )
-                    val control = Control(Sessions(Vault(app), it.net, limits, say = report), Shelf(app), it.own, now)
+                    val control = Control(Sessions(Vault(app), it.net, limits, say = report), Shelf(app), it.own, now, it.dns)
                     Job(app, it.net, changer, control).job()
                 }
             } catch (e: Cancelled) {

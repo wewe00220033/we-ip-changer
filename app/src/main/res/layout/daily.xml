@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hours without internet: two times, and the days on which they begin. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:baselineAligned="false">
+        <Button android:id="@+id/daily_start" style="@style/Action.Half" />
+        <Space android:layout_width="12dp" android:layout_height="match_parent" />
+        <Button android:id="@+id/daily_end" style="@style/Action.Half" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:baselineAligned="false">
+        <Button android:id="@+id/usual_1" style="@style/Action.Half" android:textSize="16sp" />
+        <Space android:layout_width="8dp" android:layout_height="match_parent" />
+        <Button android:id="@+id/usual_2" style="@style/Action.Half" android:textSize="16sp" />
+        <Space android:layout_width="8dp" android:layout_height="match_parent" />
+        <Button android:id="@+id/usual_3" style="@style/Action.Half" android:textSize="16sp" />
+    </LinearLayout>
+    <TextView style="@style/Words" android:layout_marginTop="14dp" android:text="@string/daily_days" />
+    <LinearLayout android:id="@+id/daily_week" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" />
+    <TextView android:id="@+id/daily_result" style="@style/Words" android:layout_marginTop="8dp"
+        android:accessibilityLiveRegion="polite" />
+    <TextView android:id="@+id/daily_random" style="@style/Words" android:layout_marginTop="8dp"
+        android:text="@string/device_made_up_note" android:textColor="@color/warn" android:textSize="16sp" android:visibility="gone" />
+</LinearLayout>

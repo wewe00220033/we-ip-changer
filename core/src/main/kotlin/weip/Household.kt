@@ -105,6 +105,20 @@ interface Books {
 
     /** Without any lists, the Wi-Fi is no longer open. */
     fun noteWifiOpen(open: WifiOpen)
+
+    /** What the router told the home before a protective DNS was chosen: two addresses, none when
+     * it chose by itself, and null when that is not known here. */
+    fun dnsBefore(): List<String>?
+
+    fun noteDnsBefore(servers: List<String>)
+}
+
+/** Null for a damaged note, which counts as unknown. */
+fun readServers(text: String): List<String>? = try {
+    val saved = org.json.JSONArray(text)
+    (0 until saved.length()).map(saved::getString).takeIf { it.size == 0 || it.size == 2 }
+} catch (e: JSONException) {
+    null
 }
 
 /** One change at a time: the screen and a job may both have one. */

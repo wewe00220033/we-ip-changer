@@ -1,6 +1,10 @@
 package weip.app
 
+import android.app.TimePickerDialog
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -12,11 +16,16 @@ import java.time.Duration
 import java.time.LocalDateTime
 import weip.AppError
 import weip.Book
+import weip.Daily
+import weip.GuestWifi
 import weip.Home
+import weip.HomeDns
 import weip.MAX_CUT
 import weip.Message
+import weip.Protective
 import weip.Row
 import weip.Text
+import weip.clockText
 import weip.edit
 import weip.endOf
 import weip.oneDevice
@@ -25,6 +34,10 @@ import weip.unmarked
 /** Everyone at home. What the buttons do to the router is in `Control`. */
 class DevicesActivity : Screen() {
     private val books by lazy { Shelf(this) }
+
+    /** Where a time is being chosen. */
+    var clock: TimePickerDialog? = null
+        private set
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -39,7 +52,14 @@ class DevicesActivity : Screen() {
         onClick(R.id.cut_all) { if (Work.home?.allCut == true) restoreHome() else cutHome(all = true) }
         onClick(R.id.restore_all) { Work.devices(this, Text.DONE_RESTORED_ALL) { restoreAll() } }
         onClick(R.id.wifi_mode) { if (Work.home?.wifiOff.isNullOrEmpty()) openWifi() else closeWifi() }
+        onClick(R.id.guest_wifi) { Work.ask(this) { guestWifi() } }
+        onClick(R.id.home_dns) { Work.ask(this) { homeDns() } }
         if (state == null) Work.devices(this) { look() } // not again when the phone was only turned
+    }
+
+    override fun onDestroy() {
+        clock?.dismiss()
+        super.onDestroy()
     }
 
     // --- the list ------------------------------------------------------------------------
@@ -58,7 +78,8 @@ class DevicesActivity : Screen() {
         findViewById<View>(R.id.progress).visibility = if (Work.busy) View.VISIBLE else View.INVISIBLE
         findViewById<View>(R.id.know_them).visibility = if (home?.strangers.isNullOrEmpty()) View.GONE else View.VISIBLE
         for (id in listOf(R.id.refresh, R.id.know_them)) enable(id, !Work.busy)
-        for (id in listOf(R.id.add, R.id.filter, R.id.cut_others, R.id.cut_all, R.id.wifi_mode)) enable(id, home != null && !Work.busy)
+        val whenListed = listOf(R.id.add, R.id.filter, R.id.cut_others, R.id.cut_all, R.id.wifi_mode, R.id.guest_wifi, R.id.home_dns)
+        for (id in whenListed) enable(id, home != null && !Work.busy)
         enable(R.id.restore_all, home?.rows.orEmpty().any { it.cut != null } && !Work.busy)
         toggle(R.id.cut_others, othersCut, R.string.cut_others, R.string.restore_others)
         toggle(R.id.cut_all, home?.allCut == true, R.string.cut_all, R.string.restore_everyone)
@@ -72,6 +93,12 @@ class DevicesActivity : Screen() {
         for (rows in people) list.addView(card(home!!, rows))
         findViewById<View>(R.id.empty).visibility = if (home != null && people.isEmpty()) View.VISIBLE else View.GONE
         keepScreenOn()
+        if (!Work.busy) {
+            val answer = Work.answer
+            Work.answer = null
+            if (answer is GuestWifi) openGuestWifi(answer)
+            if (answer is HomeDns) openDns(answer)
+        }
     }
 
     /** The home is cut, but not this phone. */
@@ -110,69 +137,99 @@ class DevicesActivity : Screen() {
     private fun card(home: Home, rows: List<Row>): View {
         val card = layoutInflater.inflate(R.layout.person, findViewById(R.id.list), false) as LinearLayout
         if (rows.size > 1) {
-            val online = rows.filter { it.device.active }.map { link(it) }.distinct()
             val cut = rows.count { it.cut != null }
             val state = when {
                 cut == rows.size && rows.map { it.cut }.distinct().size == 1 -> states(home, rows.first()).first()
-                cut > 0 -> getString(R.string.person_partly_cut, "$cut", "${rows.size}")
+                cut > 0 -> Pill(getString(R.string.person_partly_cut, "$cut", "${rows.size}"), Look.CUT)
+                rows.all { it.resting } && rows.map { it.daily }.distinct().size == 1 -> states(home, rows.first()).first()
                 rows.any { it.guest != null } -> states(home, rows.first { it.guest != null }).first()
-                rows.any { it.guarded } -> getString(R.string.device_protected)
-                else -> ""
+                rows.any { it.guarded } -> Pill(getString(R.string.device_protected), Look.OWN)
+                else -> null
             }
-            val details = online.joinToString(" + ").ifEmpty { getString(R.string.device_away) }
+            // Only what is the same for all: the rest is on their own lines.
+            val hours = rows.first().takeIf { one -> rows.all { it.daily == one.daily && !it.resting } }?.let { hours(home, it) }
+            val online = rows.filter { it.device.active }.mapNotNull(::link).distinctBy { it.words }
+                .ifEmpty { listOf(if (rows.any { it.device.active }) online() else away()) }
             val name = getString(R.string.person_line, isolated(rows.first().name), "${rows.size}")
-            card.addView(line(card, name, details, state, colour(rows)) { open(home, rows) })
+            card.setBackgroundResource(R.drawable.card_person)
+            card.clipToOutline = true // the corners stay round
+            card.setPaddingRelative((6 * resources.displayMetrics.density).toInt(), 0, 0, 0)
+            val head = line(card, name, "", listOfNotNull(state) + online + listOfNotNull(hours), colour(rows)) { open(home, rows) }
+            head.setBackgroundColor(getColor(R.color.person_head))
+            card.addView(head)
         }
         for (row in rows) {
             val inside = rows.size > 1
             val name = if (inside) "•  " + isolated(row.device.name.ifEmpty { row.device.key }) else isolated(row.name)
-            val details = listOf(link(row), isolated(row.device.ip), isolated(row.device.key).takeIf { row.name != row.device.key })
+            val details = listOf(isolated(row.device.ip), isolated(row.device.key).takeIf { row.name != row.device.key })
                 .filterNot { it.isNullOrEmpty() || it == isolated("") }.joinToString("  ")
-            card.addView(line(card, name, details, states(home, row).joinToString(" · "), colour(listOf(row))) { open(home, listOf(row)) })
+            card.addView(line(card, name, details, states(home, row), colour(listOf(row))) { open(home, listOf(row)) })
         }
         return card
     }
 
-    private fun line(card: ViewGroup, name: String, details: String, state: String, colour: Int, action: () -> Unit): View =
+    private fun line(card: ViewGroup, name: String, details: String, state: List<Pill>, colour: Int, action: () -> Unit): View =
         layoutInflater.inflate(R.layout.device, card, false).apply {
             findViewById<TextView>(R.id.name).run {
                 text = name
                 setTextColor(getColor(colour))
             }
-            for ((id, words) in listOf(R.id.details to details, R.id.state to state)) findViewById<TextView>(id).run {
-                text = words
-                visibility = if (words.isEmpty()) View.GONE else View.VISIBLE
+            findViewById<TextView>(R.id.details).run {
+                text = details
+                visibility = if (details.isEmpty()) View.GONE else View.VISIBLE
             }
+            findViewById<Pills>(R.id.state).show(state)
             isEnabled = !Work.busy
             setOnClickListener { action() }
         }
 
     private fun colour(rows: List<Row>) = when {
-        rows.all { it.cut != null } -> R.color.bad
-        rows.any { it.guarded } -> R.color.title
-        rows.any { it.guest != null } -> R.color.good
-        rows.none { it.device.active } -> R.color.dim
+        rows.all { it.cut != null } -> Look.CUT.text
+        rows.all { it.cut != null || it.resting } -> Look.REST.text
+        rows.any { it.guarded } -> Look.OWN.text
+        rows.any { it.guest != null || it.new } -> Look.NOTICE.text
+        rows.none { it.device.active } -> Look.AWAY.text
         else -> R.color.text
     }
 
     private fun link(row: Row) = when {
-        row.device.wifi -> getString(R.string.via_wifi)
-        else -> isolated(row.device.port).takeIf { row.device.port.isNotEmpty() }.orEmpty()
+        row.device.wifi -> Pill(getString(R.string.via_wifi), Look.WIFI)
+        row.device.port.isNotEmpty() -> Pill(getString(R.string.via_cable, isolated(row.device.port)), Look.CABLE)
+        else -> null
+    }
+
+    private fun online() = Pill(getString(R.string.device_online), Look.ON)
+
+    private fun away() = Pill(getString(R.string.device_away), Look.AWAY)
+
+    private fun hours(home: Home, row: Row) = home.hours(row)?.let {
+        val words = if (row.resting) R.string.device_resting else R.string.device_daily
+        Pill(getString(words, isolated(clockText(it.start)), isolated(clockText(it.end))), Look.REST)
     }
 
     /** What there is to say about a device, the most important first. */
-    private fun states(home: Home, row: Row) = listOfNotNull(
-        row.cut?.let { rule -> home.end(rule)?.let { getString(R.string.device_cut_until, moment(it)) } ?: getString(R.string.device_cut_open) },
-        row.guest?.let(home::end)?.let { getString(R.string.device_guest, moment(it)) },
-        getString(R.string.device_mine).takeIf { row.mine },
-        getString(R.string.device_protected).takeIf { row.guardedItself },
-        getString(R.string.device_new).takeIf { row.new },
-        row.otherRule?.let { getString(R.string.device_rule, isolated(it)) },
-        getString(R.string.device_away).takeIf { !row.device.active },
-        getString(R.string.device_made_up).takeIf { row.device.madeUpMac },
-        getString(R.string.device_wifi_out).takeIf { home.wifiOff.isEmpty() && home.letsIn(row.device.key) == false && row.device.port.isEmpty() },
-        getString(R.string.device_not_listed).takeIf { row in home.shutOut },
-    )
+    private fun states(home: Home, row: Row): List<Pill> {
+        fun said(words: Int, look: Look, condition: Boolean) = if (condition) Pill(getString(words), look) else null
+        val cut = row.cut?.let { rule -> home.end(rule)?.let { getString(R.string.device_cut_until, moment(it)) } ?: getString(R.string.device_cut_open) }
+        val hours = hours(home, row)
+        val offline = cut != null || row.resting
+        return listOfNotNull(
+            cut?.let { Pill(it, Look.CUT) },
+            hours.takeIf { row.resting },
+            row.guest?.let(home::end)?.let { Pill(getString(R.string.device_guest, moment(it)), Look.NOTICE) },
+            said(R.string.device_mine, Look.OWN, row.mine),
+            said(R.string.device_protected, Look.OWN, row.guardedItself),
+            said(R.string.device_new, Look.NOTICE, row.new),
+            row.otherRule?.let { Pill(getString(R.string.device_rule, isolated(it)), Look.NOTICE) },
+            online().takeIf { row.device.active && !offline },
+            away().takeIf { !row.device.active },
+            link(row).takeIf { row.device.active },
+            hours.takeIf { !row.resting },
+            said(R.string.device_made_up, Look.NOTICE, row.device.madeUpMac),
+            said(R.string.device_wifi_out, Look.NOTICE, home.wifiOff.isEmpty() && home.letsIn(row.device.key) == false && row.device.port.isEmpty()),
+            said(R.string.device_not_listed, Look.NOTICE, row in home.shutOut),
+        )
+    }
 
     private fun openFilters() = menu(
         getString(R.string.show_which), "",
@@ -202,6 +259,7 @@ class DevicesActivity : Screen() {
         } else {
             Choice(getString(R.string.guest)) { guest(target) }
         }
+        choices += Choice(getString(R.string.daily), half = true) { daily(target) }
         choices += Choice(getString(R.string.rename), half = true) { openRename(home, row) }
         choices += Choice(getString(R.string.same_person), half = true) { openLink(home, row) }
         if (!whole) choices += Choice(getString(R.string.unlink), half = true) { edit { it.rename(listOf(row.device.key), "") } }
@@ -230,7 +288,8 @@ class DevicesActivity : Screen() {
         val device = row.device
         return listOfNotNull(
             listOf(isolated(device.ip), isolated(device.key)).filter { it != isolated("") }.joinToString("\n"),
-            states(home, row).joinToString(" · ").ifEmpty { null },
+            states(home, row).joinToString(" · ") { it.words },
+            home.hours(row)?.let { hours(it) + " " + getString(if (row.cut != null) R.string.daily_back else R.string.daily_facts) },
             getString(R.string.device_wired, isolated(device.port)).takeIf { device.wired },
             getString(R.string.device_unseen).takeIf { device.source.isEmpty() && device.port.isEmpty() },
             getString(R.string.device_mates, "${row.mates.size}").takeIf { row.mates.size > 1 },
@@ -254,7 +313,7 @@ class DevicesActivity : Screen() {
         val all = getString(R.string.which_all, "${among.size}")
         val choices = mutableListOf(Choice(all, R.color.main) { go(among, getString(R.string.person_all, isolated(name), "${among.size}")) })
         for (row in if (single != null && single in among) listOf(single) else among) {
-            val link = link(row).ifEmpty { getString(R.string.device_away) } + "  " + isolated(row.device.name.ifEmpty { row.device.key })
+            val link = (link(row) ?: away()).words + "  " + isolated(row.device.name.ifEmpty { row.device.key })
             choices += Choice(getString(R.string.which_one, link)) { go(listOf(row), getString(R.string.person_one, isolated(name), link)) }
         }
         choices += Choice(getString(R.string.cancel))
@@ -299,6 +358,149 @@ class DevicesActivity : Screen() {
                 Work.devices(this, Text.DONE_GUEST, name) { welcome(keys(rows), length) }
             }
         }
+    }
+
+    // --- hours that come back every week -------------------------------------------------------
+
+    private fun daily(target: Target) = which(target, R.string.which_daily, target.home.mates(target.rows.first())) { rows, name ->
+        rows.firstOrNull { it.guest != null }?.let { return@which Work.tell(Message(Text.DAILY_GUEST, it.name), Tone.WARN) }
+        askHours(name, rows.firstNotNullOfOrNull(target.home::hours), rows.any { it.device.madeUpMac }) { daily ->
+            val go = {
+                Work.devices(this, if (daily == null) Text.DONE_DAILY_OFF else Text.DONE_DAILY, name) { setDaily(keys(rows), daily, sure = true) }
+            }
+            if (daily == null || rows.none { it.guarded }) {
+                go()
+            } else {
+                ask(getString(R.string.daily), getString(R.string.ask_cut_guarded, isolated(name)), getString(R.string.go_on), R.color.stop) { go() }
+            }
+        }
+    }
+
+    /** Gives null when there should be none any more. `now` is what there is already. */
+    private fun askHours(name: String, now: Daily?, madeUp: Boolean, go: (Daily?) -> Unit) {
+        var wanted = now ?: Daily(22 * 60, 6 * 60)
+        val save = Choice(getString(R.string.save), R.color.main, half = true, stays = true) {
+            if (wanted.possible) { // otherwise the red sentence says why not
+                dialog?.dismiss()
+                go(wanted)
+            }
+        }
+        val remove = Choice(getString(R.string.daily_off), R.color.stop) { go(null) }
+        val choices = listOf(save, Choice(getString(R.string.cancel), half = true)) + if (now == null) emptyList() else listOf(remove)
+        val column = menu(isolated(name), getString(R.string.daily_note), choices).findViewById<LinearLayout>(R.id.choices)
+        val form = layoutInflater.inflate(R.layout.daily, column, false)
+        column.addView(form, 1) // below the note
+        val (start, end) = listOf(R.id.daily_start, R.id.daily_end).map { form.findViewById<Button>(it) }
+
+        fun show() {
+            start.text = getString(R.string.daily_from, isolated(clockText(wanted.start)))
+            end.text = getString(R.string.daily_to, isolated(clockText(wanted.end)))
+            form.findViewById<TextView>(R.id.daily_result).run {
+                text = when {
+                    wanted.possible -> hours(wanted)
+                    wanted.days.none { it } -> getString(R.string.daily_no_day)
+                    else -> getString(R.string.daily_midnight)
+                }
+                setTextColor(getColor(if (wanted.possible) R.color.good else R.color.bad))
+            }
+        }
+
+        fun pick(minute: Int, chosen: (Int) -> Unit) {
+            clock = TimePickerDialog(this, { _, hour, rest ->
+                chosen(hour * 60 + rest)
+                show()
+            }, minute / 60, minute % 60, true).also { it.show() }
+        }
+        start.setOnClickListener { pick(wanted.start) { wanted = wanted.copy(start = it) } }
+        end.setOnClickListener { pick(wanted.end) { wanted = wanted.copy(end = it) } }
+        for ((id, hours) in USUAL) form.findViewById<Button>(id).run {
+            val (from, to) = hours
+            text = getString(R.string.daily_times, isolated(clockText(from * 60)), isolated(clockText(to * 60)))
+            setOnClickListener {
+                wanted = wanted.copy(start = from * 60, end = to * 60)
+                show()
+            }
+        }
+        val days = resources.getStringArray(R.array.days)
+        val week = form.findViewById<LinearLayout>(R.id.daily_week)
+        for (some in weekOrder().chunked(if (settings.textSize > 100) 2 else 3)) {
+            val line = LinearLayout(this)
+            for (day in some) line.addView((layoutInflater.inflate(R.layout.day, line, false) as CheckBox).apply {
+                text = days[day]
+                isChecked = wanted.days[day]
+                setOnCheckedChangeListener { _, on ->
+                    wanted = wanted.copy(days = wanted.days.mapIndexed { index, old -> if (index == day) on else old })
+                    show()
+                }
+            })
+            week.addView(line)
+        }
+        form.findViewById<View>(R.id.daily_random).visibility = if (madeUp) View.VISIBLE else View.GONE
+        show()
+    }
+
+    // --- the guest network, and the DNS of the home ----------------------------------------------
+
+    /** Paragraphs, each in its own colour. */
+    private fun coloured(vararg parts: Pair<String, Int>) = SpannableStringBuilder().apply {
+        for ((words, colour) in parts) {
+            if (isNotEmpty()) append("\n\n")
+            append(words, ForegroundColorSpan(getColor(colour)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    private fun openGuestWifi(found: GuestWifi) {
+        val weak = getString(if (found.open) R.string.guest_wifi_open else R.string.guest_wifi_weak)
+        val note = coloured(
+            *listOfNotNull(
+                if (found.on) getString(R.string.guest_wifi_on) to R.color.good else getString(R.string.guest_wifi_off) to R.color.text,
+                (weak to R.color.bad).takeIf { !found.safe },
+                if (found.apart) getString(R.string.guest_wifi_apart) to R.color.good else getString(R.string.guest_wifi_together) to R.color.warn,
+                getString(R.string.guest_wifi_note) to R.color.dim,
+            ).toTypedArray(),
+        )
+        val title = getString(R.string.guest_wifi)
+        fun turn(name: Int, colour: Int, question: Int, done: Text) = Choice(getString(name), colour) {
+            ask(title, getString(question), getString(R.string.go_on), colour) { Work.set(this, done) { switchGuestWifi(!found.on) } }
+        }
+        val change = when {
+            found.on -> turn(R.string.guest_wifi_turn_off, R.color.stop, R.string.ask_guest_wifi_off, Text.DONE_GUEST_WIFI_OFF)
+            found.safe -> turn(R.string.guest_wifi_turn_on, R.color.main, R.string.ask_guest_wifi_on, Text.DONE_GUEST_WIFI_ON)
+            else -> null
+        }
+        menu(title, note, listOfNotNull(change, Choice(getString(R.string.close))))
+    }
+
+    private fun name(one: Protective) = getString(
+        when (one) {
+            Protective.CLOUDFLARE -> R.string.dns_cloudflare
+            Protective.ADGUARD -> R.string.dns_adguard
+            Protective.OPENDNS -> R.string.dns_opendns
+        },
+    )
+
+    private fun openDns(found: HomeDns) {
+        val chosen = found.choice
+        val now = when {
+            chosen != null -> getString(R.string.dns_now, name(chosen)) to R.color.good
+            found.automatic -> getString(R.string.dns_now_automatic) to R.color.text
+            else -> getString(R.string.dns_now_other, found.servers.distinct().joinToString(" · ") { isolated(it) }) to R.color.text
+        }
+        val title = getString(R.string.home_dns)
+        val choices = Protective.entries.filter { it != chosen }.map { one ->
+            Choice(name(one), if (one == Protective.CLOUDFLARE) R.color.main else R.color.plain) {
+                ask(title, getString(R.string.ask_dns, name(one)), getString(R.string.go_on), R.color.main) {
+                    Work.set(this, Text.DONE_DNS, name(one)) { setHomeDns(one) }
+                }
+            }
+        }
+        val back = Choice(getString(R.string.dns_before)) {
+            ask(title, getString(R.string.ask_dns_before), getString(R.string.go_on), R.color.main) {
+                Work.set(this, Text.DONE_DNS_BEFORE) { setHomeDns(null) }
+            }
+        }
+        val note = coloured(now, getString(R.string.dns_note) to R.color.dim, getString(R.string.dns_limits) to R.color.warn)
+        menu(title, note, choices + listOfNotNull(back.takeIf { chosen != null }, Choice(getString(R.string.close))))
     }
 
     // --- the whole home ------------------------------------------------------------------------
@@ -464,7 +666,7 @@ class DevicesActivity : Screen() {
     }
 
     private fun forget(home: Home, rows: List<Row>, title: String) {
-        if (rows.any { it.device.active || it.cut != null || it.guest != null || it.guarded }) {
+        if (rows.any { it.device.active || it.cut != null || it.guest != null || it.daily != null || it.guarded }) {
             return Work.tell(Message(Text.FORGET_NOT_NOW, title), Tone.WARN)
         }
         val name = getString(R.string.forget_device)
@@ -519,9 +721,9 @@ class DevicesActivity : Screen() {
 
     /** Which devices the list shows. One that is cut stays visible, so that nobody forgets it. */
     private enum class Filter(val label: Int, val takes: (Row) -> Boolean) {
-        ONLINE(R.string.filter_online, { it.device.active || it.cut != null || it.mine }),
+        ONLINE(R.string.filter_online, { it.device.active || it.cut != null || it.resting || it.mine }),
         ALL(R.string.filter_all, { true }),
-        CUT(R.string.filter_cut, { it.cut != null }),
+        CUT(R.string.filter_cut, { it.cut != null || it.resting }),
         UNNAMED(R.string.filter_unnamed, { !it.named && !it.mine });
 
         companion object {
@@ -530,6 +732,8 @@ class DevicesActivity : Screen() {
     }
 
     private companion object {
+        /** Hours that one button fills in. */
+        val USUAL = listOf(R.id.usual_1 to (22 to 6), R.id.usual_2 to (23 to 7), R.id.usual_3 to (0 to 6))
         val PRESETS = listOf(
             R.string.length_5m to Duration.ofMinutes(5), R.string.length_30m to Duration.ofMinutes(30),
             R.string.length_1h to Duration.ofHours(1), R.string.length_2h to Duration.ofHours(2),

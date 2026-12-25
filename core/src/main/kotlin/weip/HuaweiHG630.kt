@@ -22,7 +22,8 @@ fun hashPassword(user: String, password: String, csrf: Csrf): String {
 /** One admin session on a Huawei HG630 V2 (firmware V100R001).
  *
  * The request shapes come from the router's own scripts: user_login.js, wan.js, menu.js,
- * device_mngt.js, parent_control.js and wlan_access_view.js. They were tried on a real router with the Windows program first. */
+ * device_mngt.js, parent_control.js and wlan_access_view.js. They were tried on a real router with
+ * the Windows program first. Those from wlan_guest.js and lan_server.js were only read there. */
 class HuaweiHG630(
     private val host: String,
     fingerprint: String?,
@@ -276,6 +277,28 @@ class HuaweiHG630(
         ),
     )
 
+    override fun guestWifi(): GuestWifi? {
+        val all = list("$GUEST_WIFI_API?showpass=true").map { it.plain() }
+        if (all.any { it["ID"].toString().isEmpty() || it["Enable"] !is Boolean || it["SecMode"] !is String }) throw AppError(Text.REPLY_UNREADABLE)
+        return all.firstOrNull { it["Frequency"] != "5GHz" }?.let(::GuestWifi)
+    }
+
+    /** What the router's page sends: every plain value, and of the four WEP keys the one in use. */
+    override fun saveGuestWifi(changed: GuestWifi) {
+        val data = changed.raw.filterValues { it !is Map<*, *> && it !is List<*> }.toMutableMap()
+        if (data["SecMode"] == "Basic") data["WepKey"] = (changed.raw["WepKeys"] as? Map<*, *>)?.get(data["WepKeyIndex"].toString()) ?: ""
+        command(GUEST_WIFI_API, mapOf("data" to data))
+    }
+
+    override fun homeDns(): HomeDns {
+        val raw = list(LAN_API).first().plain()
+        val needed = listOf("ID", "dnsmode", "DNSServerone", "DNSServertwo", "ServerEnable", "MinIP", "MaxIP")
+        if (!raw.keys.containsAll(needed)) throw AppError(Text.REPLY_UNREADABLE)
+        return HomeDns(raw)
+    }
+
+    override fun saveHomeDns(changed: HomeDns) = command(LAN_API, mapOf("data" to changed.raw))
+
     companion object {
         private const val TITLE = "Huawei HG630 V2"
         val MODEL = RouterModel("huawei_hg630", TITLE, "192.168.1.1", "admin", ::HuaweiHG630)
@@ -285,6 +308,8 @@ class HuaweiHG630(
         private const val RULES_API = "/api/ntwk/macfilter" // "Time Rules" on the parental control page
         private const val CLOCK_API = "/api/ntwk/sntp"
         private const val WIFI_LISTS_API = "/api/ntwk/wlanfilterone" // "WLAN Access", one entry for each network
+        private const val GUEST_WIFI_API = "/api/ntwk/wlan_ssids" // every network but the main one
+        private const val LAN_API = "/api/ntwk/lan_server" // what devices are told when they join
         private const val DAILY = "0" // values of "TimeMode"
         private const val WEEKLY = "1"
         private val DAYS = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")

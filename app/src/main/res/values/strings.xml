@@ -336,4 +336,70 @@
     <string name="handover_done">The names and protection are here now. See Devices.</string>
     <string name="handover_damaged">The list from the computer cannot be read, so nothing was saved. Update the program and the app, and try again.</string>
     <string name="know_them">I know them</string>
+
+    <!-- Daily hours, the guest network and the DNS of the home. -->
+    <string name="via_cable">Cable (%1$s)</string>
+    <string name="device_online">online</string>
+    <string name="device_daily">daily %1$s to %2$s</string>
+    <string name="device_resting">off by its hours until %2$s (from %1$s)</string>
+    <string name="daily">Daily hours</string>
+    <string name="daily_off">Remove the hours</string>
+    <string name="which_daily">Hours for what?</string>
+    <string name="daily_every">The internet is off every day from %1$s to %2$s.</string>
+    <string name="daily_some">The internet is off from %1$s to %2$s, beginning on: %3$s.</string>
+    <string name="daily_facts">The router does this by itself, even when the phone is off.</string>
+    <string name="daily_back">These hours are kept, and go on when the cut is over.</string>
+    <string name="daily_note">The router turns the internet off and on at these times by itself, even when the phone is off or you are out. The Wi-Fi stays connected.</string>
+    <string name="daily_from">Off at\n%1$s</string>
+    <string name="daily_to">Back at\n%1$s</string>
+    <string name="daily_times">%1$s to %2$s</string>
+    <string name="daily_days">It begins on these days:</string>
+    <string name="daily_no_day">Choose at least one day.</string>
+    <string name="daily_midnight">The router takes one period with internet for each day, so the hours without it must pass midnight, or begin or end there, such as 22:00 to 06:00. Hours in the middle of the day are not possible.</string>
+    <string name="daily_guest">%1$s is a guest right now. End that first, then set the hours.</string>
+    <string name="guest_daily">%1$s has daily hours. Remove them first to make it a guest.</string>
+    <string name="done_daily">The daily hours of %1$s are saved.</string>
+    <string name="done_daily_off">The daily hours of %1$s are removed.</string>
+    <string name="guest_wifi">Guest Wi-Fi</string>
+    <string name="guest_wifi_turn_on">Turn the guest Wi-Fi on</string>
+    <string name="guest_wifi_turn_off">Turn the guest Wi-Fi off</string>
+    <string name="guest_wifi_on">The guest Wi-Fi is on.</string>
+    <string name="guest_wifi_off">The guest Wi-Fi is off.</string>
+    <string name="guest_wifi_none">The router shows no guest Wi-Fi.</string>
+    <string name="guest_wifi_open">The guest Wi-Fi has no password, so anybody nearby could join. It is not turned on like that: on the router’s WLAN page give it WPA2 and another password than your own, then come back.</string>
+    <string name="guest_wifi_weak">The guest Wi-Fi uses old protection (WEP) or has no full password, and is broken into within minutes. It is not turned on like that: on the router’s WLAN page give it WPA2 and another password than your own, then come back.</string>
+    <string name="guest_wifi_apart">Isolation is on: guests are kept apart.</string>
+    <string name="guest_wifi_together">Isolation is off: a guest may see other devices on the network. Better turn it on, on the router’s WLAN page.</string>
+    <string name="guest_wifi_note">This only turns it on and off. Its name and password stay, and the main Wi-Fi of the home is not touched. Guests show up on the list like any device.</string>
+    <string name="guest_wifi_unconfirmed">The router did not confirm the change of the guest Wi-Fi, so it may not have happened. Open Guest Wi-Fi again to see.</string>
+    <string name="ask_guest_wifi_on">Turn on the guest Wi-Fi with the name and password that it has? The Wi-Fi may drop for some seconds.</string>
+    <string name="ask_guest_wifi_off">Turn off the guest Wi-Fi? Everybody on it is disconnected, and the Wi-Fi may drop for some seconds.</string>
+    <string name="done_guest_wifi_on">The guest Wi-Fi is on now.</string>
+    <string name="done_guest_wifi_off">The guest Wi-Fi is off now.</string>
+    <string name="home_dns">Safe DNS</string>
+    <string name="dns_cloudflare">Cloudflare for Families (1.1.1.3)</string>
+    <string name="dns_adguard">AdGuard Family, which also stops ads (94.140.14.15)</string>
+    <string name="dns_opendns">OpenDNS FamilyShield (208.67.222.123)</string>
+    <string name="dns_before">Back to what it was before (automatic)</string>
+    <string name="dns_now">Protection is on: %1$s.</string>
+    <string name="dns_now_other">No protection. The devices use: %1$s.</string>
+    <string name="dns_now_automatic">No protection. The router chooses the DNS by itself.</string>
+    <string name="dns_note">Stops adult and harmful sites for every device at home at once. Each device follows when it connects again: turn its Wi-Fi off and on. The WE line, its user and its password are not touched.</string>
+    <string name="dns_limits">Not a complete lock: a browser with Secure DNS, a VPN, or a device with a DNS of its own gets around it.</string>
+    <string name="dns_silent">This server does not answer from here right now. Nothing was changed, or the home would lose the internet. Try another one.</string>
+    <string name="dns_unused">The router does not give out the addresses (its DHCP is off), so changing its DNS would do nothing.</string>
+    <string name="dns_unconfirmed">The router did not confirm the change of the DNS. Open Safe DNS again to see.</string>
+    <string name="ask_dns">Let the whole home use %1$s? The present setting is kept, so you can go back. The network may drop for some seconds.</string>
+    <string name="ask_dns_before">Remove the protection and go back to the DNS from before? The network may drop for some seconds.</string>
+    <string name="done_dns">The home uses %1$s now. Turn the Wi-Fi of each device off and on so that it follows.</string>
+    <string name="done_dns_before">The DNS from before the protection is back.</string>
+    <string-array name="days">
+        <item>Mon</item>
+        <item>Tue</item>
+        <item>Wed</item>
+        <item>Thu</item>
+        <item>Fri</item>
+        <item>Sat</item>
+        <item>Sun</item>
+    </string-array>
 </resources>

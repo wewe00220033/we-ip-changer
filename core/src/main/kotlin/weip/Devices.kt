@@ -16,7 +16,7 @@ import java.util.Locale
 
 val MAX_CUT: Duration = Duration.ofDays(6) // a rule only knows days of the week
 
-private const val LAST_MINUTE = 23 * 60 + 59 // the latest time that fits in a rule
+internal const val LAST_MINUTE = 23 * 60 + 59 // the latest time that fits in a rule
 val ALL_DAY = 0..LAST_MINUTE
 
 /** One minute at 4 am. Whether a day without any allowed time means "never" or "always" is up to
@@ -24,7 +24,7 @@ val ALL_DAY = 0..LAST_MINUTE
 val NEVER = 4 * 60..4 * 60 + 1
 
 private val STAMP = DateTimeFormatter.ofPattern("uuuuMMddHHmm", Locale.ROOT)
-private val RULE_NAME = Regex("weip-(dev|home|guest)-(open|[0-9]{12})")
+private val RULE_NAME = Regex("weip-(?:(dev|home|guest)-(open|[0-9]{12})(?:-daily-($DAILY_WRITTEN))?|daily-($DAILY_WRITTEN))")
 private val MAC = Regex("[0-9A-F]{12}")
 
 /** Signs that nobody sees. Arabic chats and web pages put them around numbers to keep their order. */
@@ -70,7 +70,7 @@ data class Clock(val now: LocalDateTime, val status: String) {
 }
 
 /** What a rule of ours is for. */
-enum class Use(val word: String) { DEVICE("dev"), HOME("home"), GUEST("guest") }
+enum class Use(val word: String) { DEVICE("dev"), HOME("home"), GUEST("guest"), DAILY("daily") }
 
 /** `week` has the allowed minutes of the day from Monday to Sunday. */
 data class Rule(val id: String, val name: String, val macs: List<String>, val week: List<IntRange?>, val enabled: Boolean = true) {
@@ -78,11 +78,20 @@ data class Rule(val id: String, val name: String, val macs: List<String>, val we
 
     val keys = macs.map(::macKey).toSet()
 
+    /** The hours of its devices that come back every week, on the router's clock. */
+    val daily = parts?.let { Daily.read(it[3].ifEmpty { it[4] }) }
+
     /** Null for a rule that neither this app nor the Windows program made. */
-    val use = parts?.let { found -> Use.entries.first { it.word == found[1] } }
+    val use = parts?.let { found ->
+        when {
+            daily == null && (found[3] + found[4]).isNotEmpty() -> null // hours that neither would write
+            found[4].isNotEmpty() -> Use.DAILY
+            else -> Use.entries.first { it.word == found[1] }
+        }
+    }
 
     /** When it ends, on the router's clock. Null for one that lasts until it is removed. */
-    val until: LocalDateTime? = parts?.get(2)?.takeIf { it != "open" }?.let {
+    val until: LocalDateTime? = parts?.get(2)?.takeIf { it.isNotEmpty() && it != "open" }?.let {
         try {
             LocalDateTime.parse(it, STAMP)
         } catch (e: java.time.DateTimeException) {
@@ -158,7 +167,11 @@ fun weekUntil(now: LocalDateTime, end: LocalDateTime?): List<IntRange> =
 /** The other way round: online from now until `end`, and offline after it. */
 fun guestWeek(now: LocalDateTime, end: LocalDateTime): List<IntRange> = week(now, end, ALL_DAY, NEVER) { 0..it }
 
-fun cutRule(use: Use, macs: List<String>, now: LocalDateTime, end: LocalDateTime?): Rule {
+/** With the hours of its devices, which go on when the cut is over. */
+fun cutRule(use: Use, macs: List<String>, now: LocalDateTime, end: LocalDateTime?, daily: Daily? = null): Rule {
     val name = "weip-${use.word}-${end?.format(STAMP) ?: "open"}"
-    return Rule("", name, macs, if (use == Use.GUEST) guestWeek(now, end!!) else weekUntil(now, end))
+    val week = if (use == Use.GUEST) guestWeek(now, end!!) else weekUntil(now, end)
+    return if (daily == null) Rule("", name, macs, week) else Rule("", "$name-daily-${daily.written}", macs, both(week, daily.week))
 }
+
+fun dailyRule(macs: List<String>, daily: Daily) = Rule("", "weip-daily-${daily.written}", macs, daily.week)

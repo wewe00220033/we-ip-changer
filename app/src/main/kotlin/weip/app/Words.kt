@@ -1,13 +1,16 @@
 package weip.app
 
 import android.content.Context
+import android.view.View
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.Locale
+import weip.Daily
 import weip.Event
 import weip.Message
 import weip.Text
 import weip.Try
+import weip.clockText
 
 /** Keeps an address or a name in one piece inside a right-to-left sentence. */
 fun isolated(value: String) = "\u2068$value\u2069"
@@ -38,6 +41,17 @@ fun Context.tries(event: Event) = getString(R.string.history_tries, "${event.tri
         },
     )
 })
+
+/** The hours as a sentence. */
+fun Context.hours(daily: Daily): String {
+    val (start, end) = listOf(daily.start, daily.end).map { isolated(clockText(it)) }
+    if (daily.everyDay) return getString(R.string.daily_every, start, end)
+    val days = resources.getStringArray(R.array.days)
+    return getString(R.string.daily_some, start, end, weekOrder().filter { daily.days[it] }.joinToString(getString(R.string.comma)) { days[it] })
+}
+
+/** The days as a calendar in this language shows them; 0 is Monday. */
+fun Context.weekOrder() = if (resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL) List(7) { (it + 5) % 7 } else List(7) { it }
 
 /** That the Wi-Fi is open to everybody, for as long as it is. */
 fun Context.wifiIsOpen(until: LocalDateTime?) = when {
@@ -143,6 +157,22 @@ private fun id(text: Text) = when (text) {
     Text.WIFI_UNCONFIRMED -> R.string.wifi_unconfirmed
     Text.WIFI_NO_LIST -> R.string.wifi_no_list
     Text.WIFI_LOCKOUT -> R.string.wifi_lockout
+    Text.DAILY_MIDNIGHT -> R.string.daily_midnight
+    Text.DAILY_GUEST -> R.string.daily_guest
+    Text.GUEST_DAILY -> R.string.guest_daily
+    Text.DONE_DAILY -> R.string.done_daily
+    Text.DONE_DAILY_OFF -> R.string.done_daily_off
+    Text.GUEST_WIFI_NONE -> R.string.guest_wifi_none
+    Text.GUEST_WIFI_OPEN -> R.string.guest_wifi_open
+    Text.GUEST_WIFI_WEAK -> R.string.guest_wifi_weak
+    Text.GUEST_WIFI_UNCONFIRMED -> R.string.guest_wifi_unconfirmed
+    Text.DONE_GUEST_WIFI_ON -> R.string.done_guest_wifi_on
+    Text.DONE_GUEST_WIFI_OFF -> R.string.done_guest_wifi_off
+    Text.DNS_SILENT -> R.string.dns_silent
+    Text.DNS_UNUSED -> R.string.dns_unused
+    Text.DNS_UNCONFIRMED -> R.string.dns_unconfirmed
+    Text.DONE_DNS -> R.string.done_dns
+    Text.DONE_DNS_BEFORE -> R.string.done_dns_before
     Text.DONE_CUT -> R.string.done_cut
     Text.DONE_RESTORED -> R.string.done_restored
     Text.DONE_GUEST -> R.string.done_guest

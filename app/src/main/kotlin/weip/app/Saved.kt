@@ -20,6 +20,7 @@ import weip.Text
 import weip.WifiList
 import weip.WifiOpen
 import weip.isNewer
+import weip.readServers
 import weip.since
 import weip.toJson
 
@@ -90,6 +91,7 @@ class Shelf(private val context: Context) : Books {
     private val file = AtomicFile(File(context.filesDir, "devices.json"))
     private val wifi = AtomicFile(File(context.filesDir, "wifi-lists.json"))
     private val open = AtomicFile(File(context.filesDir, "wifi-open.json"))
+    private val dns = AtomicFile(File(context.filesDir, "dns-before.json"))
 
     override fun load() = if (file.baseFile.exists()) Book.of(String(file.readFully())) else Book()
 
@@ -107,6 +109,10 @@ class Shelf(private val context: Context) : Books {
         // One that is over has already been shown.
         Reminder.set(context, open.until?.takeIf { open.lists.isNotEmpty() && it.isAfter(LocalDateTime.now()) })
     }
+
+    override fun dnsBefore() = if (dns.baseFile.exists()) readServers(String(dns.readFully())) else null
+
+    override fun noteDnsBefore(servers: List<String>) = write(dns, toJson(servers))
 
     private fun write(target: AtomicFile, text: String) {
         val stream = target.startWrite()

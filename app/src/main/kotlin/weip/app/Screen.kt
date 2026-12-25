@@ -184,7 +184,7 @@ abstract class Screen : Activity() {
     )
 
     /** A dialog with buttons below each other. Returns what is in it, for a menu with fields. */
-    protected fun menu(title: String, note: String, choices: List<Choice>): View {
+    protected fun menu(title: String, note: CharSequence, choices: List<Choice>): View {
         val form = layoutInflater.inflate(R.layout.menu, null)
         form.findViewById<TextView>(R.id.note).run {
             text = note

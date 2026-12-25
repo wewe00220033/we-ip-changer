@@ -65,6 +65,37 @@ class FakeRouter : AutoCloseable {
     @Volatile var wifiFault = "" // what goes wrong when it is saved: "ignored", "loses", "opens" or "no answer"
     private var nextRule = 1
 
+    /** The guest network as the router lists it, or null when it has none. */
+    @Volatile var guest: Map<String, Any>? = mapOf(
+        "ID" to WIFI_ID.replace("1.", "2."), "Name" to "SSID2", "Ssid" to "SPARE", "Enable" to false, "SecMode" to "11i",
+        "WpaPreSharedKey" to "guest-key-1", "WpaEncModes" to "TKIPEncryption", "BasicAuthMode" to "None", "WepKeyIndex" to 1,
+        "WepKeys" to (1..4).associate { "$it" to "wep-key-$it-123" }, "IsolateControl" to false, "HideBroadcast" to false,
+        "X_AssociateDeviceNum" to 32, "Frequency" to "2.4GHz",
+    )
+
+    /** What it tells devices when they join. */
+    @Volatile var lan: Map<String, Any> = mapOf(
+        "ID" to "InternetGatewayDevice.LANDevice.1.LANHostConfigManagement.", "ServerEnable" to true, "MinIP" to "192.168.1.2",
+        "MaxIP" to "192.168.1.254", "DHCPLeaseTime" to 60, "dnsmode" to "false", "DNSServerone" to "192.168.1.1",
+        "DNSServertwo" to "192.168.1.1", "PassthroughMACAddress" to "", "AssociatedConnection" to JSONObject.NULL,
+    )
+    @Volatile var fault = "" // what goes wrong when one of these two is saved: "ignored", "opens", "breaks" or "no answer"
+
+    /** The page sends every plain value, and one WEP key only while WEP is in use. */
+    private fun changeGuest(data: Map<String, Any>): Int {
+        val old = guest ?: return 9003
+        val plain = old.filterValues { it !is Map<*, *> }.keys + if (old["SecMode"] == "Basic") setOf("WepKey") else emptySet()
+        if (data.keys != plain) return 9003
+        if (fault != "ignored") guest = old + (data - "WepKey") + if (fault == "opens") mapOf("SecMode" to "None") else emptyMap()
+        return 0
+    }
+
+    private fun changeLan(data: Map<String, Any>): Int {
+        if (data.keys != lan.keys || data["dnsmode"] !in listOf("true", "false")) return 9003
+        if (fault != "ignored") lan = lan + data + if (fault == "breaks") mapOf("MaxIP" to "192.168.1.2") else emptyMap()
+        return 0
+    }
+
     /** Does the internet work for this device then? What the rules are for. */
     fun allows(mac: String, moment: LocalDateTime): Boolean = synchronized(this) {
         val time = "%02d:%02d".format(Locale.ROOT, moment.hour, moment.minute)
@@ -219,6 +250,8 @@ class FakeRouter : AutoCloseable {
                     wifi(WIFI_ID.replace("1.", "2."), false, emptyList()), // the guest network, turned off
                 ),
             )
+            path.startsWith(GUEST) -> list(listOfNotNull(guest?.let { if ("showpass=true" in path) it else it + ("WpaPreSharedKey" to "********") }))
+            path == LAN -> list(listOf(lan))
             else -> Reply("", 404)
         }
     }
@@ -280,6 +313,12 @@ class FakeRouter : AutoCloseable {
                 if (lost) wifiFault = ""
                 return if (lost) null else json("errcode" to code)
             }
+            path == GUEST || path == LAN -> {
+                val lost = fault == "no answer"
+                val code = data!!.plain().let { if (path == GUEST) changeGuest(it) else changeLan(it) }
+                fault = ""
+                return if (lost) null else json("errcode" to code)
+            }
             path == WAN && action == "trigger" -> {
                 if (data?.text("Path") != WAN_ID || data.text("Trigger") != "2") return json("errcode" to 9003)
                 if (connectWorks) downPolls = 0
@@ -320,6 +359,8 @@ class FakeRouter : AutoCloseable {
         const val RULES = "/api/ntwk/macfilter"
         const val CLOCK = "/api/ntwk/sntp"
         const val WIFI = "/api/ntwk/wlanfilterone"
+        const val GUEST = "/api/ntwk/wlan_ssids"
+        const val LAN = "/api/ntwk/lan_server"
         const val WIFI_ID = "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1."
         const val PHONE_IP = "192.168.1.8"
         const val PC = "00:00:5E:00:53:01"
@@ -368,6 +409,9 @@ class FakeBooks(var book: Book = Book()) : Books {
     override fun keepWifi(lists: List<WifiList>) { kept += lists }
     var open: String? = null // as in the file
     override fun wifiOpen() = open?.let(WifiOpen::of)
+    var dns: List<String>? = null
+    override fun dnsBefore() = dns
+    override fun noteDnsBefore(servers: List<String>) { dns = servers }
     override fun noteWifiOpen(open: WifiOpen) { this.open = if (open.lists.isEmpty()) null else open.toText() }
 }
 

@@ -9,6 +9,7 @@ from we_ip_changer.homenet import PROTECTIVE
 from we_ip_changer.i18n import is_rtl, listed, text
 
 GIVEN_UP = object()  # the user closed the dialog without an answer
+WIDTH = 610  # of the words. With the largest text this just fits on a screen of 1024 x 768
 USUAL = (22, 6), (23, 7), (0, 6)  # hours that one button fills in
 
 
@@ -37,7 +38,7 @@ def hours_text(daily):
 def ask_hours(dialog, name, now, made_up):
     """A `Daily`, None to have none any more, or GIVEN_UP. `now` is what there is already."""
     w, say = dialog.window, dialog.directed
-    box, problem = w._dialog("ui_daily")
+    box, _ = w._dialog("ui_daily")
     card, answer = box["bg"], [GIVEN_UP]
     shown = now or Daily(22 * 60, 6 * 60)
 
@@ -51,7 +52,7 @@ def ask_hours(dialog, name, now, made_up):
         box.destroy()
 
     def paragraph(words, color="dim"):
-        about = w._paragraph(box, 560, color)
+        about = w._paragraph(box, WIDTH, color)
         about.say(words)
         about.pack(anchor=w.anchor, pady=(w.px(6), 0))
         return about
@@ -74,14 +75,14 @@ def ask_hours(dialog, name, now, made_up):
         w._cell(dialog._button(quick, label, "plain", fill), 0, index, len(USUAL))
     w._label(box, say(text("daily_days")), 12, "text").pack(anchor=w.anchor, pady=(w.px(12), 0))
     week, days = part(4), [tk.BooleanVar(box, on) for on in shown.days]
-    for index, day in enumerate(week_order()):
-        switch = w._check(week, f"day_{day}", days[day])
-        w._cell(switch, index // 4, index % 4, 4)
+    switches = [w._check(week, f"day_{day}", days[day]) for day in week_order()]
+    widest = max(switch.winfo_reqwidth() for switch in switches) + w.px(10)
+    columns = 7 if 7 * widest <= w.em(WIDTH) else 4
+    for index, switch in enumerate(switches):
+        w._cell(switch, index // columns, index % columns, columns)
         switch.grid_configure(sticky=w.anchor)
     result = paragraph("", "text")
-    if made_up:
-        paragraph(text("device_made_up_note"), "warn")
-    problem.pack(anchor=w.anchor)
+    warning = paragraph("", "warn") if made_up else None
 
     def wanted():
         try:
@@ -99,8 +100,10 @@ def ask_hours(dialog, name, now, made_up):
             why = text("daily_time")
         else:
             why = text("daily_midnight") if any(daily.days) else text("daily_no_day")
-        problem.say(why)
-        result.say(hours_text(daily) if good else "")
+        result.configure(fg=dialog.colors["text" if good else "bad"])
+        result.say(hours_text(daily) if good else why)
+        if warning:  # one thing at a time, so that a small screen has room
+            warning.say(text("device_made_up_note") if good else "")
         save.configure(state="normal" if good else "disabled", bg=dialog.colors["main" if good else "off"])
 
     last = part(16)
@@ -127,7 +130,7 @@ def _wait(dialog, box):
 def _facts(dialog, box, lines):
     w = dialog.window
     for words, color in lines:
-        about = w._paragraph(box, 560, color)
+        about = w._paragraph(box, WIDTH, color)
         about.say(words)
         about.pack(anchor=w.anchor, pady=(0, w.px(8)))
 

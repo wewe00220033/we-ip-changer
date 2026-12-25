@@ -373,7 +373,7 @@ def test_a_damaged_note_counts_as_unknown(control, damage):  # noqa: F811
     assert household.dns_before() is None
 
 
-@pytest.mark.parametrize("flags, answers, good", [(0x80, 1, True), (0x83, 0, False), (0x80, 0, False), (None, 0, False)])
+@pytest.mark.parametrize("flags, answers, good", [(0x80, 1, True), (0x83, 0, False), (0x83, 1, False), (0x80, 0, False), (None, 0, False)])
 def test_asking_a_server(flags, answers, good):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
         server.bind(("127.0.0.1", 0))

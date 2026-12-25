@@ -234,14 +234,37 @@ def test_a_silent_dns_says_so(devices, window, fake, monkeypatch):  # noqa: F811
     assert fake.lan == before and words("dns_silent") in devices.problem["text"].replace("\n", " ")
 
 
+def tall_hours(devices, fake):  # noqa: F811
+    gui_home.ask_hours(devices, "phone", Daily(1320, 360, (True,) * 6 + (False,)), True)
+
+
+def refused_hours(devices, fake):  # noqa: F811
+    gui_home.ask_hours(devices, "phone", Daily(840, 1020), True)
+
+
+def weak_guests(devices, fake):  # noqa: F811
+    gui_home.guest_network(devices, homenet.GuestWifi(fake.guest | {"SecMode": "Basic"}))
+
+
+def dns(devices, fake):  # noqa: F811
+    gui_home.home_dns(devices, homenet.HomeDns(fake.lan))
+
+
 @pytest.mark.parametrize("language", i18n.languages())
 @pytest.mark.parametrize("size", [100, 150])
-def test_the_dialogs_fit_on_the_screen(devices, window, language, size):  # noqa: F811
+@pytest.mark.parametrize("show", [tall_hours, refused_hours, weak_guests, dns])
+def test_the_dialogs_fit_on_a_small_screen(window, linked, fake, monkeypatch, language, size, show):  # noqa: F811
     window.speak(language)
     window.text_size = size
+    window._show_idle()
+    window.settle()
+    devices = gui_devices.DevicesDialog(window, gui.directed, gui.COLORS)
+    window.settle()
+    monkeypatch.setattr(window, "space", (window.px(1024 - 40), window.px(768 - 100)))
 
     def measure(box):
         box.update_idletasks()
-        assert box.winfo_reqheight() <= window.space[1] and box.winfo_reqwidth() <= window.space[0]
+        needed = box.winfo_reqwidth() / window.scale, box.winfo_reqheight() / window.scale
+        assert needed[0] <= 984 and needed[1] <= 668
 
-    ask(devices, window, measure, Daily(1320, 360, (True, False) * 3 + (True,)), made_up=True)
+    inner(window, lambda: show(devices, fake), measure)

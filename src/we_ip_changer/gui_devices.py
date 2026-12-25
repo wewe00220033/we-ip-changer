@@ -701,10 +701,13 @@ class DevicesDialog:
         length = self._ask_length(text("ui_cut_others"))
         if length is GIVEN_UP or not self._sure("ask_cut_these", length, "stop", **self._these()):
             return None
-        guests = sum(bool(r.guest) for r in self.home.others)
-        if guests and not self._ask("ask_cut_guests", self.directed(text("ui_go_on")), "stop", count=guests):
+        if not self._guests_may_end(self.home.others):
             return None
         return self._run(lambda control: control.cut_others(length))
+
+    def _guests_may_end(self, rows):
+        guests = sum(bool(r.guest) for r in rows)
+        return not guests or self._ask("ask_cut_guests", self.directed(text("ui_go_on")), "stop", count=guests)
 
     def _these(self):
         """The filter may hide some of the devices that this is about."""
@@ -716,6 +719,8 @@ class DevicesDialog:
             return self._run(lambda control: control.restore_others())
         length = self._ask_length(text("ui_cut_line"))
         if length is GIVEN_UP or not self._sure("ask_cut_line", length, "stop"):
+            return None
+        if not self._guests_may_end(self.home.rows):
             return None
         return self._run(lambda control: control.cut_all(length))
 

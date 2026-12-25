@@ -542,12 +542,13 @@ def test_a_guest_has_no_endless_length(devices, window):  # noqa: F811
     inner(window, lambda: REAL_LENGTH(devices, "x", guest=True), look)
 
 
-def test_cutting_everyone_warns_about_guests(devices, window, fake):  # noqa: F811
+@pytest.mark.parametrize("button", ["ui_cut_others", "ui_cut_line"])
+def test_cutting_everyone_warns_about_guests(devices, window, fake, button):  # noqa: F811
     Control(Service(lambda *a, **k: None)).welcome([PHONE], HOUR)
     devices.refresh()
     window.settle()
     devices.answers[:] = [True, False]
-    devices.click("ui_cut_others")
+    devices.click(button)
     assert devices.asked[-1] == ("ask_cut_guests", "stop") and len(fake.rules) == 1
 
 

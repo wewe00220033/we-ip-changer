@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.2
+
+- Fixed: when the phone app cut this computer, the watcher took it for a broken line and kept reconnecting it. It now asks the router first.
+- **Cut everyone and me** warns when it ends the time of guests, as **Cut everyone else** does.
+
 ## 0.7.1
 
 Tried on a real HG630 V2: cutting everyone else, and a guest, both ended by the router itself.

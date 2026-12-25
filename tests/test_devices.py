@@ -656,6 +656,17 @@ def test_the_watcher_still_repairs_an_accident(control, fake, pace, monkeypatch,
     assert "watch_healing" in emitted.keys
 
 
+def test_the_watcher_leaves_a_cut_from_the_phone_alone(control, fake, pace, monkeypatch, emitted):
+    control.cut_all(HOUR)
+    household.note_own(None)  # nothing is known here of what the phone did
+    household.note_due(None)
+    watch(control, pace, fake, 40, monkeypatch, emitted)
+    assert "watch_cut_elsewhere" in emitted.keys and "watch_healing" not in emitted.keys
+    assert fake.offline() == EVERYONE and fake.triggers == [] and fake.count(WAN, "pppreset") == 0
+    watch(control, pace, fake, 40, monkeypatch, emitted)
+    assert fake.rules == [] and household.cuts().own_since is None, "and it tidies up in time"
+
+
 def test_the_watcher_notices_a_cut_ended_elsewhere(control, fake, pace, monkeypatch, emitted):
     control.cut_all(None)
     fake.rules.clear()

@@ -94,6 +94,7 @@
   "watch_stopped": "watcher stopped",
   "watch_stopping": "the watcher will stop within a few seconds",
   "watch_offline": "the internet is not answering",
+  "watch_cut_elsewhere": "this computer's internet was cut with a rule on the router, so the line is left alone",
   "watch_online": "the internet is back",
   "watch_healing": "trying to bring the internet back",
   "watch_rotating": "changing the IP as scheduled",

@@ -163,6 +163,14 @@ class Watcher:
             history.add(history.SEEN, self.last_ip, ip, self.settings.history_limit)
             self.last_ip = ip
 
+    def _cut_from_elsewhere(self):
+        """The phone app can cut this computer too, and only the router knows about that."""
+        try:
+            Control(self.service).look()
+        except AppError:
+            return False  # nothing is known, so it is repaired as before
+        return bool(household.cuts().own_since)
+
     def _offline(self):
         s = self.settings
         self.failures += 1
@@ -170,5 +178,9 @@ class Watcher:
             self.emit("watch_offline")
         if s.heal and self.failures >= s.heal_after and not self._cooling(self.last_heal):
             self.last_heal = self.pace.now()
+            if self._cut_from_elsewhere():
+                self.emit("watch_cut_elsewhere")
+                self.failures = 0
+                return
             self.emit("watch_healing")
             self.service.heal()

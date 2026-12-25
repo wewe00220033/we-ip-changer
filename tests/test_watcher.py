@@ -22,6 +22,9 @@ class StubService:
     def public_ip(self, settings, sources=None):
         return publicip.PublicIP(self.ip)
 
+    def session(self, settings):
+        raise AppError("router_unreachable")
+
     def _act(self):
         if self.problem:
             raise self.problem

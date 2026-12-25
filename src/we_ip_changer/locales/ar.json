@@ -94,6 +94,7 @@
   "watch_stopped": "المراقبة وقفت",
   "watch_stopping": "المراقبة هتقف خلال ثواني",
   "watch_offline": "النت مش بيرد",
+  "watch_cut_elsewhere": "الكمبيوتر ده مفصول بقاعدة على الراوتر، فمش هنلمس الخط",
   "watch_online": "النت رجع",
   "watch_healing": "بنحاول نرجّع النت",
   "watch_rotating": "بنغيّر الـ IP حسب الجدول",

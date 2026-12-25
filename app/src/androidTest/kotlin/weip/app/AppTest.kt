@@ -561,6 +561,8 @@ class AppTest {
         try {
             atHome("ar") {
                 picture("ar-d11-biggest")
+                bottom()
+                picture("ar-d21-biggest-buttons")
                 tap("tv")
                 picture("ar-d12-biggest-menu")
                 choose(R.string.cut)

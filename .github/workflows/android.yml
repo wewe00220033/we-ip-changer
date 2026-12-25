@@ -100,7 +100,12 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          # The emulator's own "isn't responding" messages would cover the pictures. Android reads
+          # the setting when its configuration changes, which the size of the text does.
           script: |
+            adb shell settings put global hide_error_dialogs 1
+            adb shell settings put system font_scale 1.1 && sleep 3
+            adb shell settings put system font_scale 1.0 && sleep 3
             bash -o pipefail -c "$GRADLE :app:connectedReleaseAndroidTest 2>&1 | tee build.log"
             adb pull /sdcard/weip pictures
       - if: failure()

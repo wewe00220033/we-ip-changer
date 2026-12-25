@@ -9,7 +9,7 @@ import org.json.JSONObject
 class Handover(val names: Map<String, String>, val guarded: Set<String>) {
     val isEmpty get() = names.isEmpty() && guarded.isEmpty()
 
-    /** What it changes, in words for the user. */
+    /** What it changes, in words for the user, sorted: the list itself has no order. */
     class News(
         val named: List<String>, // for addresses without a name so far
         val renamed: List<Pair<String, String>>, // the name so far, and the new one
@@ -22,9 +22,9 @@ class Handover(val names: Map<String, String>, val guarded: Set<String>) {
         val book = old.take(this)
         val changed = names.keys.filter { old.names[it] != book.names[it] }
         return News(
-            changed.filter { it !in old.names }.map(book.names::getValue).distinct(),
-            changed.filter { it in old.names }.map { old.names.getValue(it) to book.names.getValue(it) }.distinct(),
-            (guarded - old.guarded).map { book.names[it] ?: it }.distinct(),
+            changed.filter { it !in old.names }.map(book.names::getValue).distinct().sorted(),
+            changed.filter { it in old.names }.map { old.names.getValue(it) to book.names.getValue(it) }.distinct().sortedBy { it.first },
+            (guarded - old.guarded).map { book.names[it] ?: it }.distinct().sorted(),
         )
     }
 

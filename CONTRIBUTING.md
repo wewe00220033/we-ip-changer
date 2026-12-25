@@ -7,7 +7,9 @@ Each part has one job, and each kind of addition has one place.
 - `core/` — pure Kotlin (no Android APIs), tested with JUnit against `core/src/fake/kotlin/weip/FakeRouter.kt`:
   - `Router.kt` — what every router model can do, and the list `ROUTERS`.
   - `HuaweiHG630.kt` — `Huawei HG630 V2` session (login, logout, connections, `pppReset`, `reboot`, pinned legacy TLS).
-  - `Changer.kt` — workflows (`link`, `status`, `change`, `reboot`) and `Limits`.
+  - `Changer.kt` — workflows (`link`, `health`, `status`, `change`, `reboot`), the pauses between attempts, and `Limits`.
+  - `Privacy.kt` — takes private values out of text that leaves the phone, and makes the link for a report.
+  - `Events.kt` — the history: attempts, periods and CSV.
   - `Updates.kt` — finds and downloads newer releases (`android-v*`) and checks their size and SHA-256.
   - `PublicIp.kt` — consensus lookup from external IP services + WARP detection.
   - `Wan.kt` — selecting the active PPPoE connection and classifying Public / CGNAT / Private.
@@ -35,6 +37,8 @@ Each part has one job, and each kind of addition has one place.
 ## Rules that protect the user
 
 - Never send a wrong password twice: the router locks after three.
+- Wait and try again only when the address did not change, never after a refused login.
+- Copy or report text only through `cleaner()` in `Screen.kt`.
 - Never repeat a reconnect command whose outcome is unknown (`NoReply`).
 - Always log out: the router accepts one admin.
 - Never call a change successful unless at least two outside sources agree on a different IP.

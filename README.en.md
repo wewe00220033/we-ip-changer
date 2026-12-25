@@ -10,6 +10,8 @@ The Windows program is on the [main branch](https://github.com/wewe00220033/we-i
 
 The pictures come from the app's tests, and the addresses in them are examples.
 
+**No Telnet, no ads, no account, and the router password never leaves your home.**
+
 📖 **Full guide, in Arabic:** [what it can and cannot do, step by step, problems and emergencies](https://github.com/wewe00220033/we-ip-changer/blob/main/docs/GUIDE.md).
 
 ## Install
@@ -26,19 +28,22 @@ From 0.1.1 on, releases are signed with a permanent key and install over the old
 
 ## What it does
 
-- Up to three attempts. Success means that at least two outside services agree on a new IP.
+- Success means that at least two outside services agree on a new IP. If WE gives the same one again, the app says that the address did not change and tries again after 30 seconds, 1 minute and 3 minutes, with a countdown that **Stop** ends.
+- **Quick check** says in one sentence where the problem is: the router, the line, or a cut of your own.
+- If the router is not at its usual address, the app offers the one that the Wi-Fi names, and you decide.
 - Every connection goes through Wi-Fi. When the internet drops, the phone cannot move to mobile data and mistake its address there for a new one.
 - It tells you about CGNAT, and when WE gives the same IP again.
 - If you open another app in the middle, it finishes and logs out of the router.
 - If you are in another app and allowed notifications, one tells you the result.
 - **Quick settings button:** pull down the notifications, edit the buttons and add **Change IP**. A tap opens the app, which asks and then starts the change. To skip the question: **Settings**, then **Ask before changing the IP**.
-- **Copy IP** is under the address; **Copy** and **Clear history** are in the history. **Copy the steps** is under the last job, to send it when something goes wrong. These copies contain your IP.
-- Text size from 50% to 150%, and 1 to 10 attempts for a change (3 unless you choose). The link to the code: **Settings**, then **About and GitHub**.
-- **Restart router** is a separate button that asks first. The app never restarts the router by itself.
+- **History** has the number of attempts and the result of each, a choice of period, **Save as CSV** (that file has your real addresses) and **Copy without addresses**. **Settings** has how long to keep it.
+- **Report a problem** opens a prepared page on GitHub with the last steps, without the password, the public IP, MAC addresses and names of devices. You read it and send it yourself.
+- Text size from 50% to 150%, and 1 to 10 attempts for a change (4 unless you choose). The link to the code: **Settings**, then **About and GitHub**.
+- **Restart router** is a separate button that asks first. Like cutting the whole home and clearing the history, it needs a long press. The app never restarts the router by itself.
 
 ## Devices, and cutting the internet
 
-> **Status:** tested against a pretend router and on Android in an emulator. From a real phone with a real HG630 V2, cutting one device for 5 minutes worked. Start with one unimportant device, for 5 minutes.
+> **Status:** tested against a pretend router and on Android in an emulator. From a real phone with a real HG630 V2, cutting one device for 5 minutes worked, and so did **Cut everyone else**. Start with one unimportant device, for 5 minutes.
 
 <img src="docs/en-d3-devices.png" width="24%" alt="Devices"> <img src="docs/en-d5-which.png" width="24%" alt="The whole person or one link"> <img src="docs/en-d7-ask.png" width="24%" alt="The question before a cut"> <img src="docs/en-d10-others.png" width="24%" alt="Cutting everyone else">
 
@@ -52,7 +57,8 @@ Tap **Devices**, and then any device:
 - **Protection:** this phone and protected devices need two more confirmations.
 - **Add a device** by its MAC address without the router's page, and remove it from the list. **No name** shows the devices that you have not recognised yet.
 - **Allow on Wi-Fi** is there when WLAN Access on the router's page is set to allow only specific computers. This phone and protected devices stay on it.
-- **Open Wi-Fi to all**, at the bottom of the same screen, is for a guest whose address you do not know yet. Everybody who has the password may join. Tap **Allow on Wi-Fi** for the guest, then **Listed devices only** to go back. The app refuses that while this phone or a protected device is on the router's Wi-Fi without being on the list, and names everyone else who would lose the Wi-Fi. The router has no timer for this: the phone only reminds you at the time you chose, perhaps some minutes late, while the Windows program can go back by itself. This has not been tried on a real router yet.
+- **Open Wi-Fi to all**, at the bottom of the same screen, is for a guest whose address you do not know yet. Everybody who has the password may join. Tap **Allow on Wi-Fi** for the guest, then **Listed devices only** to go back. The app refuses that while this phone or a protected device is on the router's Wi-Fi without being on the list, and names everyone else who would lose the Wi-Fi. The router has no timer for this: the phone only reminds you at the time you chose, perhaps some minutes late, while the Windows program can go back by itself. Tried on a real router: opened, and back.
+- **New devices:** an address that was never seen before is named until you tap **I know them**. Nothing is cut by itself, and the app only looks while you open Devices.
 - **Random MAC:** a phone that changes its address escapes a cut. The list marks such devices.
 - Rules made on the router's own page are never touched. The app's own rules are the same as those of the Windows program, so you can cut here and restore there.
 
@@ -70,7 +76,7 @@ Tap **Devices**, and then any device:
 
 - The router code: tests against a pretend router that behaves like the HG630 V2.
 - The whole app: Android 8 and Android 15 in an emulator, on every change.
-- **Real phone with a real router:** with 0.3.0, one device was cut for 5 minutes. **Cut everyone and me** (back by itself after 10 minutes, and earlier with the button) and **Open Wi-Fi to all** with the way back to **Listed devices only** worked on the same router. Guests, **Cut everyone else** and changes to the Wi-Fi list were tried on a real router from the Windows program, and not from a phone yet. Before that, `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and the computer switched off: linking with an encrypted saved password, status check (no CGNAT), and changing the public IP succeeded on attempt 1 of 3 in under a minute.
+- **Real phone with a real router:** with 0.3.0, one device was cut for 5 minutes. **Cut everyone and me** (back by itself after 10 minutes, and earlier with the button) and **Open Wi-Fi to all** with the way back to **Listed devices only** worked on the same router, and later **Cut everyone else** did too. Guests and changes to the Wi-Fi list were tried on a real router from the Windows program, and are not confirmed from a phone yet. What is new in 0.4.0 was tested against a pretend router only. Before that, `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and the computer switched off: linking with an encrypted saved password, status check (no CGNAT), and changing the public IP succeeded on attempt 1 of 3 in under a minute.
 
 ## For developers
 

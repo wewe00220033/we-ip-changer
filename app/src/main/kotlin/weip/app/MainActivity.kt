@@ -132,7 +132,7 @@ class MainActivity : Screen() {
     // --- dialogs -----------------------------------------------------------------------
 
     private fun askChange() {
-        if (settings.askChange) ask(R.string.change, R.string.ask_change, R.color.main, ::change) else change()
+        if (settings.askChange) ask(R.string.change, R.string.ask_change, R.color.main) { change() } else change()
     }
 
     private fun openLink() {

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0
+
+- **Open Wi-Fi to all**, for a router that lets in only the devices on its list: a guest joins with the password, shows up in the list, and **Allow on Wi-Fi** adds them. **Listed devices only** goes back. Both ask first.
+- Choose how long it stays open. The router has no timer for this, so the program or the watcher ends it while the computer is on, or as soon as the program is next opened.
+- It never goes back while this computer or a protected device is on the router's Wi-Fi without being on the list. Everyone else who would lose the Wi-Fi is named first.
+- The list is kept on this computer before a change, read back after it, and restored if the router lost it. As long as the Wi-Fi is open, both windows say so.
+- The third mode of the router, which keeps certain devices out, is shown and never changed.
+- Not tried on a real router yet.
+
 ## 0.7.2
 
 - Fixed: when the phone app cut this computer, the watcher took it for a broken line and kept reconnecting it. It now asks the router first.

@@ -79,7 +79,7 @@ class DevicesDialog:
             )),
             ("ui_whole_home", (
                 ("ui_cut_others", "stop", self.others), ("ui_cut_line", "stop", self.everyone),
-                ("ui_restore_all", "plain", self.restore_all),
+                ("ui_restore_all", "plain", self.restore_all), ("ui_wifi_open", "stop", self.wifi_mode),
             )),
         ):  # fmt: skip
             row = self._buttons(actions, title)
@@ -216,6 +216,8 @@ class DevicesDialog:
             yield text("device_protected")
         if row.new and not row.named:
             yield text("device_new")
+        if row in self.home.shut_out:
+            yield text("device_not_listed")
         if row.device.made_up_mac:
             yield text("device_made_up")
         if not (row.device.active or row.cut):
@@ -240,6 +242,7 @@ class DevicesDialog:
         self._fit()
         if chosen and self.table.exists(chosen[0]):
             self.table.selection_set(chosen[0])
+        self.status.configure(fg=self.colors["warn" if self.home.wifi_off else "text"])
         self.status.say(" ".join(self._summary()))
         self._selected()
 
@@ -292,6 +295,11 @@ class DevicesDialog:
 
     def _summary(self):
         home = self.home
+        if home.wifi_off:
+            until = home.wifi_until
+            yield text("wifi_open_until", time=when(until)) if until else text("wifi_open_open")
+        if home.wifi_blocks:
+            yield text("wifi_blocks")
         if home.cut:
             end = home.end(home.cut)
             key = "line_cut" if home.all_cut else "others_cut"
@@ -324,13 +332,16 @@ class DevicesDialog:
         self._set("ui_add", free and home)
         self._set("ui_forget", free and row)
         inside = bool(row) and all(home.lets_in(r.device.key) for r in rows)
-        self._set("ui_wifi", free and row and home.wifi, text("ui_wifi_off" if inside else "ui_wifi"))
+        self._set("ui_wifi", free and row and (home.wifi or home.wifi_off), text("ui_wifi_off" if inside else "ui_wifi"))
         line = bool(home and home.all_cut)
         others = bool(home and home.cut) and not line
         self._set("ui_cut_others", free and home, text("ui_restore_others" if others else "ui_cut_others"),
                   "main" if others else "stop")  # fmt: skip
         self._set("ui_cut_line", free and home, text("ui_restore_line" if line else "ui_cut_line"),
                   "main" if line else "stop")  # fmt: skip
+        opened = bool(home and home.wifi_off)
+        self._set("ui_wifi_open", free and home and (home.wifi or opened),
+                  text("ui_wifi_only" if opened else "ui_wifi_open"), "main" if opened else "stop")  # fmt: skip
         self._set("ui_restore_all", free and home and any(r.cut for r in home.rows))
         self._set("ui_refresh", free)
         self._set("ui_report", free)
@@ -354,8 +365,9 @@ class DevicesDialog:
             yield text("device_guest_note")
         if len(rows) > 1:
             return
-        if self.home.wifi and not d.wired:
-            yield text("device_wifi_in" if self.home.lets_in(d.key) else "device_wifi_out")
+        if self.home.lets_in(d.key) is not None and not d.wired:
+            out = "device_wifi_out_later" if self.home.wifi_off else "device_wifi_out"
+            yield text("device_wifi_in" if self.home.lets_in(d.key) else out)
         if d.source == "DHCP":
             # The router says 0 when it does not know, as for devices that have left.
             hours, minutes = divmod(d.lease // 60, 60)
@@ -537,7 +549,7 @@ class DevicesDialog:
         w._grid(box, 0, text("device_name"), name, text("add_name_note"))
         w._grid(box, 1, self.directed(text("add_address")), address, text("add_address_note"))
         wifi = tk.BooleanVar(box, False)
-        if self.home.wifi:
+        if self.home.wifi or self.home.wifi_off:
             w._grid(box, 2, text("ui_wifi"), w._check(box, None, wifi), text("add_wifi_note"))
         problem.grid(row=3, column=0, columnspan=2)
 
@@ -727,12 +739,34 @@ class DevicesDialog:
     def restore_all(self):
         self._run(lambda control: control.restore_all())
 
+    def wifi_mode(self):
+        """Let everybody with the password in, for a guest whose address is not known yet, or go
+        back to the devices on the list."""
+        home = self.home
+        if not home.wifi_off:
+            length = self._ask_length(text("ui_wifi_open"), wifi=True)
+            if length is GIVEN_UP:
+                return None
+            yes = self.directed(text("ui_yes_open"))
+            if length is None:
+                agreed = self._ask("ask_wifi_open_open", yes, "stop")
+            else:
+                agreed = self._ask("ask_wifi_open_until", yes, "stop", time=when(datetime.now() + length))
+            return self._run(lambda control: control.open_wifi(length)) if agreed else None
+        if locked := [r.name for r in home.shut_out if r.guarded]:
+            return self.problem.say(text("wifi_lockout", name=", ".join(dict.fromkeys(locked))))
+        yes = self.directed(text("ui_wifi_only"))
+        out = ", ".join(dict.fromkeys(r.name for r in home.shut_out))
+        if not (self._ask("ask_wifi_only_out", yes, names=out) if out else self._ask("ask_wifi_only", yes)):
+            return None
+        return self._run(lambda control: control.close_wifi())
+
     # --- how long ----------------------------------------------------------------------
 
-    def _ask_length(self, title, guest=False):
+    def _ask_length(self, title, guest=False, wifi=False):
         """A timedelta, None for "until I bring it back", or GIVEN_UP. A guest always has an end."""
         w = self.window
-        box, problem = w._dialog("ui_how_long_guest" if guest else "ui_how_long", "bad")
+        box, problem = w._dialog("ui_how_long_guest" if guest else "ui_how_long_wifi" if wifi else "ui_how_long", "bad")
         answer = [GIVEN_UP]
 
         def choose(length):

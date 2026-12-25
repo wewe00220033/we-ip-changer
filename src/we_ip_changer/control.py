@@ -4,6 +4,7 @@ A device is cut with a time rule on the router (`devices.py`), so its Wi-Fi stay
 the router ends a timed cut by itself.
 """
 
+import contextlib
 import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -43,6 +44,9 @@ class Home:
     offset: timedelta  # this computer's time minus the router's
     left_out: tuple = ()  # names that a cut of the whole home did not include
     wifi: tuple = ()  # every `WifiList` that keeps strangers out
+    wifi_off: tuple = ()  # those that would, but are not in use: everybody may join
+    wifi_until: datetime | None = None  # when they are used again, on this computer's clock
+    wifi_blocks: bool = False  # the router keeps certain devices out instead
 
     @property
     def cut(self):
@@ -74,8 +78,15 @@ class Home:
         return tuple(map(tuple, groups.values()))
 
     def lets_in(self, key):
-        """May this address join the router's own Wi-Fi? None when everybody may."""
-        return all(key in one.keys for one in self.wifi) if self.wifi else None
+        """Is this address on the router's own Wi-Fi list, in use or not? None without a list."""
+        lists = self.wifi_off or self.wifi
+        return all(key in one.keys for one in lists) if lists else None
+
+    @property
+    def shut_out(self):
+        """Those on the Wi-Fi now that would lose it when the lists are used again."""
+        there = (r for r in self.rows if r.device.active and not r.device.wired)
+        return tuple(r for r in there if self.wifi_off and not self.lets_in(r.device.key))
 
     def find(self, written):
         """The address for a MAC or an IP that the user typed."""
@@ -220,7 +231,9 @@ class Control:
         book, own = household.book(), self._own(devices.values())
         new = household.meet(devices, {d.key for d in devices.values() if d.active})
         offset = self._offset(clock)
+        wifi = self._wifi(session)
         ends = [rule.until + offset for rule in rules if rule.kind and rule.until]
+        ends += [wifi["wifi_until"]] if wifi.get("wifi_until") else []
         household.note_due(min(ends).timestamp() if ends else None)
         # A device that the router has forgotten can still be in a rule, and must stay visible.
         for rule in rules:
@@ -238,7 +251,7 @@ class Control:
             ))  # fmt: skip
         self._note_own(next((row.cut for row in rows if row.mine and row.cut), None))
         rows = _named(_listed(rows, household.book()), book)
-        return Home(rows, clock, offset, tuple(left_out), self._wifi(session))
+        return Home(rows, clock, offset, tuple(left_out), **wifi)
 
     def _note_own(self, cut):
         """The watcher must not take a cut of this computer for a broken line."""
@@ -248,10 +261,25 @@ class Control:
     @staticmethod
     def _wifi(session):
         """Extra knowledge: a router that does not tell still shows its devices."""
+        kept = household.wifi_open()
+        until = datetime.fromtimestamp(kept.until) if kept and kept.until else None
         try:
-            return tuple(one for one in session.do(lambda r: r.wifi_lists()) if one.lets_in)
+            lists = {one.id: one for one in session.do(lambda r: r.wifi_lists())}
         except AppError:
-            return ()
+            return {"wifi_until": until}
+        used = [one for one in lists.values() if one.enabled]
+        if kept:
+            left = [one for one in kept.lists if one.id in lists and not lists[one.id].enabled]
+            if len(left) < len(kept.lists):  # brought back from somewhere else
+                household.note_wifi_open(left, kept.until)
+            off = [replace(lists[one.id], entries=lists[one.id].entries or one.entries) for one in left]
+        else:
+            # Turned off from the phone, or on the router's page. A list that kept devices out
+            # must never become one that lets them in.
+            off = [] if used else [one for one in lists.values() if one.entries and one.policy == one.ONLY_THESE]
+        return {"wifi": tuple(one for one in used if one.lets_in), "wifi_off": tuple(off),
+                "wifi_until": until if off else None,
+                "wifi_blocks": any(not one.lets_in for one in used)}  # fmt: skip
 
     def _own(self, devices):
         """Which of these is this computer. An address that it has now may have belonged to
@@ -415,18 +443,18 @@ class Control:
             return self._look(session)
 
     def allow(self, keys, on):
-        """Put addresses on the router's own Wi-Fi list, or take them off. Its mode never changes,
-        and neither this computer, a protected device nor the last entry is ever taken off."""
+        """Put addresses on the router's own Wi-Fi list, or take them off, whether the list is in
+        use or not. Neither this computer, a protected device nor the last entry is ever taken off."""
         keys = frozenset(keys)
         with self._session() as session:
             home = self._look(session)
-            if not home.wifi:
+            if not (home.wifi or home.wifi_off):
                 raise AppError("wifi_open")
             guarded = [r for r in home.rows if r.guarded and r.device.key in keys]
             if guarded and not on:
                 raise AppError("wifi_guarded", name=guarded[0].name)
             own = [r.device.key for r in home.rows if r.mine]
-            for old in home.wifi:
+            for old in (*home.wifi, *home.wifi_off):
                 new = old.with_keys(sorted(keys)) if on else old.without(keys)
                 if len(new.entries) > new.MOST:
                     raise AppError("wifi_full", most=new.MOST)
@@ -435,16 +463,64 @@ class Control:
                 if not new.entries:
                     raise AppError("wifi_last")
                 if not new.same_as(old):
-                    household.keep_wifi_lists(home.wifi)
+                    household.keep_wifi_lists((*home.wifi, *home.wifi_off))
                     self._save_wifi(session, old, new)
+                    if not new.enabled:
+                        self._note_off([new])
+            return self._look(session)
+
+    @staticmethod
+    def _note_off(lists, **until):
+        """Remember these lists for the time when they are used again."""
+        kept = household.wifi_open() or household.WifiOpen(())
+        ids = {one.id for one in lists}
+        others = [one for one in kept.lists if one.id not in ids]
+        household.note_wifi_open([*others, *lists], until.get("until", kept.until))
+
+    def open_wifi(self, length):
+        """Let in everybody who has the password: for `length`, or until `close_wifi` for None.
+        The router has no timer for it, so this program ends it, here or in the watcher."""
+        if length is not None:
+            self._check_length(length)
+        with self._session() as session:
+            home = self._look(session)
+            if not (home.wifi or home.wifi_off):
+                raise AppError("wifi_no_list")
+            until = None if length is None else self.pace.clock() + length.total_seconds()
+            if home.wifi:
+                household.keep_wifi_lists(home.wifi)
+            # Before the router is told: a list that it forgets would otherwise be lost.
+            self._note_off([one.switched(False) for one in (*home.wifi, *home.wifi_off)], until=until)
+            try:
+                for one in home.wifi:
+                    self._save_wifi(session, one, one.switched(False))
+            except AppError:
+                with contextlib.suppress(AppError):
+                    self._look(session)  # nothing says "open" about a list that is still in use
+                raise
+            return self._look(session)
+
+    def close_wifi(self):
+        """Let in only the devices on the lists again. Never without this computer or a
+        protected device that is on the Wi-Fi now."""
+        with self._session() as session:
+            home = self._look(session)
+            if not home.wifi_off:
+                raise AppError("wifi_no_list")
+            if not any(r.mine for r in home.rows):
+                raise AppError("own_device_unknown")
+            if locked := [r.name for r in home.shut_out if r.guarded]:
+                raise AppError("wifi_lockout", name=", ".join(dict.fromkeys(locked)))
+            for one in home.wifi_off:
+                self._save_wifi(session, one, one.switched(True))
             return self._look(session)
 
     def _save_wifi(self, session, old, new):
         self._send(session, lambda r: r.save_wifi_list(new))
         now = self._wifi_list(session, new)
-        if now and now.same_as(new):
+        if now and new.became(now):
             return
-        if now and not now.same_as(old):  # somebody was lost, or the mode changed
+        if now and not old.became(now):  # somebody was lost, or the mode changed
             self._send(session, lambda r: r.save_wifi_list(old))
             self._wifi_list(session, old)
         raise AppError("wifi_unconfirmed")
@@ -460,7 +536,7 @@ class Control:
             except NoReply:
                 continue
             found = next((one for one in lists if one.id == wanted.id), None)
-            if found and found.same_as(wanted):
+            if found and wanted.became(found):
                 break
         return found
 
@@ -485,7 +561,19 @@ class Control:
     def catch_up(self):
         """End what has reached its time. For the watcher, and for a window that just opened."""
         if self.is_due():
-            self.look()
+            home = self.look()
+            if home.wifi_off and home.wifi_until and home.wifi_until.timestamp() <= self.pace.clock():
+                self._close_on_time()
+
+    def _close_on_time(self):
+        try:
+            self.close_wifi()
+        except AppError as e:
+            if e.code in ("wifi_lockout", "own_device_unknown"):
+                self._note_off([], until=None)  # only the user can solve that, so it is not repeated
+                self.look()  # finds what else has an end
+            raise
+        self.emit("wifi_closed")
 
     # --- seeing how this router answers -------------------------------------------------
 

@@ -497,15 +497,152 @@ def test_nobody_locks_themselves_out(control, fake, monkeypatch):
     assert fake.count(WIFI) == 0
 
 
-@pytest.mark.parametrize("mode", [
-    {"MACAddressControlEnabled": False}, {"MacFilterPolicy": 0},
-])  # fmt: skip
-def test_only_a_list_that_lets_in_is_ever_changed(control, fake, mode):
+@pytest.mark.parametrize("on", [True, False])
+def test_a_list_that_keeps_devices_out_is_never_changed(control, fake, on):
+    """Used the other way round, it would let in exactly those that nobody wanted."""
     fake.allow_only(PC)
-    fake.wifi_lists[0] |= mode
-    assert control.look().lets_in(TV) is None
+    fake.wifi_lists[0] |= {"MACAddressControlEnabled": on, "MacFilterPolicy": 0}
+    seen = control.look()
+    assert seen.lets_in(TV) is None and seen.wifi_blocks == on
     assert problem(lambda: control.allow([TV], True)) == "wifi_open"
+    assert problem(lambda: control.open_wifi(HOUR)) == problem(control.close_wifi) == "wifi_no_list"
     assert fake.count(WIFI) == 0
+
+
+@pytest.fixture(params=[False, True], ids=["keeps", "forgets"])
+def listed(fake, request):
+    """On a router that keeps a list while it is not in use, and on one that forgets it."""
+    fake.wifi_forgets = request.param
+    fake.allow_only(PC, PHONE, TV)
+    return fake
+
+
+def in_use(fake):
+    return fake.wifi_lists[0]["MACAddressControlEnabled"]
+
+
+def test_open_to_a_guest_and_back(control, listed):
+    before = json.loads(json.dumps(listed.wifi_lists))
+    seen = control.open_wifi(None)
+    assert not in_use(listed) and seen.wifi_off and not seen.wifi and not seen.shut_out
+    assert seen.lets_in(PHONE) and not seen.lets_in(GUEST) and seen.wifi_until is None
+    listed.hosts.append(host(GUEST, "visitor", "192.168.1.60"))
+    seen = control.look()
+    assert [r.name for r in seen.shut_out] == ["visitor"]
+    assert not control.allow([GUEST], True).shut_out and not in_use(listed)
+    seen = control.close_wifi()
+    assert in_use(listed) and listed.allowed() == [PC, PHONE, TV, GUEST] and seen.wifi and not seen.wifi_off
+    assert household.wifi_open() is None
+    listed.wifi_lists[0]["MACAddresses"].pop()
+    assert listed.wifi_lists == before, "nothing else has changed"
+
+
+def test_everyone_off_the_list_leaves_when_it_is_used_again(control, listed):
+    control.open_wifi(HOUR)
+    control.allow([TV], False)
+    assert [r.name for r in control.look().shut_out] == ["tv"]
+    control.close_wifi()
+    assert listed.allowed() == [PC, PHONE]
+
+
+def test_no_way_to_lock_oneself_out(control, listed, monkeypatch):
+    listed.allow_only(PHONE)
+    control.open_wifi(HOUR)
+    sent = listed.count(WIFI)
+    assert problem(control.close_wifi) == "wifi_lockout"
+    listed.hosts[0]["Layer2Interface"] = "LAN1"  # by cable, so the list is not about it
+    household.protect([TV], True)
+    assert problem(control.close_wifi) == "wifi_lockout"
+    monkeypatch.setattr(network, "own_address", lambda: None)
+    assert problem(control.close_wifi) == "own_device_unknown"
+    assert listed.count(WIFI) == sent and not in_use(listed)
+    monkeypatch.setattr(network, "own_address", lambda: PC_IP)
+    household.protect([TV], False)
+    control.close_wifi()
+    assert in_use(listed) and listed.allowed() == [PHONE]
+
+
+def test_the_wifi_closes_on_time(control, listed, pace, monkeypatch, emitted):
+    control.open_wifi(HOUR)
+    watch(control, pace, listed, 55, monkeypatch, emitted)
+    assert not in_use(listed)
+    watch(control, pace, listed, 10, monkeypatch, emitted)
+    assert in_use(listed) and listed.allowed() == [PC, PHONE, TV] and "wifi_closed" in emitted.keys
+    assert household.wifi_open() is None and not control.is_due()
+
+
+def test_a_timer_that_would_lock_out_gives_up_and_says_so(control, listed, pace, monkeypatch, emitted):
+    listed.allow_only(PHONE)
+    control.open_wifi(HOUR)
+    control.cut([TV], 3 * HOUR)
+    sent = listed.count(WIFI)
+    watch(control, pace, listed, 90, monkeypatch, emitted)
+    assert not in_use(listed) and listed.count(WIFI) == sent and emitted.keys.count("watch_problem") == 1
+    assert control.look().wifi_off and household.wifi_open().until is None
+    watch(control, pace, listed, 100, monkeypatch, emitted)
+    assert listed.rules == [], "the other end is still remembered"
+
+
+def test_a_list_turned_on_and_off_from_elsewhere(control, fake):
+    fake.allow_only(PC, PHONE)
+    control.open_wifi(HOUR)
+    fake.wifi_lists[0]["MACAddressControlEnabled"] = True
+    seen = control.look()
+    assert seen.wifi and not seen.wifi_off and household.wifi_open() is None and not control.is_due()
+    fake.wifi_lists[0]["MACAddressControlEnabled"] = False
+    assert control.look().wifi_off, "the phone app opened it"
+    control.allow([TV], True)
+    control.close_wifi()
+    assert in_use(fake) and fake.allowed() == [PC, PHONE, TV]
+
+
+def test_two_networks_open_and_close_together(control, fake):
+    fake.allow_only(PC, PHONE)
+    fake.wifi_lists[1] |= {"MACAddressControlEnabled": True, "MacFilterPolicy": 1,
+                           "MACAddresses": [{"MACAddress": PC}, {"MACAddress": PHONE}, {"MACAddress": TV}]}  # fmt: skip
+    before = json.loads(json.dumps(fake.wifi_lists))
+    control.open_wifi(None)
+    assert not any(one["MACAddressControlEnabled"] for one in fake.wifi_lists)
+    control.close_wifi()
+    assert fake.wifi_lists == before
+
+
+@pytest.mark.parametrize("fault", ["loses", "ignored"])
+def test_opening_that_went_wrong_is_undone(control, fake, fault):
+    fake.allow_only(PC, PHONE)
+    before = json.loads(json.dumps(fake.wifi_lists))
+    fake.wifi_fault = fault
+    assert problem(lambda: control.open_wifi(HOUR)) == "wifi_unconfirmed"
+    assert fake.wifi_lists == before and household.wifi_open() is None
+    assert control.look().wifi and not control.is_due()
+
+
+@pytest.mark.parametrize("fault", ["loses", "opens", "ignored"])
+def test_closing_that_went_wrong_leaves_it_open(control, fake, fault):
+    fake.allow_only(PC, PHONE)
+    control.open_wifi(HOUR)
+    fake.wifi_fault = fault
+    assert problem(control.close_wifi) == "wifi_unconfirmed"
+    assert not in_use(fake) and fake.allowed() == [PC, PHONE] and control.look().wifi_until
+    control.close_wifi()
+    assert in_use(fake)
+
+
+def test_how_long_the_wifi_can_be_open(control, fake):
+    fake.allow_only(PC)
+    for length in (timedelta(0), timedelta(days=7)):
+        assert problem(lambda length=length: control.open_wifi(length)) == "cut_length"
+    assert fake.count(WIFI) == 0
+
+
+def test_a_damaged_note_about_the_wifi(control, fake, home):
+    fake.allow_only(PC)
+    control.open_wifi(HOUR)
+    (home / "wifi-open.json").write_text("{")
+    seen = control.look()
+    assert seen.wifi_off and seen.wifi_until is None, "the router still has the list"
+    control.close_wifi()
+    assert in_use(fake)
 
 
 @pytest.mark.parametrize("fault", ["loses", "opens", "ignored"])

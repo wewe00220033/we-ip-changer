@@ -98,6 +98,7 @@ class FakeRouter:
              "FrequencyBand": "2.4GHz", "MACAddressControlEnabled": False, "MacFilterPolicy": 0, "MACAddresses": []},
         ]  # fmt: skip
         self.wifi_fault = None  # what goes wrong when a list is saved
+        self.wifi_forgets = False  # a list that is not in use loses its devices
         self.rules = []
         self.max_rules = 8
         self.next_rule = 1
@@ -187,6 +188,8 @@ class FakeRouter:
         if fault == "ignored":
             return 0
         kept = data["MacFilters"][:1] if fault == "loses" else data["MacFilters"]
+        if self.wifi_forgets and not data["MACAddressControlEnabled"]:
+            kept = []
         known |= {"MACAddressControlEnabled": data["MACAddressControlEnabled"] and fault != "opens",
                   "MacFilterPolicy": data["MacFilterPolicy"], "MACAddresses": kept}  # fmt: skip
         return 0

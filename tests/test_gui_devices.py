@@ -28,7 +28,7 @@ def devices(fake, linked, window, monkeypatch):  # noqa: F811
         return answers.pop(0) if answers else True
 
     monkeypatch.setattr(gui.Window, "_ask", ask)
-    monkeypatch.setattr(gui_devices.DevicesDialog, "_ask_length", lambda self, title: self.length)
+    monkeypatch.setattr(gui_devices.DevicesDialog, "_ask_length", lambda self, title, wifi=False: self.length)
     window._show_idle()
     window.settle()
     dialog = gui_devices.DevicesDialog(window, gui.directed, gui.COLORS)
@@ -615,6 +615,49 @@ def test_the_wifi_button(devices, window, fake):  # noqa: F811
     devices.choose(PC)
     devices.click("ui_wifi")
     assert fake.allowed() == [PC, TV] and one_line(devices.problem)
+
+
+def test_the_wifi_is_opened_and_closed(devices, window, fake):  # noqa: F811
+    assert devices.buttons["ui_wifi_open"]["state"] == "disabled", "there is no list"
+    fake.allow_only(PC, TV)
+    devices.refresh()
+    window.settle()
+    devices.length = gui_devices.GIVEN_UP
+    devices.click("ui_wifi_open")
+    assert devices.asked == [] and not household.wifi_open()
+    devices.length = HOUR
+    devices.answers[:] = [False]
+    devices.click("ui_wifi_open")
+    assert not household.wifi_open()
+    devices.click("ui_wifi_open")
+    assert devices.asked == [("ask_wifi_open_until", "stop")] * 2 and household.wifi_open().until
+    assert not fake.wifi_lists[0]["MACAddressControlEnabled"]
+    assert i18n.text("device_not_listed") in devices.table.set(PHONE, "state")
+    assert i18n.text("device_not_listed") not in devices.table.set(TV, "state")
+    assert devices.buttons["ui_wifi_open"]["bg"] == GREEN
+    assert i18n.text("ui_wifi_only") in devices.buttons["ui_wifi_open"]["text"]
+    assert i18n.text("ui_wifi_is_open") in window.result["text"], "also in the main window"
+    assert devices.status["fg"] == gui.COLORS["warn"]
+    devices.click("ui_wifi_open")
+    assert devices.asked[-1] == ("ask_wifi_only_out", "main") and fake.allowed() == [PC, TV]
+    assert fake.wifi_lists[0]["MACAddressControlEnabled"] and not household.wifi_open()
+    devices.length = None
+    devices.click("ui_wifi_open")
+    devices.choose(PHONE)
+    devices.click("ui_wifi")
+    devices.click("ui_wifi_open")
+    assert [key for key, _ in devices.asked[-3:]] == ["ask_wifi_open_open", "ask_wifi_on", "ask_wifi_only"]
+    assert fake.allowed() == [PC, TV, PHONE] and fake.wifi_lists[0]["MACAddressControlEnabled"]
+
+
+def test_the_wifi_stays_open_rather_than_locking_out(devices, window, fake):  # noqa: F811
+    fake.allow_only(TV)
+    devices.refresh()
+    window.settle()
+    devices.click("ui_wifi_open")
+    devices.click("ui_wifi_open")
+    assert len(devices.asked) == 1 and one_line(devices.problem)
+    assert not fake.wifi_lists[0]["MACAddressControlEnabled"]
 
 
 def test_devices_without_a_name(family):

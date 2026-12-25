@@ -126,8 +126,12 @@ class WifiList:
 
     @property
     def lets_in(self):
-        """Is everyone who is not on it kept out? Only such a list is ever changed."""
+        """Is everyone who is not on it kept out?"""
         return self.enabled and self.policy == self.ONLY_THESE
+
+    def switched(self, on):
+        """In use, or left alone so that everybody who has the password may join."""
+        return replace(self, enabled=on, policy=self.ONLY_THESE)
 
     @property
     def keys(self):
@@ -146,6 +150,13 @@ class WifiList:
         return (self.id, self.enabled, self.policy, self.keys) == (
             other.id, other.enabled, other.policy, other.keys,
         )  # fmt: skip
+
+    def became(self, now):
+        """Is `now` what the router should make of this? While a list is not in use, it may
+        forget who was on it, so that is kept on this computer."""
+        if self.enabled or now.enabled:
+            return now.same_as(self)
+        return now.id == self.id and (not now.entries or now.keys == self.keys)
 
 
 def end_of(now, length):

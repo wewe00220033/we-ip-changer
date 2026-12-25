@@ -456,14 +456,15 @@ class Window:
         linked = credentials.exist()
         needs_router = ("ui_change", "ui_check", "ui_devices", "ui_reboot")
         cut = linked and household.cuts().own_since  # the first thing to know: it was no accident
+        opened = linked and household.wifi_open()
         # The only coloured one.
-        next_step = "ui_devices" if cut else "ui_change" if linked else "ui_setup"
+        next_step = "ui_devices" if cut or opened else "ui_change" if linked else "ui_setup"
         for key in self.buttons:
             on = key != "ui_stop" and (linked or key not in needs_router)
             self._enable(key, on, "main" if key == next_step else "plain")
         state = ("ui_ready", "text") if linked else ("ui_not_linked", "warn")
-        if cut:
-            state = "ui_line_cut", "warn"
+        if cut or opened:
+            state = "ui_line_cut" if cut else "ui_wifi_is_open", "warn"
         self.result.configure(text=text(state[0]), fg=COLORS[state[1]])
         running = watcher.is_running()
         self.watching.configure(text=text("ui_running" if running else "ui_stopped"),

@@ -2,12 +2,14 @@
 
 `devices.json` holds the user's own choices: names, protected devices. `cuts.json` holds what is
 under way, so that the watcher and the next start of the program know what is left to do.
+`wifi-open.json` is there while the Wi-Fi is open to everybody, with the lists to bring back.
 """
 
 import json
 from dataclasses import asdict, dataclass, replace
 
 from we_ip_changer import paths
+from we_ip_changer.devices import WifiList
 from we_ip_changer.errors import AppError
 
 
@@ -22,6 +24,36 @@ def _cuts_file():
 def keep_wifi_lists(lists):
     """The lists as they were before a change, to type them in again if a router loses them."""
     _write(paths.data_dir() / "wifi-lists.json", [asdict(one) for one in lists])
+
+
+@dataclass(frozen=True)
+class WifiOpen:
+    lists: tuple  # each `WifiList` that let in only its own devices before
+    until: float | None = None  # when it should again, in seconds since 1970
+
+
+def _wifi_file():
+    return paths.data_dir() / "wifi-open.json"
+
+
+def wifi_open():
+    """None while the lists are in use, or when somebody else turned them off. Damage counts as
+    None too: the router usually keeps the lists itself."""
+    try:
+        saved = json.loads(_wifi_file().read_text(encoding="utf-8"))
+        lists = (WifiList(**{**one, "entries": tuple(one["entries"])}) for one in saved["lists"])
+        until = saved["until"]
+        return WifiOpen(tuple(lists), None if until is None else float(until))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def note_wifi_open(lists, until=None):
+    """Without any lists, the Wi-Fi is no longer open."""
+    if lists:
+        _write(_wifi_file(), {"lists": [asdict(one) for one in lists], "until": until})
+    else:
+        _wifi_file().unlink(missing_ok=True)
 
 
 def _write(path, value):

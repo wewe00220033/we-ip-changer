@@ -102,9 +102,10 @@ class DevicesDialog:
         names += [self._name(rows[0], len(rows)) for rows in people if len(rows) > 1]
         names += [self._inside(row) for row in rows if len(row.mates) > 1]
         links = [self._links(rows) for rows in people]
-        if self.fitted == (names, links):
+        fitting = names, links, self.status["text"].count("\n")
+        if self.fitted == fitting:
             return  # the user may have moved the dialog or changed its size
-        self.fitted = names, links
+        self.fitted = fitting
         wanted = self.widths | {"name": max(map(self.measure, [*names, "M" * 14])) + w.px(24)}
         wanted["via"] = max(wanted["via"], *(self.measure(link) + w.px(24) for link in links), 0)
         edges = self.bar.winfo_reqwidth() + 2 * w.px(20) + w.px(8)
@@ -240,7 +241,6 @@ class DevicesDialog:
                 state = self.directed(" · ".join(self._state(row)))
                 self.table.insert("", "end", iid=d.key, tags=(self._color((row,)),),
                                   values=(name, self._via(d), d.ip or "—", d.key, state))  # fmt: skip
-        self._fit()
         if chosen and self.table.exists(chosen[0]):
             self.table.selection_set(chosen[0])
         self.status.configure(fg=self.colors["warn" if self.home.wifi_off or self.home.strangers else "text"])
@@ -249,6 +249,7 @@ class DevicesDialog:
         else:
             self.known.pack_forget()
         self.status.say(" ".join(self._summary()))
+        self._fit()  # new devices make the lines above the table longer
         self._selected()
 
     @staticmethod

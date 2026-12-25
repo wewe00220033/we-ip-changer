@@ -775,11 +775,16 @@ class Window:
             if not state["timer"]:  # a held key repeats itself
                 step()
 
+        def slide(event):  # every move comes here until the mouse button is let go
+            if not (0 <= event.x < button.winfo_width() and 0 <= event.y < button.winfo_height()):
+                release()
+
         button.configure(command=lambda: None)
         button.unbind("<Return>")
+        button.bind("<B1-Motion>", slide)
         for event in ("<ButtonPress-1>", "<KeyPress-space>", "<KeyPress-Return>"):
             button.bind(event, press)
-        for event in ("<ButtonRelease-1>", "<Leave>", "<KeyRelease-space>", "<KeyRelease-Return>", "<FocusOut>"):
+        for event in ("<ButtonRelease-1>", "<KeyRelease-space>", "<KeyRelease-Return>", "<FocusOut>"):
             button.bind(event, release, add=True)
 
     def _copy(self, value, notice):

@@ -330,7 +330,13 @@ def test_a_dangerous_button_must_be_held(fake, linked, window, monkeypatch):
         for _ in range(2):
             hold(box, "ui_reboot", gui.HOLD_MS * 2 // 3)
 
+    def slips(box):
+        button = next(c for c in walk(box) if isinstance(c, tk.Button) and c["text"] == gui.text("ui_reboot"))
+        window.root.after(gui.HOLD_MS // 2, lambda: button.event_generate("<B1-Motion>", x=-5, y=5))
+        hold(box, "ui_reboot")
+
     answer(window, monkeypatch, window.reboot, twice)
+    answer(window, monkeypatch, window.reboot, slips)
     assert fake.count(restarts) == 0
     answer(window, monkeypatch, window.reboot, lambda box: hold(box, "ui_reboot"))
     assert fake.count(restarts) == 1

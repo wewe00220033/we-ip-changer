@@ -37,7 +37,7 @@ The phone must be on the same Wi-Fi and the computer must be on. To have the pag
 
 ## Devices, and cutting the internet
 
-> **Status:** tried on a real Huawei HG630 V2: a 5-minute cut stopped the internet and it came back by itself on time, once for a device on the router's own Wi-Fi and once for one behind a second access point on a `LAN` port. **Cut everyone else** and a guest have worked there too. **Cut everyone and me** in its present form and the Wi-Fi allow list were tested against a fake router only. Start with **Check the router**, then one unimportant device.
+> **Status:** tried on a real Huawei HG630 V2: a 5-minute cut stopped the internet and it came back by itself on time, once for a device on the router's own Wi-Fi and once for one behind a second access point on a `LAN` port. **Cut everyone else**, **Cut everyone and me**, a guest, and adding to and removing from the Wi-Fi allow list have each worked there once too. Start with **Check the router**, then one unimportant device.
 
 ![The devices](docs/devices-en.png)
 

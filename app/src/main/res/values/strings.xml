@@ -129,9 +129,15 @@
     <string name="devices_filtered">Nothing to show here. Choose All with the button above.</string>
     <string name="devices_count">%1$s devices online now, %2$s known to the router.</string>
     <string name="cut_others">Cut everyone else</string>
+    <string name="restore_others">Restore everyone else</string>
+    <string name="cut_all">Cut everyone and me</string>
+    <string name="restore_everyone">Restore the internet</string>
     <string name="restore_all">Restore all devices</string>
     <string name="others_cut_until">Everyone except your devices is cut until %1$s.</string>
     <string name="others_cut_open">Everyone except your devices is cut until you restore it.</string>
+    <string name="all_cut_until">The whole home is cut until %1$s, this phone included.</string>
+    <string name="all_cut_open">The whole home is cut until you restore it, this phone included.</string>
+    <string name="device_left_out">Not cut, because of a rule made on the router’s page: %1$s.</string>
     <string name="device_joined">Joined after the cut and still online: %1$s.</string>
     <string name="person_line">%1$s (%2$s devices)</string>
     <string name="person_all">%1$s (all %2$s devices)</string>
@@ -206,6 +212,9 @@
     <string name="ask_guest">Give %1$s internet until %2$s and stop it after that? The router stops it by itself, even when this phone is off. Open Devices in the app within a week, so that it can make the cut permanent.</string>
     <string name="ask_cut_others">Cut the internet of %1$s devices (%2$s of them not online now) %3$s?</string>
     <string name="ask_cut_others_safe">Only these keep their internet:\n%1$s\nIf one of yours is missing, cancel and protect it first. What you protected on the computer is not known here.</string>
+    <string name="ask_cut_all">Cut the internet of the whole home, this phone included: %1$s devices (%2$s of them not online now), %3$s?</string>
+    <string name="ask_cut_all_until">The Wi-Fi stays connected. The router ends the cut by itself, even when this phone is off. To end it earlier, use the same button while you are on your home Wi-Fi. Open Devices in the app within a week, so that it can delete the rule.</string>
+    <string name="ask_cut_all_open">The Wi-Fi stays connected, but the internet will not come back by itself. To restore it, use the same button while you are on your home Wi-Fi.</string>
     <string name="ask_cut_guests">%1$s of them are guests, and this ends their guest time: after the cut their internet comes back without an end.</string>
     <string name="rename_note">Kept on this phone. Leave it empty to use the router’s name. With the name of another person, both share one card.</string>
     <string name="device_name">Name</string>
@@ -244,5 +253,7 @@
     <string name="done_wifi_on">%1$s may join the Wi-Fi.</string>
     <string name="done_wifi_off">%1$s is kept off the Wi-Fi.</string>
     <string name="done_cut_others">Everyone except your devices is cut.</string>
+    <string name="done_cut_all">The whole home is cut, this phone included.</string>
+    <string name="done_restored_home">The cut of the home is over.</string>
     <string name="done_restored_all">All devices have internet again.</string>
 </resources>

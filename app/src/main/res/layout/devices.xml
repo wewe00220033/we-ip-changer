@@ -41,6 +41,8 @@
 
         <Button android:id="@+id/cut_others" style="@style/Action" android:layout_marginTop="28dp"
             android:backgroundTint="@color/stop" android:text="@string/cut_others" />
+        <Button android:id="@+id/cut_all" style="@style/Action"
+            android:backgroundTint="@color/stop" android:text="@string/cut_all" />
         <Button android:id="@+id/restore_all" style="@style/Action" android:text="@string/restore_all" />
     </LinearLayout>
 </ScrollView>

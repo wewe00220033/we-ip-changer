@@ -26,14 +26,23 @@ data class Home(
     val offset: Duration, // this phone's time minus the router's
     val wifi: List<WifiList> = emptyList(), // those that keep strangers out
 ) {
-    /** The rule for everyone else, while there is one. */
+    /** The rule for the home, while there is one. */
     val cut = rows.firstNotNullOfOrNull { row -> row.cut?.takeIf { it.use == Use.HOME } }
+
+    /** That rule has this phone in it too. */
+    val allCut = rows.any { it.mine && it.cut?.use == Use.HOME }
+
+    /** Those that it could not include, because they have a rule from the router's page. */
+    val leftOut = if (cut == null) emptyList() else rows.filter { it.otherRule != null && it.cut == null && (allCut || !it.guarded) }.map { it.name }
 
     /** Devices that joined after everyone else was cut. */
     val outside = if (cut == null) emptyList() else others.filter { it.cut == null && it.guest == null }.map { it.name }
 
     /** Those that a cut of everyone else is for, online or not. */
     val others get() = rows.filter { !it.guarded && it.otherRule == null }
+
+    /** Those that a cut of the whole home is for. */
+    val everyone get() = rows.filter { it.otherRule == null }
 
     /** The rows by person: a name that the user gave to several addresses is one person. */
     val people get() = rows.groupBy { it.mates }.values.toList()
@@ -118,7 +127,7 @@ data class Home(
     }
 }
 
-/** Who is online at home, and cutting the internet of one device or of everyone else.
+/** Who is online at home, and cutting the internet of one device, of everyone else or of all.
  *
  * It is done with time rules on the router (`Devices.kt`), so the Wi-Fi stays connected and the
  * router ends a timed cut by itself. The Windows program works with the same rules. `own` is this
@@ -182,7 +191,7 @@ class Control(
         return if (ended.isEmpty()) rules else session.ask(Router::rules)
     }
 
-    // --- one device, a person, or everyone else ------------------------------------------
+    // --- one device, a person, or the whole home ------------------------------------------
 
     /** Keeps these addresses offline for `length`, or until restored for null. For a whole person
      * pass all of `Row.mates`. `sure` is needed for this phone and for protected devices. */
@@ -208,12 +217,17 @@ class Control(
     }
 
     /** Everyone except this phone and the protected devices. */
-    fun cutOthers(length: Duration?): Home = sessions.open { session ->
+    fun cutOthers(length: Duration?) = cutHome(length) { it.others }
+
+    /** Everyone, this phone included. The router still answers on the Wi-Fi, so it can be undone. */
+    fun cutAll(length: Duration?) = cutHome(length) { it.everyone }
+
+    private fun cutHome(length: Duration?, who: (Home) -> List<Row>): Home = sessions.open { session ->
         val home = look(session)
         if (home.rows.none { it.mine }) throw AppError(Text.OWN_DEVICE_UNKNOWN)
         val end = end(home, length)
         // Somebody who is cut for longer than this stays so.
-        val rows = home.others.filterNot { it.cut?.use == Use.DEVICE && outlasts(it.cut, end) }
+        val rows = who(home).filterNot { it.cut?.use == Use.DEVICE && outlasts(it.cut, end) }
         if (rows.isEmpty()) throw AppError(Text.NOBODY_TO_CUT)
         cut(session, Use.HOME, rows, end, home)
         look(session)
@@ -232,7 +246,7 @@ class Control(
         val rule = save(session, cutRule(use, rows.map { it.device.mac }, home.clock.now, end))
         // Never two rules for one device: which of them would count is up to the router.
         drop(session, rule.keys, Use.entries.toSet(), keep = rule.name)
-        // An earlier cut of everyone else may have had other devices in it.
+        // An earlier cut of the home may have had other devices in it.
         if (use == Use.HOME) drop(session, null, setOf(Use.HOME), keep = rule.name)
     }
 
@@ -269,6 +283,12 @@ class Control(
     /** Online again without an end, also for a guest. */
     fun restore(keys: Collection<String>): Home = sessions.open { session ->
         drop(session, keys.toSet(), Use.entries.toSet())
+        look(session)
+    }
+
+    /** Ends the cut of the home. A device that was cut on its own stays cut. */
+    fun restoreHome(): Home = sessions.open { session ->
+        drop(session, null, setOf(Use.HOME))
         look(session)
     }
 

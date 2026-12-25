@@ -3,6 +3,7 @@ package weip.app
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -32,7 +33,8 @@ class DevicesActivity : Screen() {
         onClick(R.id.refresh) { Work.devices(this) { look() } }
         onClick(R.id.add) { openAdd() }
         onClick(R.id.filter) { openFilters() }
-        onClick(R.id.cut_others) { cutOthers() }
+        onClick(R.id.cut_others) { if (othersCut) restoreHome() else cutHome(all = false) }
+        onClick(R.id.cut_all) { if (Work.home?.allCut == true) restoreHome() else cutHome(all = true) }
         onClick(R.id.restore_all) { Work.devices(this, Text.DONE_RESTORED_ALL) { restoreAll() } }
         if (state == null) Work.devices(this) { look() } // not again when the phone was only turned
     }
@@ -52,8 +54,10 @@ class DevicesActivity : Screen() {
         }
         findViewById<View>(R.id.progress).visibility = if (Work.busy) View.VISIBLE else View.INVISIBLE
         enable(R.id.refresh, !Work.busy)
-        for (id in listOf(R.id.add, R.id.filter, R.id.cut_others)) enable(id, home != null && !Work.busy)
+        for (id in listOf(R.id.add, R.id.filter, R.id.cut_others, R.id.cut_all)) enable(id, home != null && !Work.busy)
         enable(R.id.restore_all, home?.rows.orEmpty().any { it.cut != null } && !Work.busy)
+        toggle(R.id.cut_others, othersCut, R.string.cut_others, R.string.restore_others)
+        toggle(R.id.cut_all, home?.allCut == true, R.string.cut_all, R.string.restore_everyone)
         val filter = Filter.of(settings.devicesShown)
         label(R.id.filter).text = getString(R.string.showing, getString(filter.label), count(home, filter))
         val list = findViewById<LinearLayout>(R.id.list)
@@ -64,18 +68,28 @@ class DevicesActivity : Screen() {
         keepScreenOn()
     }
 
+    /** The home is cut, but not this phone. */
+    private val othersCut get() = Work.home?.run { cut != null && !allCut } == true
+
+    /** The same button cuts and restores. */
+    private fun toggle(id: Int, isCut: Boolean, cut: Int, restore: Int) = findViewById<Button>(id).run {
+        setText(if (isCut) restore else cut)
+        backgroundTintList = getColorStateList(if (isCut) R.color.main else R.color.stop)
+    }
+
     private fun count(home: Home?, filter: Filter) = isolated(home?.rows.orEmpty().count(filter.takes).toString())
 
     private fun notes(home: Home): String {
         val until = home.cut?.let(home::end)
-        val others = when {
+        val all = home.allCut
+        val cut = when {
             home.cut == null -> null
-            until == null -> getString(R.string.others_cut_open)
-            else -> getString(R.string.others_cut_until, moment(until))
+            until == null -> getString(if (all) R.string.all_cut_open else R.string.others_cut_open)
+            else -> getString(if (all) R.string.all_cut_until else R.string.others_cut_until, moment(until))
         }
-        val names = home.outside.joinToString(getString(R.string.comma)) { isolated(it) }
-        val joined = if (names.isEmpty()) null else getString(R.string.device_joined, names)
-        return listOfNotNull(others, joined).joinToString("\n")
+        fun about(names: List<String>, words: Int) =
+            if (names.isEmpty()) null else getString(words, names.joinToString(getString(R.string.comma)) { isolated(it) })
+        return listOfNotNull(cut, about(home.outside, R.string.device_joined), about(home.leftOut, R.string.device_left_out)).joinToString("\n")
     }
 
     /** A person with everything they have, or a single device. */
@@ -272,25 +286,33 @@ class DevicesActivity : Screen() {
         }
     }
 
-    // --- everyone else -----------------------------------------------------------------------
+    // --- the whole home ------------------------------------------------------------------------
 
-    private fun cutOthers() {
+    private fun restoreHome() = Work.devices(this, Text.DONE_RESTORED_HOME) { restoreHome() }
+
+    /** Everyone except this phone and the protected devices, or really `all`. */
+    private fun cutHome(all: Boolean) {
         val home = Work.home ?: return
         if (home.rows.none { it.mine }) return Work.tell(Message(Text.OWN_DEVICE_UNKNOWN), Tone.BAD)
-        val others = home.others
-        if (others.isEmpty()) return Work.tell(Message(Text.NOBODY_TO_CUT), Tone.WARN)
+        val rows = if (all) home.everyone else home.others
+        if (rows.isEmpty()) return Work.tell(Message(Text.NOBODY_TO_CUT), Tone.WARN)
         howLong(R.string.how_long, open = true) { length ->
-            val away = isolated("${others.count { !it.device.active }}")
+            val count = isolated("${rows.size}")
+            val away = isolated("${rows.count { !it.device.active }}")
             val end = if (length == null) getString(R.string.until_restored) else getString(R.string.until, ending(length))
             val safe = home.rows.filter { it.guarded }.map { it.name }.distinct().joinToString("\n") { "• " + isolated(it) }
-            val guests = others.count { it.guest != null }
+            val guests = rows.count { it.guest != null }
             val question = listOfNotNull(
-                getString(R.string.ask_cut_others, isolated("${others.size}"), away, end),
-                getString(R.string.ask_cut_others_safe, safe),
+                getString(if (all) R.string.ask_cut_all else R.string.ask_cut_others, count, away, end),
+                when {
+                    !all -> getString(R.string.ask_cut_others_safe, safe)
+                    length == null -> getString(R.string.ask_cut_all_open)
+                    else -> getString(R.string.ask_cut_all_until)
+                },
                 getString(R.string.ask_cut_guests, isolated("$guests")).takeIf { guests > 0 },
             ).joinToString("\n\n")
-            ask(getString(R.string.cut_others), question, getString(R.string.yes_cut), R.color.stop) {
-                Work.devices(this, Text.DONE_CUT_OTHERS) { cutOthers(length) }
+            ask(getString(if (all) R.string.cut_all else R.string.cut_others), question, getString(R.string.yes_cut), R.color.stop) {
+                Work.devices(this, if (all) Text.DONE_CUT_ALL else Text.DONE_CUT_OTHERS) { if (all) cutAll(length) else cutOthers(length) }
             }
         }
     }

@@ -580,6 +580,47 @@ class AppTest {
         }
     }
 
+    private fun wholeHome(language: String) = atHome(language) {
+        tap("tv")
+        choose(R.string.cut)
+        choose(R.string.until_i_restore)
+        agree(R.color.stop)
+        press(R.id.cut_all)
+        choose(R.string.length_30m)
+        agree(R.color.stop, "$language-d18-everyone")
+        assertEquals(router.hosts.map { it.mac }.toSet(), router.offline())
+        assertEquals(getString(R.string.done_cut_all), read(R.id.headline))
+        assertEquals(getString(R.string.restore_everyone), read(R.id.cut_all))
+        assertEquals(getString(R.string.cut_others), read(R.id.cut_others))
+        picture("$language-d19-all-cut")
+        bottom()
+        picture("$language-d20-restore")
+        press(R.id.cut_others)
+        choose(R.string.length_5m)
+        agree(R.color.stop)
+        assertFalse(FakeRouter.PHONE in router.offline())
+        assertEquals(getString(R.string.restore_others), read(R.id.cut_others))
+        assertEquals(getString(R.string.cut_all), read(R.id.cut_all))
+        press(R.id.cut_others)
+        waitForWork()
+        assertEquals("cut on its own", setOf(FakeRouter.TV), router.offline())
+        assertEquals(getString(R.string.done_restored_home), read(R.id.headline))
+        press(R.id.cut_all)
+        choose(R.string.until_i_restore)
+        agree(R.color.stop)
+        press(R.id.cut_all)
+        waitForWork()
+        assertEquals(setOf(FakeRouter.TV), router.offline())
+    }
+
+    @Test fun wholeHomeInArabic() = wholeHome("ar")
+
+    @Test fun wholeHomeInEnglish() = wholeHome("en")
+
+    private fun DevicesActivity.bottom() = onScreen {
+        inside(window.decorView).first { it is android.widget.ScrollView }.let { it as android.widget.ScrollView }.fullScroll(View.FOCUS_DOWN)
+    }
+
     @Test fun oneLinkOnlyAndBackAgain() = atHome {
         onScreen { Shelf(context).save(Book(mapOf(FakeRouter.KID to "Kid", FakeRouter.KID_CABLE to "Kid"))) }
         press(R.id.refresh)

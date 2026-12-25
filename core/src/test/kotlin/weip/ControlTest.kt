@@ -264,6 +264,36 @@ class ControlTest {
         assertTrue(router.rules.isEmpty())
     }
 
+    @Test fun `everyone is cut, this phone too, and comes back on time`() {
+        books.edit { it.protect(listOf(PC), true) }
+        val home = control.cutAll(hour)
+        assertEquals(setOf(PHONE, TV, PC, KID, KID_CABLE), router.offline())
+        assertTrue(home.allCut)
+        assertEquals(1, router.rules.size)
+        later(hour)
+        assertEquals("the router ends it by itself", emptySet<String>(), router.offline())
+        assertFalse(control.look().allCut)
+        assertTrue(router.rules.isEmpty())
+    }
+
+    @Test fun `from everyone to everyone else, and back`() {
+        control.cutAll(null)
+        var home = control.cutOthers(hour)
+        assertEquals(setOf(TV, PC, KID, KID_CABLE), router.offline())
+        assertTrue(home.cut != null && !home.allCut && router.rules.size == 1)
+        home = control.cutAll(hour)
+        assertTrue(home.allCut && router.rules.size == 1)
+        assertNull(control.restoreHome().cut)
+        assertEquals(emptySet<String>(), router.offline())
+    }
+
+    @Test fun `ending the cut of the home leaves a device that was cut on its own`() {
+        control.cut(listOf(TV), null)
+        control.cutAll(hour)
+        control.restoreHome()
+        assertEquals(setOf(TV), router.offline())
+    }
+
     @Test fun `a longer cut outlasts one of everyone else`() {
         control.cut(listOf(TV), null)
         control.cutOthers(hour)
@@ -275,6 +305,7 @@ class ControlTest {
 
     @Test fun `nobody is cut when it is not clear who I am`() {
         assertEquals(Text.OWN_DEVICE_UNKNOWN, problem { control(own = "10.0.0.5").cutOthers(hour) })
+        assertEquals(Text.OWN_DEVICE_UNKNOWN, problem { control(own = "10.0.0.5").cutAll(hour) })
         assertEquals(Text.DEVICE_GUARDED, problem { control.cut(listOf(PHONE), hour) })
         assertEquals(0, changes())
         control.cut(listOf(PHONE), hour, sure = true)
@@ -286,8 +317,9 @@ class ControlTest {
         val theirs = router.rules.single()
         assertEquals("homework", control.look().row(TV)!!.otherRule)
         assertEquals(Text.DEVICE_OTHER_RULE, problem { control.cut(listOf(TV), hour) })
-        control.cutOthers(hour)
-        control.restoreAll()
+        assertEquals(listOf("tv"), control.cutOthers(hour).leftOut)
+        assertEquals(listOf("tv"), control.cutAll(hour).leftOut)
+        assertEquals(emptyList<String>(), control.restoreAll().leftOut)
         assertEquals(listOf(theirs), router.rules.toList())
     }
 

@@ -113,5 +113,7 @@ private fun id(text: Text) = when (text) {
     Text.DONE_WIFI_ON -> R.string.done_wifi_on
     Text.DONE_WIFI_OFF -> R.string.done_wifi_off
     Text.DONE_CUT_OTHERS -> R.string.done_cut_others
+    Text.DONE_CUT_ALL -> R.string.done_cut_all
+    Text.DONE_RESTORED_HOME -> R.string.done_restored_home
     Text.DONE_RESTORED_ALL -> R.string.done_restored_all
 }

@@ -46,11 +46,12 @@ Tap **Devices**, and then any device:
 - **Same person:** when somebody has several devices, or joins sometimes on the router's Wi-Fi and sometimes through a second access point, link them on one card. A cut then asks: everything, or only one link?
 - **Guest for a while:** online for as long as you choose, and then the router stops it by itself.
 - **Cut everyone else** first shows the names of those who stay online. **Names and protection are kept on each device separately**, so protect your computer from the phone too.
+- **Cut everyone and me** is the same with this phone included. The router ends it on time, and the same button ends it earlier while you are on your home Wi-Fi. It does not touch the line itself.
 - **Protection:** this phone and protected devices need two more confirmations.
 - **Add a device** by its MAC address without the router's page, and remove it from the list. **No name** shows the devices that you have not recognised yet.
 - **Allow on Wi-Fi** is there when WLAN Access on the router's page is set to allow only specific computers. The mode of the list never changes, and this phone and protected devices stay on it.
 - **Random MAC:** a phone that changes its address escapes a cut. The list marks such devices.
-- Rules made on the router's own page are never touched. The app's own rules are the same as those of the Windows program, so you can cut here and restore there. Cutting the whole home, you included, is only in the Windows program.
+- Rules made on the router's own page are never touched. The app's own rules are the same as those of the Windows program, so you can cut here and restore there.
 
 ## Security
 
@@ -66,7 +67,7 @@ Tap **Devices**, and then any device:
 
 - The router code: tests against a pretend router that behaves like the HG630 V2.
 - The whole app: Android 8 and Android 15 in an emulator, on every change.
-- **Real phone with a real router:** the additions of 0.1.2 and 0.2.0 have not been tried there yet. `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and the computer switched off: linking with an encrypted saved password, status check (no CGNAT), and changing the public IP succeeded on attempt 1 of 3 in under a minute.
+- **Real phone with a real router:** the additions since 0.1.2 have not been tried there yet. `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and the computer switched off: linking with an encrypted saved password, status check (no CGNAT), and changing the public IP succeeded on attempt 1 of 3 in under a minute.
 
 ## For developers
 

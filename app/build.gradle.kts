@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.wewe00220033.weip"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.2.0"
+        versionCode = 6
+        versionName = "0.2.1"
         // An update signed with any other key is refused.
         buildConfigField("String", "SIGNER", "\"${rootProject.file(".github/signer.sha256").readText().trim()}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

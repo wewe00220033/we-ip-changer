@@ -129,9 +129,15 @@
     <string name="devices_filtered">مفيش أجهزة هنا. اختار «الكل» من زرار العرض.</string>
     <string name="devices_count">%1$s جهاز متصل دلوقتي، والراوتر فاكر %2$s.</string>
     <string name="cut_others">افصل الكل ما عدا أجهزتي</string>
+    <string name="restore_others">رجّع نت البيت</string>
+    <string name="cut_all">افصل الكل وأنا معاهم</string>
+    <string name="restore_everyone">رجّع النت للكل</string>
     <string name="restore_all">رجّع كل المفصولين</string>
     <string name="others_cut_until">البيت كله مفصول ما عدا أجهزتك لحد %1$s.</string>
     <string name="others_cut_open">البيت كله مفصول ما عدا أجهزتك لحد ما ترجّعه.</string>
+    <string name="all_cut_until">البيت كله مفصول والموبايل ده معاهم لحد %1$s.</string>
+    <string name="all_cut_open">البيت كله مفصول والموبايل ده معاهم لحد ما ترجّعه.</string>
+    <string name="device_left_out">ما اتفصلش عشان عليه قاعدة معمولة من صفحة الراوتر: %1$s.</string>
     <string name="device_joined">أجهزة دخلت بعد الفصل ونتها شغال: %1$s.</string>
     <string name="person_line">%1$s (أجهزته: %2$s)</string>
     <string name="person_all">%1$s (كل أجهزته: %2$s)</string>
@@ -206,6 +212,9 @@
     <string name="ask_guest">%1$s يبقى ضيف ونته شغال لحد %2$s، وبعدها يقف لوحده؟ الراوتر هو اللي هيوقفه، حتى لو الموبايل مقفول. وافتح الأجهزة من التطبيق خلال أسبوع عشان يثبّت الفصل.</string>
     <string name="ask_cut_others">نفصل النت عن %1$s جهاز (منهم %2$s مش متصل دلوقتي) %3$s؟</string>
     <string name="ask_cut_others_safe">دول بس اللي نتهم هيفضل شغال:\n%1$s\nلو جهاز ليك مش هنا، دوس إلغاء واعمله حماية الأول. حماية الكمبيوتر مش بتتنقل للموبايل.</string>
+    <string name="ask_cut_all">نفصل النت عن البيت كله والموبايل ده معاهم: %1$s جهاز (منهم %2$s مش متصل دلوقتي) %3$s؟</string>
+    <string name="ask_cut_all_until">الواي فاي هيفضل متصل. الراوتر هيرجّع النت لوحده حتى لو الموبايل مقفول، وتقدر ترجّعه قبلها من نفس الزرار وإنت على واي فاي البيت. وافتح الأجهزة من التطبيق خلال أسبوع عشان يمسح القاعدة.</string>
+    <string name="ask_cut_all_open">الواي فاي هيفضل متصل، بس النت مش هيرجع لوحده. هترجّعه من نفس الزرار، ولازم تكون على واي فاي البيت.</string>
     <string name="ask_cut_guests">منهم %1$s ضيف، ووقتهم هيتلغي: لما الفصل يخلص، نتهم هيرجع من غير ميعاد.</string>
     <string name="rename_note">محفوظ على الموبايل ده. سيبه فاضي عشان يرجع اسم الراوتر. ولو كتبت اسم شخص موجود، هيبقوا في كارت واحد.</string>
     <string name="device_name">الاسم</string>
@@ -244,5 +253,7 @@
     <string name="done_wifi_on">%1$s مسموح له بالواي فاي.</string>
     <string name="done_wifi_off">%1$s اتمنع من الواي فاي.</string>
     <string name="done_cut_others">اتفصل النت عن الكل ما عدا أجهزتك.</string>
+    <string name="done_cut_all">اتفصل النت عن البيت كله والموبايل ده معاهم.</string>
+    <string name="done_restored_home">فصل البيت خلص.</string>
     <string name="done_restored_all">رجع النت لكل المفصولين.</string>
 </resources>

@@ -310,6 +310,8 @@ def test_a_question_has_coloured_buttons_and_waits(fake, linked, window, monkeyp
 
 def hold(box, key, milliseconds=gui.HOLD_MS + 700):
     """Keep the mouse button down on it, as a person does."""
+    box.master.deiconify()  # Linux gives no events to a question whose window is hidden
+    box.update()
     button = next(c for c in walk(box) if isinstance(c, tk.Button) and c["text"] == gui.text(key))
     button.event_generate("<ButtonPress-1>")
     end = time.time() + milliseconds / 1000

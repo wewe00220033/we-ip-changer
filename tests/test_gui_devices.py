@@ -321,7 +321,8 @@ def test_a_long_explanation_keeps_the_buttons_on_the_screen(devices, window, fak
     kid = "02:00:5E:00:53:20"
     fake.hosts += [host(kid, "Kid-Ethernet", "192.168.1.20", port="LAN4"),
                    host("00:00:5E:00:53:21", "Kid-Wireless", "192.168.1.21")]  # fmt: skip
-    window.space = window.space[0], devices.box.winfo_reqheight() + window.px(20)
+    # Room for the sentence about new devices, but not for two more rows as well.
+    window.space = window.space[0], devices.box.winfo_reqheight() + window.px(45)
     devices.refresh()
     window.settle()
     Control(Service(lambda *a, **k: None)).cut([kid], HOUR)

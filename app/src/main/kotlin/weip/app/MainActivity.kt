@@ -1,12 +1,9 @@
 package weip.app
 
 import android.Manifest
-import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
-import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -15,28 +12,16 @@ import android.os.Bundle
 import android.text.method.HideReturnsTransformationMethod
 import android.text.method.PasswordTransformationMethod
 import android.view.View
-import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
-import android.widget.Toast
 import weip.ROUTERS
 import weip.Updates
 
-class MainActivity : Activity() {
-    /** The dialog that is open, if any. */
-    var dialog: AlertDialog? = null
-        private set
-
-    private val settings by lazy { Settings(this) }
-    private val redraw: () -> Unit = ::draw
-
-    override fun attachBaseContext(base: Context) = super.attachBaseContext(Settings(base).apply(base))
-
+class MainActivity : Screen() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        window.decorView.layoutDirection = resources.configuration.layoutDirection
         setTitle(R.string.app_name)
         setContentView(R.layout.main)
         onClick(R.id.change) { askChange() }
@@ -44,6 +29,7 @@ class MainActivity : Activity() {
         onClick(R.id.update) { Work.update(this) }
         onClick(R.id.stop) { Work.stop() }
         onClick(R.id.check) { Work.check(this) }
+        onClick(R.id.devices) { startActivity(Intent(this, DevicesActivity::class.java)) }
         onClick(R.id.link) { openLink() }
         onClick(R.id.history) { openHistory() }
         onClick(R.id.settings) { openSettings() }
@@ -53,8 +39,6 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        Work.onChange = redraw
-        draw()
         Notices(this).clear()
         Work.lookForUpdate(this)
     }
@@ -63,21 +47,6 @@ class MainActivity : Activity() {
         super.onResume()
         if (ChangeTile.take() && Vault(this).linked && !Work.busy) askChange()
     }
-
-    override fun onStop() {
-        // Closed and opened again quickly, the old screen may stop after the new one started.
-        if (Work.onChange === redraw) Work.onChange = null
-        super.onStop()
-    }
-
-    override fun onDestroy() {
-        dialog?.dismiss()
-        super.onDestroy()
-    }
-
-    private fun onClick(id: Int, action: () -> Unit) = findViewById<View>(id).setOnClickListener { action() }
-
-    private fun label(id: Int) = findViewById<TextView>(id)
 
     private fun change() {
         if (Build.VERSION.SDK_INT >= 33 && !settings.askedNotices) {
@@ -98,13 +67,7 @@ class MainActivity : Activity() {
             .joinToString("\n"),
     )
 
-    private fun copy(text: String) {
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, text))
-        // From Android 13 on, the system shows what was copied.
-        if (Build.VERSION.SDK_INT < 33) Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
-    }
-
-    private fun draw() {
+    override fun draw() {
         val linked = Vault(this).linked
         val result = Work.result
         label(R.id.badge).run {
@@ -139,52 +102,12 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.progress).visibility = if (Work.busy) View.VISIBLE else View.INVISIBLE
         findViewById<View>(R.id.stop).visibility = if (Work.stoppable) View.VISIBLE else View.GONE
         findViewById<View>(R.id.change).visibility = if (Work.stoppable) View.GONE else View.VISIBLE
-        for (id in listOf(R.id.change, R.id.check, R.id.reboot)) enable(id, linked && !Work.busy)
+        for (id in listOf(R.id.change, R.id.check, R.id.devices, R.id.reboot)) enable(id, linked && !Work.busy)
         for (id in listOf(R.id.link, R.id.settings, R.id.update)) enable(id, !Work.busy)
-        window.run {
-            val stayOn = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-            if (Work.busy) addFlags(stayOn) else clearFlags(stayOn)
-        }
-    }
-
-    private fun enable(id: Int, on: Boolean) = findViewById<View>(id).run {
-        isEnabled = on
-        alpha = if (on) 1f else 0.45f
-    }
-
-    private fun colour(tone: Tone?) = when (tone) {
-        Tone.GOOD -> R.color.good
-        Tone.WARN -> R.color.warn
-        Tone.BAD -> R.color.bad
-        Tone.PLAIN, null -> R.color.text
+        keepScreenOn()
     }
 
     // --- dialogs -----------------------------------------------------------------------
-
-    private fun show(title: Int, build: AlertDialog.Builder.() -> Unit): AlertDialog {
-        dialog?.dismiss()
-        return AlertDialog.Builder(this).setTitle(title).apply(build).create().also {
-            it.window!!.decorView.layoutDirection = resources.configuration.layoutDirection
-            it.show()
-            dialog = it
-        }
-    }
-
-    /** A question before something that cannot be taken back. Red deletes or cuts for minutes. */
-    private fun ask(title: Int, question: Int, colour: Int, action: () -> Unit) {
-        val form = layoutInflater.inflate(R.layout.ask, null)
-        val box = show(title) { setView(form) }
-        form.findViewById<TextView>(R.id.question).setText(question)
-        form.findViewById<Button>(R.id.yes).run {
-            setText(title)
-            backgroundTintList = getColorStateList(colour)
-            setOnClickListener {
-                box.dismiss()
-                action()
-            }
-        }
-        form.findViewById<Button>(R.id.no).setOnClickListener { box.dismiss() }
-    }
 
     private fun askChange() {
         if (settings.askChange) ask(R.string.change, R.string.ask_change, R.color.main, ::change) else change()

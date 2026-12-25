@@ -1,6 +1,9 @@
 package weip.app
 
 import android.content.Context
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.util.Locale
 import weip.Message
 import weip.Text
 
@@ -9,6 +12,17 @@ fun isolated(value: String) = "\u2068$value\u2069"
 
 fun Context.words(message: Message): String =
     getString(id(message.text), *message.args.map(::isolated).toTypedArray())
+
+/** A time as people say it: "today 21:30". */
+fun Context.moment(at: LocalDateTime): String {
+    val time = isolated(String.format(Locale.ROOT, "%02d:%02d", at.hour, at.minute))
+    val today = LocalDate.now()
+    return when (at.toLocalDate()) {
+        today -> getString(R.string.today, time)
+        today.plusDays(1) -> getString(R.string.tomorrow, time)
+        else -> isolated(String.format(Locale.ROOT, "%02d/%02d", at.dayOfMonth, at.monthValue)) + " " + time
+    }
+}
 
 /** Written out, so that a missing text stops the build and not the user. */
 private fun id(text: Text) = when (text) {
@@ -71,4 +85,33 @@ private fun id(text: Text) = when (text) {
     Text.RESULT_SAME -> R.string.result_same
     Text.RESULT_CGNAT -> R.string.result_cgnat
     Text.RESULT_UNCONFIRMED -> R.string.result_unconfirmed
+    Text.BOOK_DAMAGED -> R.string.book_damaged
+    Text.DEVICES_COUNT -> R.string.devices_count
+    Text.DEVICE_GONE -> R.string.device_gone
+    Text.DEVICE_GUARDED -> R.string.device_guarded
+    Text.DEVICE_OTHER_RULE -> R.string.device_other_rule
+    Text.OWN_DEVICE_UNKNOWN -> R.string.own_device_unknown
+    Text.NOBODY_TO_CUT -> R.string.nobody_to_cut
+    Text.MAC_WRONG -> R.string.mac_wrong
+    Text.IP_UNKNOWN -> R.string.ip_unknown
+    Text.NAME_MISSING -> R.string.name_missing
+    Text.GUEST_GUARDED -> R.string.guest_guarded
+    Text.FORGET_NOT_NOW -> R.string.forget_not_now
+    Text.ROUTER_CLOCK_WRONG -> R.string.router_clock_wrong
+    Text.RULES_FULL -> R.string.rules_full
+    Text.CUT_LENGTH -> R.string.cut_length
+    Text.CUT_UNCONFIRMED -> R.string.cut_unconfirmed
+    Text.RESTORE_UNCONFIRMED -> R.string.restore_unconfirmed
+    Text.WIFI_OPEN -> R.string.wifi_open
+    Text.WIFI_GUARDED -> R.string.wifi_guarded
+    Text.WIFI_FULL -> R.string.wifi_full
+    Text.WIFI_LAST -> R.string.wifi_last
+    Text.WIFI_UNCONFIRMED -> R.string.wifi_unconfirmed
+    Text.DONE_CUT -> R.string.done_cut
+    Text.DONE_RESTORED -> R.string.done_restored
+    Text.DONE_GUEST -> R.string.done_guest
+    Text.DONE_WIFI_ON -> R.string.done_wifi_on
+    Text.DONE_WIFI_OFF -> R.string.done_wifi_off
+    Text.DONE_CUT_OTHERS -> R.string.done_cut_others
+    Text.DONE_RESTORED_ALL -> R.string.done_restored_all
 }

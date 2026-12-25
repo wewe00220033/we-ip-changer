@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.Inet4Address
 import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -41,6 +42,10 @@ class WifiNet(context: Context) : Net, AutoCloseable {
             throw AppError(Text.NO_WIFI)
         }
     }
+
+    /** This phone's own address at home. */
+    val address get() = network?.let(manager::getLinkProperties)?.linkAddresses.orEmpty()
+        .map { it.address }.filterIsInstance<Inet4Address>().firstOrNull()?.hostAddress
 
     override fun open(url: URL) =
         (network ?: throw IOException("no Wi-Fi")).openConnection(url) as HttpURLConnection

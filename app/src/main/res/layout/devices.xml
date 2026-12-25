@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="18dp">
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+            <TextView style="@style/Words" android:layout_width="0dp" android:layout_weight="1" android:text="@string/devices"
+                android:textColor="@color/title" android:textSize="28sp" android:textStyle="bold" />
+            <Button android:id="@+id/back" style="@style/Action" android:layout_width="wrap_content"
+                android:layout_marginTop="0dp" android:paddingHorizontal="24dp" android:text="@string/back" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card">
+            <TextView android:id="@+id/headline" style="@style/Words" android:accessibilityLiveRegion="polite" />
+            <TextView android:id="@+id/notes" style="@style/Words" android:layout_marginTop="6dp"
+                android:textColor="@color/warn" android:textSize="17sp" android:visibility="gone" />
+            <ProgressBar android:id="@+id/progress" style="@android:style/Widget.Material.ProgressBar.Horizontal"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:indeterminate="true" android:visibility="invisible" />
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:baselineAligned="false">
+            <Button android:id="@+id/refresh" style="@style/Action.Half" android:text="@string/refresh" />
+            <Space android:layout_width="12dp" android:layout_height="match_parent" />
+            <Button android:id="@+id/add" style="@style/Action.Half" android:text="@string/add_device" />
+        </LinearLayout>
+        <Button android:id="@+id/filter" style="@style/Action" />
+
+        <LinearLayout android:id="@+id/list" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" />
+        <TextView android:id="@+id/empty" style="@style/Words" android:layout_marginTop="14dp"
+            android:text="@string/devices_filtered" android:textColor="@color/dim" android:visibility="gone" />
+
+        <Button android:id="@+id/cut_others" style="@style/Action" android:layout_marginTop="28dp"
+            android:backgroundTint="@color/stop" android:text="@string/cut_others" />
+        <Button android:id="@+id/restore_all" style="@style/Action" android:text="@string/restore_all" />
+    </LinearLayout>
+</ScrollView>

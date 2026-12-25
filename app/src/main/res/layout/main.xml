@@ -38,6 +38,7 @@
         <Button android:id="@+id/stop" style="@style/Action.Main" android:backgroundTint="@color/stop"
             android:text="@string/stop" android:visibility="gone" />
         <Button android:id="@+id/check" style="@style/Action" android:text="@string/check" />
+        <Button android:id="@+id/devices" style="@style/Action" android:text="@string/devices" />
 
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:baselineAligned="false">
             <Button android:id="@+id/link" style="@style/Action.Half" android:text="@string/link" />

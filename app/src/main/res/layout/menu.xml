@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A dialog with some text, up to two fields, and buttons that are added in code. -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout android:id="@+id/choices" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:paddingStart="20dp" android:paddingTop="10dp"
+        android:paddingEnd="20dp" android:paddingBottom="20dp">
+
+        <TextView android:id="@+id/note" style="@style/Words" android:layout_marginBottom="4dp" />
+        <TextView android:id="@+id/first_label" style="@style/Words" android:layout_marginTop="10dp"
+            android:labelFor="@id/first" android:visibility="gone" />
+        <EditText android:id="@+id/first" style="@style/Field" android:inputType="textCapWords"
+            android:maxLength="40" android:textDirection="firstStrong" android:visibility="gone" />
+        <TextView android:id="@+id/second_label" style="@style/Words" android:layout_marginTop="10dp"
+            android:labelFor="@id/second" android:visibility="gone" />
+        <EditText android:id="@+id/second" style="@style/Field" android:inputType="textNoSuggestions" android:visibility="gone" />
+        <CheckBox android:id="@+id/check_wifi" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:minHeight="48dp" android:text="@string/add_wifi" android:textSize="17sp"
+            android:visibility="gone" />
+    </LinearLayout>
+</ScrollView>

@@ -2,13 +2,21 @@ package weip.app
 
 import android.content.Context
 import android.content.res.Configuration
+import android.util.AtomicFile
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import weip.AppError
+import weip.Book
+import weip.Books
 import weip.Limits
 import weip.Outcome
+import weip.Text
+import weip.WifiList
 import weip.isNewer
+import weip.toJson
 
 /** The user's choices. */
 class Settings(context: Context) {
@@ -30,6 +38,11 @@ class Settings(context: Context) {
     var askChange: Boolean
         get() = store.getBoolean("ask_change", true)
         set(value) = store.edit().putBoolean("ask_change", value).apply()
+
+    /** Which devices the list at home shows. */
+    var devicesShown: String?
+        get() = store.getString("devices_shown", null)
+        set(value) = store.edit().putString("devices_shown", value).apply()
 
     /** Whether the user was already asked to allow notifications. Once is enough. */
     var askedNotices: Boolean
@@ -58,6 +71,32 @@ class Settings(context: Context) {
         val TEXT_SIZES = listOf(50, 55, 65, 75, 85, 100, 115, 130, 150)
         val ATTEMPTS = listOf(1, 2, 3, 5, 8, 10) // not endless: the provider sees every reconnection
         private const val DAY = 24 * 60 * 60 * 1000L
+    }
+}
+
+/** The names and protected devices. They stay on the phone. */
+class Shelf(context: Context) : Books {
+    private val file = AtomicFile(File(context.filesDir, "devices.json"))
+    private val wifi = AtomicFile(File(context.filesDir, "wifi-lists.json"))
+
+    override fun load() = if (file.baseFile.exists()) Book.of(String(file.readFully())) else Book()
+
+    override fun save(book: Book) = write(file, book.toText())
+
+    override fun keepWifi(lists: List<WifiList>) = write(
+        wifi,
+        toJson(lists.map { mapOf("id" to it.id, "band" to it.band, "enabled" to it.enabled, "policy" to it.policy, "macs" to it.macs) }),
+    )
+
+    private fun write(target: AtomicFile, text: String) {
+        val stream = target.startWrite()
+        try {
+            stream.write(text.toByteArray())
+            target.finishWrite(stream)
+        } catch (e: IOException) {
+            target.failWrite(stream)
+            throw AppError(Text.UNEXPECTED, e.javaClass.simpleName)
+        }
     }
 }
 

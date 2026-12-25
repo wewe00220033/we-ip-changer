@@ -16,17 +16,17 @@ class Notices(private val context: Context) {
     fun working() = build("work", R.string.working, NotificationManager.IMPORTANCE_LOW, words.getString(R.string.working))
 
     /** How it ended. Without the permission for notifications, Android just leaves it out. */
-    fun show(result: Result) {
+    fun show(result: Result, screen: Class<*> = MainActivity::class.java) {
         val text = words.words(result.message)
-        manager.notify(RESULT, build("result", R.string.notices_results, NotificationManager.IMPORTANCE_DEFAULT, text))
+        manager.notify(RESULT, build("result", R.string.notices_results, NotificationManager.IMPORTANCE_DEFAULT, text, screen))
     }
 
     fun clear() = manager.cancel(RESULT)
 
-    private fun build(channel: String, name: Int, importance: Int, text: String): Notification {
+    private fun build(channel: String, name: Int, importance: Int, text: String, screen: Class<*> = MainActivity::class.java): Notification {
         manager.createNotificationChannel(NotificationChannel(channel, words.getString(name), importance))
         val open = PendingIntent.getActivity(
-            context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+            context, 0, Intent(context, screen), PendingIntent.FLAG_IMMUTABLE,
         )
         return Notification.Builder(context, channel).setSmallIcon(R.drawable.icon_small).setContentTitle(text)
             .setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build()

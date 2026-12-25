@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
@@ -38,7 +39,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
 import org.junit.runner.RunWith
+import java.time.LocalDateTime
 import weip.AppError
+import weip.Book
 import weip.FakeRouter
 import weip.FakeWeb
 import weip.Login
@@ -65,11 +68,12 @@ class AppTest {
         vault.forget()
         router.ip = "203.0.113.10" // an address reserved for examples
         router.nextIps += "203.0.113.77"
-        Work.connect = { Line({ it.openConnection() as HttpURLConnection }, { PublicIp(router.ip, true) }) }
+        Work.connect = { Line({ it.openConnection() as HttpURLConnection }, { PublicIp(router.ip, true) }, FakeRouter.PHONE_IP) }
         shell("mkdir -p /sdcard/weip")
         if (Build.VERSION.SDK_INT >= 33) shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
-        Settings(context).run { askedNotices = true; askChange = true; found(null) } // so nothing looks for updates by itself
+        Settings(context).run { askedNotices = true; askChange = true; found(null); devicesShown = null } // so nothing looks for updates by itself
         History(context).clear()
+        Shelf(context).save(Book())
         onScreen { Work.clear() }
     }
 
@@ -107,17 +111,17 @@ class AppTest {
         return found as T
     }
 
-    private fun MainActivity.press(id: Int) {
+    private fun Screen.press(id: Int) {
         val pressed = onScreen { findViewById<View>(id).let { it.isEnabled && it.isShown && it.performClick() } }
         assertTrue(resources.getResourceEntryName(id), pressed)
     }
 
-    private fun MainActivity.read(id: Int) = onScreen { findViewById<TextView>(id).text.toString() }
+    private fun Screen.read(id: Int) = onScreen { findViewById<TextView>(id).text.toString() }
 
     /** A press from code also works on a button that nobody could see or read. */
     private fun MainActivity.checkButtons() = onScreen {
         for (id in listOf(
-            R.id.update, R.id.copy, R.id.change, R.id.stop, R.id.check, R.id.link, R.id.settings, R.id.history, R.id.reboot,
+            R.id.update, R.id.copy, R.id.change, R.id.stop, R.id.check, R.id.devices, R.id.link, R.id.settings, R.id.history, R.id.reboot,
             R.id.copy_lines,
         )) {
             val button = findViewById<Button>(id)
@@ -134,7 +138,7 @@ class AppTest {
     }
 
     /** The buttons of the open question: its colour, and whether both can be read and touched. */
-    private fun MainActivity.checkQuestion(colour: Int) = onScreen {
+    private fun Screen.checkQuestion(colour: Int) = onScreen {
         val (yes, no) = listOf(R.id.yes, R.id.no).map { dialog!!.findViewById<Button>(it) }
         for (button in listOf(yes, no)) {
             check(button)
@@ -147,9 +151,10 @@ class AppTest {
         assertEquals(getString(R.string.cancel), no.text.toString())
     }
 
-    private fun MainActivity.answer(id: Int) {
-        assertTrue(onScreen { dialog!!.isShowing && dialog!!.findViewById<View>(id).performClick() })
-        assertFalse(onScreen { dialog!!.isShowing })
+    private fun Screen.answer(id: Int) {
+        val box = onScreen { dialog!! }
+        assertTrue(onScreen { box.isShowing && box.findViewById<View>(id).performClick() })
+        assertFalse(onScreen { box.isShowing })
     }
 
     private fun MainActivity.pressBelow(button: Int) {
@@ -450,6 +455,215 @@ class AppTest {
             shell("cmd statusbar collapse")
         }
         shell("input keyevent KEYCODE_HOME")
+    }
+
+    // --- the devices at home -------------------------------------------------------------
+
+    /** The list of devices, opened from the main screen. */
+    private fun atHome(language: String = "en", test: DevicesActivity.() -> Unit) {
+        val main = open(language)
+        main.link()
+        val opened = tests.addMonitor(DevicesActivity::class.java.name, null, false)
+        main.press(R.id.devices)
+        val app = opened.waitForActivityWithTimeout(15_000) as DevicesActivity
+        tests.removeMonitor(opened)
+        waitForWork()
+        app.test()
+        assertNull("logged out", router.session)
+        onScreen { app.finish(); main.finish() }
+    }
+
+    private fun inside(view: View): List<View> =
+        listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap { inside(view.getChildAt(it)) } else emptyList()
+
+    /** Presses a button of the open menu, after a look at all of them. */
+    private fun Screen.choose(label: String) = onScreen {
+        val buttons = inside(dialog!!.window!!.decorView).filterIsInstance<Button>().filter { it.isShown }
+        buttons.forEach { if (it !is android.widget.CheckBox) check(it) }
+        val button = buttons.firstOrNull { it.text.toString().replace(Regex("[\u2066-\u2069]"), "") == label }
+        assertTrue("$label is not in ${buttons.map { it.text }}", button != null && button.performClick())
+    }
+
+    private fun Screen.choose(label: Int) = choose(getString(label))
+
+    private fun DevicesActivity.lines() = inside(findViewById(R.id.list)).filter { it is ViewGroup && it.getChildAt(0)?.id == R.id.name }
+
+    private fun View.said(id: Int) = findViewById<TextView>(id).text.toString()
+
+    private fun DevicesActivity.tap(name: String) = onScreen {
+        val line = lines().firstOrNull { name in it.said(R.id.name) }
+        assertTrue("$name is not in ${lines().map { it.said(R.id.name) }}", line != null && line.performClick())
+    }
+
+    private fun DevicesActivity.state(name: String) = onScreen { lines().first { name in it.said(R.id.name) }.said(R.id.state) }
+
+    private fun Screen.type(field: Int, text: String) = onScreen { dialog!!.findViewById<EditText>(field).setText(text) }
+
+    private fun Screen.agree(colour: Int, picture: String? = null) {
+        checkQuestion(colour)
+        picture?.let(::picture)
+        answer(R.id.yes)
+        waitForWork()
+    }
+
+    private fun devicesTour(language: String, son: String) = atHome(language) {
+        assertEquals(getString(R.string.devices_count, isolated("4"), isolated("5")), read(R.id.headline))
+        tap("Kid-Phone-Ethernet")
+        choose(R.string.rename)
+        type(R.id.first, son)
+        picture("$language-d1-rename")
+        choose(R.string.save)
+        tap(son)
+        choose(R.string.same_person)
+        picture("$language-d2-link")
+        choose("Kid-Phone-Wireless")
+        picture("$language-d3-devices")
+        tap(son)
+        picture("$language-d4-person")
+        choose(R.string.cut)
+        picture("$language-d5-which")
+        choose(getString(R.string.which_all, "2"))
+        picture("$language-d6-length")
+        choose(R.string.length_30m)
+        agree(R.color.stop, "$language-d7-ask")
+        assertEquals("${read(R.id.headline)} ${router.problems}", setOf(FakeRouter.KID, FakeRouter.KID_CABLE), router.offline())
+        assertEquals(emptySet<String>(), router.offline(LocalDateTime.now().plusMinutes(32)))
+        tap("tv")
+        choose(R.string.guest)
+        choose(R.string.length_2h)
+        agree(R.color.main, "$language-d8-guest")
+        assertTrue(router.allows(FakeRouter.TV, LocalDateTime.now().plusMinutes(1)))
+        assertFalse(router.allows(FakeRouter.TV, LocalDateTime.now().plusHours(3).withMinute(30)))
+        picture("$language-d9-list")
+        press(R.id.cut_others)
+        choose(R.string.length_5m)
+        checkQuestion(R.color.stop)
+        picture("$language-d10-others")
+        answer(R.id.no)
+        tap("desktop")
+        choose(R.string.protect)
+        press(R.id.cut_others)
+        choose(R.string.length_1h)
+        agree(R.color.stop)
+        assertEquals(setOf(FakeRouter.TV, FakeRouter.KID, FakeRouter.KID_CABLE), router.offline())
+        press(R.id.restore_all)
+        waitForWork()
+        assertEquals(emptySet<String>(), router.offline())
+        assertEquals(getString(R.string.done_restored_all), read(R.id.headline))
+    }
+
+    @Test fun devicesInArabic() = devicesTour("ar", "ابني")
+
+    @Test fun devicesInEnglish() = devicesTour("en", "My son")
+
+    @Test fun devicesWithTheBiggestText() {
+        Settings(context).textSize = Settings.TEXT_SIZES.last()
+        try {
+            atHome("ar") {
+                picture("ar-d11-biggest")
+                tap("tv")
+                picture("ar-d12-biggest-menu")
+                choose(R.string.cut)
+                picture("ar-d13-biggest-length")
+                choose(R.string.length_other)
+                type(R.id.second, "999")
+                choose(R.string.days)
+                assertTrue(onScreen { dialog!!.findViewById<EditText>(R.id.second).error != null })
+                type(R.id.second, "3")
+                choose(R.string.days)
+                agree(R.color.stop, "ar-d14-biggest-ask")
+                assertFalse(router.allows(FakeRouter.TV, LocalDateTime.now().plusDays(2)))
+                assertTrue(router.allows(FakeRouter.TV, LocalDateTime.now().plusDays(4).withHour(12)))
+            }
+        } finally {
+            Settings(context).textSize = 100
+        }
+    }
+
+    @Test fun oneLinkOnlyAndBackAgain() = atHome {
+        onScreen { Shelf(context).save(Book(mapOf(FakeRouter.KID to "Kid", FakeRouter.KID_CABLE to "Kid"))) }
+        press(R.id.refresh)
+        waitForWork()
+        tap("Kid (")
+        choose(R.string.cut)
+        choose(getString(R.string.which_one, "LAN4  Kid-Phone-Ethernet"))
+        choose(R.string.until_i_restore)
+        agree(R.color.stop)
+        assertEquals(setOf(FakeRouter.KID_CABLE), router.offline())
+        assertEquals(getString(R.string.person_partly_cut, "1", "2"), state("Kid ("))
+        tap("Kid-Phone-Ethernet")
+        choose(R.string.restore)
+        waitForWork()
+        assertEquals(emptySet<String>(), router.offline())
+    }
+
+    @Test fun ownPhoneNeedsTwoMoreAnswers() = atHome {
+        tap("my-phone")
+        choose(R.string.cut)
+        answerAndGoOn()
+        answerAndGoOn()
+        choose(R.string.length_5m)
+        onScreen { dialog!!.findViewById<View>(R.id.no).performClick() }
+        assertEquals(0, router.count(FakeRouter.RULES, "create"))
+        press(R.id.cut_others)
+        choose(R.string.cancel)
+        assertFalse(onScreen { Work.busy })
+    }
+
+    /** Yes to a question that is followed by another one. */
+    private fun Screen.answerAndGoOn() = onScreen {
+        val before = dialog
+        assertTrue(before!!.findViewById<View>(R.id.yes).performClick())
+        assertTrue(dialog !== before && dialog!!.isShowing)
+    }
+
+    @Test fun devicesAreAddedAllowedAndRemoved() {
+        router.allowed = listOf(FakeRouter.PHONE, FakeRouter.PC, FakeRouter.TV)
+        atHome {
+            press(R.id.add)
+            choose(R.string.save)
+            assertTrue(onScreen { dialog!!.findViewById<EditText>(R.id.first).error != null })
+            type(R.id.first, "New tablet")
+            type(R.id.second, "00-00-5e-00-53")
+            choose(R.string.save)
+            assertTrue(onScreen { dialog!!.findViewById<EditText>(R.id.second).error != null })
+            type(R.id.second, "00-00-5e-00-53-77")
+            onScreen { dialog!!.findViewById<android.widget.CheckBox>(R.id.check_wifi).isChecked = true }
+            picture("en-d15-add")
+            choose(R.string.save)
+            waitForWork()
+            assertTrue(FakeRouter.STRANGER in router.allowed!!)
+            press(R.id.filter)
+            picture("en-d16-filters")
+            choose(getString(R.string.filter_count, getString(R.string.filter_all), "6"))
+            assertEquals("New tablet", Shelf(context).load().names[FakeRouter.STRANGER])
+            tap("New tablet")
+            picture("en-d17-menu")
+            choose(R.string.forget_device)
+            agree(R.color.stop)
+            agree(R.color.stop)
+            assertEquals(listOf(FakeRouter.PHONE, FakeRouter.PC, FakeRouter.TV), router.allowed)
+            assertTrue(onScreen { lines().none { "New tablet" in it.said(R.id.name) } })
+            tap("my-phone")
+            choose(R.string.wifi_off)
+            agree(R.color.stop)
+            assertEquals(words(weip.Message(Text.WIFI_GUARDED, "my-phone")), read(R.id.headline))
+            tap("tv")
+            choose(R.string.copy_mac)
+        }
+        assertEquals(1 + 1, router.count(FakeRouter.WIFI))
+    }
+
+    @Test fun aDamagedBookStopsEverything() {
+        File(context.filesDir, "devices.json").writeText("{")
+        try {
+            atHome {
+                assertEquals(getString(R.string.book_damaged), read(R.id.headline))
+                assertTrue(onScreen { lines().isEmpty() && !findViewById<View>(R.id.cut_others).isEnabled })
+            }
+        } finally {
+            File(context.filesDir, "devices.json").delete()
+        }
     }
 
     // --- updates -----------------------------------------------------------------------

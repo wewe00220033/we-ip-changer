@@ -10,6 +10,8 @@ import kotlin.concurrent.thread
 import weip.AppError
 import weip.Cancelled
 import weip.Changer
+import weip.Control
+import weip.Home
 import weip.Kind
 import weip.Limits
 import weip.Lookup
@@ -17,6 +19,7 @@ import weip.Message
 import weip.Net
 import weip.Pace
 import weip.PublicLookup
+import weip.Sessions
 import weip.Text
 import weip.Updates
 import weip.isNewer
@@ -26,7 +29,12 @@ enum class Tone { PLAIN, GOOD, WARN, BAD }
 class Result(val message: Message, val tone: Tone, val ip: String? = null, val previous: String? = null)
 
 /** What a job talks through. */
-class Line(val net: Net, val lookup: Lookup, private val end: () -> Unit = {}) : AutoCloseable {
+class Line(
+    val net: Net,
+    val lookup: Lookup,
+    val own: String? = null, // this phone's address at home
+    private val end: () -> Unit = {},
+) : AutoCloseable {
     override fun close() = end()
 }
 
@@ -38,7 +46,7 @@ object Work {
     private var looking = false
 
     /** What a job works with. */
-    private class Job(val app: Context, val net: Net, val changer: Changer)
+    private class Job(val app: Context, val net: Net, val changer: Changer, val control: Control)
 
     var busy = false
         private set
@@ -48,13 +56,18 @@ object Work {
         private set
     val lines = mutableListOf<Message>()
 
+    /** The devices at home as they were last seen, and how the last job with them ended. */
+    var home: Home? = null
+    var homeResult: Result? = null
+        private set
+
     /** The screen, while it can be seen. */
     var onChange: (() -> Unit)? = null
 
     /** Replaced by the tests. */
     var connect: (Context) -> Line = { context ->
         val wifi = WifiNet(context)
-        Line(wifi, PublicLookup(fetch = PublicLookup.fetcher(wifi)), wifi::close)
+        Line(wifi, PublicLookup(fetch = PublicLookup.fetcher(wifi)), wifi.address, wifi::close)
     }
 
     fun link(context: Context, host: String, user: String, password: String) = start(context, false) {
@@ -94,6 +107,24 @@ object Work {
     fun reboot(context: Context) = start(context, false) {
         changer.reboot()
         Result(Message(Text.REBOOTING), Tone.WARN)
+    }
+
+    /** Something with the devices at home. `done` is what to say about it, besides the new list. */
+    fun devices(context: Context, done: Text? = null, name: String = "", action: Control.() -> Home) =
+        start(context, canStop = false, atHome = true) {
+            val found = control.action()
+            main.post { home = found }
+            if (done != null) {
+                Result(Message(done, name), Tone.GOOD)
+            } else {
+                Result(Message(Text.DEVICES_COUNT, found.rows.count { it.device.active }, found.rows.size), Tone.PLAIN)
+            }
+        }
+
+    /** Says something about the devices without a job. */
+    fun tell(message: Message, tone: Tone) {
+        homeResult = Result(message, tone)
+        onChange?.invoke()
     }
 
     /** Looks for a newer version, and when there is one, downloads it and has Android ask about it. */
@@ -144,6 +175,8 @@ object Work {
 
     /** Forgets the last result, when it no longer describes the linked router. */
     fun clear() {
+        home = null
+        homeResult = null
         result = null
         lines.clear()
         onChange?.invoke()
@@ -157,7 +190,7 @@ object Work {
         onChange?.invoke()
     }
 
-    private fun start(context: Context, canStop: Boolean, job: Job.() -> Result) {
+    private fun start(context: Context, canStop: Boolean, atHome: Boolean = false, job: Job.() -> Result) {
         if (busy) return
         val app = context.applicationContext
         app.startService(Intent(app, WorkService::class.java))
@@ -166,13 +199,21 @@ object Work {
         pace = now
         busy = true
         stoppable = canStop
-        result = null
-        lines.clear()
+        if (!atHome) {
+            result = null
+            lines.clear()
+        }
+        // The steps are for the main screen. The list of devices shows for itself what happened.
+        val report: (Message) -> Unit = { if (!atHome) say(it) }
         onChange?.invoke()
         thread {
             val found = try {
                 val limits = Limits(attempts = Settings(app).attempts)
-                connect(app).use { Job(app, it.net, Changer(Vault(app), it.net, it.lookup, limits, now, emit = ::say)).job() }
+                connect(app).use {
+                    val changer = Changer(Vault(app), it.net, it.lookup, limits, now, emit = report)
+                    val control = Control(Sessions(Vault(app), it.net, limits, say = report), Shelf(app), it.own, now)
+                    Job(app, it.net, changer, control).job()
+                }
             } catch (e: Cancelled) {
                 Result(e.problem, Tone.WARN)
             } catch (e: AppError) {
@@ -183,10 +224,14 @@ object Work {
             main.post {
                 busy = false
                 stoppable = false
-                result = found
-                lines.removeAll { it.text == found.message.text } // it is shown above them
+                if (atHome) {
+                    homeResult = found
+                } else {
+                    result = found
+                    lines.removeAll { it.text == found.message.text } // it is shown above them
+                }
                 app.stopService(Intent(app, WorkService::class.java))
-                onChange?.invoke() ?: Notices(app).show(found)
+                onChange?.invoke() ?: Notices(app).show(found, if (atHome) DevicesActivity::class.java else MainActivity::class.java)
             }
         }
     }

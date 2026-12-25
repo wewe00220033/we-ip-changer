@@ -68,7 +68,8 @@ class ControlTest {
         while (time.isBefore(now.plusDays(6))) {
             val quiet = time.hour == 4 && time.minute == 0 // the minute that the router always allows
             val online = time.isBefore(end) == (use == Use.GUEST)
-            if (!quiet && time.toLocalTime().toString() != "23:59") {
+            val last = time.hour == 23 && time.minute == 59 // no rule can say anything about it
+            if (!quiet && !last) {
                 assertEquals("$use $now +$length at $time", online, router.allows(TV, time))
             }
             time = time.plusMinutes(1)

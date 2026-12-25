@@ -1,0 +1,468 @@
+package weip.app
+
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.time.Duration
+import java.time.LocalDateTime
+import weip.AppError
+import weip.Book
+import weip.Home
+import weip.MAX_CUT
+import weip.Message
+import weip.Row
+import weip.Text
+import weip.edit
+import weip.endOf
+import weip.oneDevice
+
+/** Everyone at home. What the buttons do to the router is in `Control`. */
+class DevicesActivity : Screen() {
+    private val books by lazy { Shelf(this) }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        setTitle(R.string.devices)
+        setContentView(R.layout.devices)
+        onClick(R.id.back) { finish() }
+        onClick(R.id.refresh) { Work.devices(this) { look() } }
+        onClick(R.id.add) { openAdd() }
+        onClick(R.id.filter) { openFilters() }
+        onClick(R.id.cut_others) { cutOthers() }
+        onClick(R.id.restore_all) { Work.devices(this, Text.DONE_RESTORED_ALL) { restoreAll() } }
+        if (state == null) Work.devices(this) { look() } // not again when the phone was only turned
+    }
+
+    // --- the list ------------------------------------------------------------------------
+
+    override fun draw() {
+        val home = Work.home
+        val result = Work.homeResult
+        label(R.id.headline).run {
+            text = if (Work.busy) getString(R.string.working) else result?.let { words(it.message) }
+            setTextColor(getColor(colour(if (Work.busy) null else result?.tone)))
+        }
+        label(R.id.notes).run {
+            text = home?.let(::notes)
+            visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        }
+        findViewById<View>(R.id.progress).visibility = if (Work.busy) View.VISIBLE else View.INVISIBLE
+        enable(R.id.refresh, !Work.busy)
+        for (id in listOf(R.id.add, R.id.filter, R.id.cut_others)) enable(id, home != null && !Work.busy)
+        enable(R.id.restore_all, home?.rows.orEmpty().any { it.cut != null } && !Work.busy)
+        val filter = Filter.of(settings.devicesShown)
+        label(R.id.filter).text = getString(R.string.showing, getString(filter.label), count(home, filter))
+        val list = findViewById<LinearLayout>(R.id.list)
+        list.removeAllViews()
+        val people = home?.people.orEmpty().filter { it.any(filter.takes) }
+        for (rows in people) list.addView(card(home!!, rows))
+        findViewById<View>(R.id.empty).visibility = if (home != null && people.isEmpty()) View.VISIBLE else View.GONE
+        keepScreenOn()
+    }
+
+    private fun count(home: Home?, filter: Filter) = isolated(home?.rows.orEmpty().count(filter.takes).toString())
+
+    private fun notes(home: Home): String {
+        val until = home.cut?.let(home::end)
+        val others = when {
+            home.cut == null -> null
+            until == null -> getString(R.string.others_cut_open)
+            else -> getString(R.string.others_cut_until, moment(until))
+        }
+        val names = home.outside.joinToString(getString(R.string.comma)) { isolated(it) }
+        val joined = if (names.isEmpty()) null else getString(R.string.device_joined, names)
+        return listOfNotNull(others, joined).joinToString("\n")
+    }
+
+    /** A person with everything they have, or a single device. */
+    private fun card(home: Home, rows: List<Row>): View {
+        val card = layoutInflater.inflate(R.layout.person, findViewById(R.id.list), false) as LinearLayout
+        if (rows.size > 1) {
+            val online = rows.filter { it.device.active }.map { link(it) }.distinct()
+            val cut = rows.count { it.cut != null }
+            val state = when {
+                cut == rows.size && rows.map { it.cut }.distinct().size == 1 -> states(home, rows.first()).first()
+                cut > 0 -> getString(R.string.person_partly_cut, "$cut", "${rows.size}")
+                rows.any { it.guest != null } -> states(home, rows.first { it.guest != null }).first()
+                rows.any { it.guarded } -> getString(R.string.device_protected)
+                else -> ""
+            }
+            val details = online.joinToString(" + ").ifEmpty { getString(R.string.device_away) }
+            val name = getString(R.string.person_line, isolated(rows.first().name), "${rows.size}")
+            card.addView(line(card, name, details, state, colour(rows)) { open(home, rows) })
+        }
+        for (row in rows) {
+            val inside = rows.size > 1
+            val name = if (inside) "•  " + isolated(row.device.name.ifEmpty { row.device.key }) else isolated(row.name)
+            val details = listOf(link(row), isolated(row.device.ip), isolated(row.device.key).takeIf { row.name != row.device.key })
+                .filterNot { it.isNullOrEmpty() || it == isolated("") }.joinToString("  ")
+            card.addView(line(card, name, details, states(home, row).joinToString(" · "), colour(listOf(row))) { open(home, listOf(row)) })
+        }
+        return card
+    }
+
+    private fun line(card: ViewGroup, name: String, details: String, state: String, colour: Int, action: () -> Unit): View =
+        layoutInflater.inflate(R.layout.device, card, false).apply {
+            findViewById<TextView>(R.id.name).run {
+                text = name
+                setTextColor(getColor(colour))
+            }
+            for ((id, words) in listOf(R.id.details to details, R.id.state to state)) findViewById<TextView>(id).run {
+                text = words
+                visibility = if (words.isEmpty()) View.GONE else View.VISIBLE
+            }
+            isEnabled = !Work.busy
+            setOnClickListener { action() }
+        }
+
+    private fun colour(rows: List<Row>) = when {
+        rows.all { it.cut != null } -> R.color.bad
+        rows.any { it.guarded } -> R.color.title
+        rows.any { it.guest != null } -> R.color.good
+        rows.none { it.device.active } -> R.color.dim
+        else -> R.color.text
+    }
+
+    private fun link(row: Row) = when {
+        row.device.wifi -> getString(R.string.via_wifi)
+        else -> isolated(row.device.port).takeIf { row.device.port.isNotEmpty() }.orEmpty()
+    }
+
+    /** What there is to say about a device, the most important first. */
+    private fun states(home: Home, row: Row) = listOfNotNull(
+        row.cut?.let { rule -> home.end(rule)?.let { getString(R.string.device_cut_until, moment(it)) } ?: getString(R.string.device_cut_open) },
+        row.guest?.let(home::end)?.let { getString(R.string.device_guest, moment(it)) },
+        getString(R.string.device_mine).takeIf { row.mine },
+        getString(R.string.device_protected).takeIf { row.guardedItself },
+        getString(R.string.device_new).takeIf { row.new },
+        row.otherRule?.let { getString(R.string.device_rule, isolated(it)) },
+        getString(R.string.device_away).takeIf { !row.device.active },
+        getString(R.string.device_made_up).takeIf { row.device.madeUpMac },
+        getString(R.string.device_wifi_out).takeIf { home.letsIn(row.device.key) == false && row.device.port.isEmpty() },
+    )
+
+    private fun openFilters() = menu(
+        getString(R.string.show_which), "",
+        Filter.entries.map { filter ->
+            val name = getString(R.string.filter_count, getString(filter.label), count(Work.home, filter))
+            Choice(name, if (filter == Filter.of(settings.devicesShown)) R.color.main else R.color.plain) {
+                settings.devicesShown = filter.name
+                draw()
+            }
+        },
+    )
+
+    // --- one person or device ---------------------------------------------------------------
+
+    /** `rows` is a whole person, or one of their devices. */
+    private fun open(home: Home, rows: List<Row>) {
+        val row = rows.first()
+        val mates = home.mates(row)
+        val whole = rows.size == mates.size
+        val title = if (whole) row.name else row.device.name.ifEmpty { row.device.key }
+        val target = Target(home, rows, title)
+        val choices = mutableListOf<Choice>()
+        if (rows.any { it.cut == null }) choices += Choice(getString(R.string.cut), R.color.stop) { cut(target) }
+        if (rows.any { it.cut != null }) choices += Choice(getString(R.string.restore), R.color.main) { restore(target) }
+        choices += if (rows.any { it.guest != null }) {
+            Choice(getString(R.string.guest_end)) { restoreNow(rows) }
+        } else {
+            Choice(getString(R.string.guest)) { guest(target) }
+        }
+        choices += Choice(getString(R.string.rename), half = true) { openRename(home, row) }
+        choices += Choice(getString(R.string.same_person), half = true) { openLink(home, row) }
+        if (!whole) choices += Choice(getString(R.string.unlink), half = true) { edit { it.rename(listOf(row.device.key), "") } }
+        val on = rows.none { it.guardedItself }
+        choices += Choice(getString(if (on) R.string.protect else R.string.unprotect), half = true) {
+            edit { it.protect(rows.map { one -> one.device.key }, on) }
+        }
+        if (home.wifi.isNotEmpty()) {
+            val inside = rows.all { home.letsIn(it.device.key) == true }
+            choices += Choice(getString(if (inside) R.string.wifi_off else R.string.wifi_on), half = true) { wifi(rows, title, !inside) }
+        }
+        if (rows.size == 1) {
+            if (row.device.ip.isNotEmpty()) choices += Choice(getString(R.string.copy_ip), half = true) { copy(row.device.ip) }
+            choices += Choice(getString(R.string.copy_mac), half = true) { copy(row.device.key) }
+        }
+        choices += Choice(getString(R.string.forget_device), half = true) { forget(home, rows, title) }
+        choices += Choice(getString(R.string.close), half = true)
+        menu(isolated(title), about(home, rows), choices)
+    }
+
+    private class Target(val home: Home, val rows: List<Row>, val title: String)
+
+    private fun about(home: Home, rows: List<Row>): String {
+        if (rows.size > 1) return getString(R.string.person_note, "${rows.size}")
+        val row = rows.first()
+        val device = row.device
+        return listOfNotNull(
+            listOf(isolated(device.ip), isolated(device.key)).filter { it != isolated("") }.joinToString("\n"),
+            states(home, row).joinToString(" · ").ifEmpty { null },
+            getString(R.string.device_wired, isolated(device.port)).takeIf { device.wired },
+            getString(R.string.device_unseen).takeIf { device.source.isEmpty() && device.port.isEmpty() },
+            getString(R.string.device_mates, "${row.mates.size}").takeIf { row.mates.size > 1 },
+            row.looksLike?.let { getString(R.string.device_looks_like, isolated(it)) },
+            getString(R.string.device_cut_note).takeIf { row.cut != null },
+            getString(R.string.device_guest_note).takeIf { row.guest != null },
+            getString(R.string.device_made_up_note).takeIf { device.madeUpMac },
+            when (home.letsIn(device.key)) {
+                true -> getString(R.string.device_wifi_in)
+                false -> getString(R.string.device_wifi_out_note)
+                null -> null
+            },
+        ).joinToString("\n\n")
+    }
+
+    /** Everything that a person has, or one link: always asked when there is more than one. */
+    private fun which(target: Target, title: Int, among: List<Row>, go: (List<Row>, String) -> Unit) {
+        val single = target.rows.singleOrNull()
+        if (among.size < 2) return go(among.ifEmpty { target.rows }, target.title)
+        val name = among.first().name
+        val all = getString(R.string.which_all, "${among.size}")
+        val choices = mutableListOf(Choice(all, R.color.main) { go(among, getString(R.string.person_all, isolated(name), "${among.size}")) })
+        for (row in if (single != null && single in among) listOf(single) else among) {
+            val link = link(row).ifEmpty { getString(R.string.device_away) } + "  " + isolated(row.device.name.ifEmpty { row.device.key })
+            choices += Choice(getString(R.string.which_one, link)) { go(listOf(row), getString(R.string.person_one, isolated(name), link)) }
+        }
+        choices += Choice(getString(R.string.cancel))
+        menu(getString(title), getString(R.string.which_note), choices)
+    }
+
+    private fun keys(rows: List<Row>) = rows.map { it.device.key }
+
+    private fun cut(target: Target) = which(target, R.string.which_cut, target.home.mates(target.rows.first())) { rows, name ->
+        val go = {
+            howLong(R.string.how_long, open = true) { length ->
+                val question = when (length) {
+                    null -> getString(R.string.ask_cut_open, isolated(name))
+                    else -> getString(R.string.ask_cut_until, isolated(name), ending(length))
+                }
+                ask(getString(R.string.cut), question, getString(R.string.yes_cut), R.color.stop) {
+                    Work.devices(this, Text.DONE_CUT, name) { cut(keys(rows), length, sure = true) }
+                }
+            }
+        }
+        if (rows.none { it.guarded }) return@which go()
+        // Two more questions, so that nobody cuts their own phone by mistake.
+        val sure = getString(R.string.go_on)
+        ask(getString(R.string.cut), getString(R.string.ask_cut_guarded, isolated(name)), sure, R.color.stop) {
+            ask(getString(R.string.cut), getString(R.string.ask_cut_guarded_again, isolated(name)), sure, R.color.stop) { go() }
+        }
+    }
+
+    private fun restore(target: Target) =
+        which(target, R.string.which_restore, target.home.mates(target.rows.first()).filter { it.cut != null }) { rows, _ -> restoreNow(rows) }
+
+    private fun restoreNow(rows: List<Row>) = Work.devices(this, Text.DONE_RESTORED, rows.first().name) { restore(keys(rows)) }
+
+    private fun guest(target: Target) {
+        // A guest who comes back through the other access point would not be one.
+        val rows = target.home.mates(target.rows.first())
+        val name = rows.first().name
+        if (rows.any { it.guarded }) return Work.tell(Message(Text.GUEST_GUARDED, name), Tone.WARN)
+        howLong(R.string.how_long_guest, open = false) { length ->
+            val question = getString(R.string.ask_guest, isolated(name), ending(length!!))
+            ask(getString(R.string.guest), question, getString(R.string.yes_guest), R.color.main) {
+                Work.devices(this, Text.DONE_GUEST, name) { welcome(keys(rows), length) }
+            }
+        }
+    }
+
+    // --- everyone else -----------------------------------------------------------------------
+
+    private fun cutOthers() {
+        val home = Work.home ?: return
+        if (home.rows.none { it.mine }) return Work.tell(Message(Text.OWN_DEVICE_UNKNOWN), Tone.BAD)
+        val others = home.others
+        if (others.isEmpty()) return Work.tell(Message(Text.NOBODY_TO_CUT), Tone.WARN)
+        howLong(R.string.how_long, open = true) { length ->
+            val away = isolated("${others.count { !it.device.active }}")
+            val end = if (length == null) getString(R.string.until_restored) else getString(R.string.until, ending(length))
+            val safe = home.rows.filter { it.guarded }.map { it.name }.distinct().joinToString("\n") { "• " + isolated(it) }
+            val guests = others.count { it.guest != null }
+            val question = listOfNotNull(
+                getString(R.string.ask_cut_others, isolated("${others.size}"), away, end),
+                getString(R.string.ask_cut_others_safe, safe),
+                getString(R.string.ask_cut_guests, isolated("$guests")).takeIf { guests > 0 },
+            ).joinToString("\n\n")
+            ask(getString(R.string.cut_others), question, getString(R.string.yes_cut), R.color.stop) {
+                Work.devices(this, Text.DONE_CUT_OTHERS) { cutOthers(length) }
+            }
+        }
+    }
+
+    // --- how long ----------------------------------------------------------------------------
+
+    private fun ending(length: Duration) = moment(endOf(LocalDateTime.now(), length))
+
+    /** Null stands for "until I restore it", which is offered only if `open`. */
+    private fun howLong(title: Int, open: Boolean, go: (Duration?) -> Unit) {
+        val choices = PRESETS.map { (label, length) -> Choice(getString(label), half = true) { go(length) } }.toMutableList()
+        choices += Choice(getString(R.string.length_other), half = true) { otherLength(title, go) }
+        if (open) choices += Choice(getString(R.string.until_i_restore)) { go(null) }
+        choices += Choice(getString(R.string.cancel))
+        menu(getString(title), "", choices)
+    }
+
+    private fun otherLength(title: Int, go: (Duration?) -> Unit) {
+        lateinit var form: View
+        fun choice(label: Int, unit: Duration) = Choice(getString(label), stays = true) {
+            val field = form.findViewById<EditText>(R.id.second)
+            val number = field.text.toString().toLongOrNull() ?: 0
+            // The product is only worked out for a number that cannot overflow it.
+            if (number !in 1..10_000 || unit.multipliedBy(number) > MAX_CUT) {
+                field.error = words(Message(Text.CUT_LENGTH, MAX_CUT.toDays()))
+            } else {
+                dialog?.dismiss()
+                go(unit.multipliedBy(number))
+            }
+        }
+        form = menu(
+            getString(title), getString(R.string.length_note),
+            listOf(
+                choice(R.string.minutes, Duration.ofMinutes(1)), choice(R.string.hours, Duration.ofHours(1)),
+                choice(R.string.days, Duration.ofDays(1)), Choice(getString(R.string.cancel)),
+            ),
+        )
+        form.field(R.id.second_label, R.id.second, R.string.length_number).inputType = android.text.InputType.TYPE_CLASS_NUMBER
+    }
+
+    private fun View.field(label: Int, field: Int, words: Int): EditText {
+        findViewById<TextView>(label).run {
+            setText(words)
+            visibility = View.VISIBLE
+        }
+        return findViewById<EditText>(field).apply { visibility = View.VISIBLE }
+    }
+
+    // --- names, persons and the list itself ------------------------------------------------------
+
+    /** Changes only what this phone remembers. */
+    private fun edit(change: (Book) -> Book) {
+        try {
+            books.edit(change)
+            Work.home = Work.home?.with(books.load())
+        } catch (e: AppError) {
+            Work.tell(e.problem, Tone.BAD)
+        }
+        draw()
+    }
+
+    private fun openRename(home: Home, row: Row) {
+        lateinit var form: View
+        val save = Choice(getString(R.string.save), R.color.main, half = true) {
+            val name = form.findViewById<EditText>(R.id.first).text.toString()
+            edit { it.rename(home.row(row.device.key)?.mates ?: listOf(row.device.key), name) }
+        }
+        form = menu(getString(R.string.rename), getString(R.string.rename_note), listOf(save, Choice(getString(R.string.cancel), half = true)))
+        form.field(R.id.first_label, R.id.first, R.string.device_name).run {
+            setText(if (row.named) row.name else "")
+            hint = row.device.name
+            setSelection(length())
+        }
+    }
+
+    /** Another device of the same person, from the list or by its address. */
+    private fun openLink(home: Home, row: Row) {
+        val key = row.device.key
+        val others = home.people.filter { it.first().device.key !in row.mates }.sortedBy { it.first().name != row.looksLike }
+        val choices = others.map { rows ->
+            Choice(isolated(rows.first().name)) { edit { home.link(it, key, rows.first().device.key) } }
+        }
+        val typed = Choice(getString(R.string.link_typed)) {
+            openAddress(R.string.same_person, R.string.device_link_note) { other -> edit { home.link(it, key, other) } }
+        }
+        menu(getString(R.string.same_person), getString(R.string.device_link_note), listOf(typed) + choices + Choice(getString(R.string.cancel)))
+    }
+
+    private fun openAddress(title: Int, note: Int, go: (String) -> Unit) {
+        lateinit var form: View
+        val save = Choice(getString(R.string.save), R.color.main, half = true, stays = true) {
+            address(form)?.let {
+                dialog?.dismiss()
+                go(it)
+            }
+        }
+        form = menu(getString(title), getString(note), listOf(save, Choice(getString(R.string.cancel), half = true)))
+        form.field(R.id.second_label, R.id.second, R.string.add_address)
+    }
+
+    /** The device whose address was typed, or null after saying what is wrong with it. */
+    private fun address(form: View): String? {
+        val field = form.findViewById<EditText>(R.id.second)
+        return try {
+            Work.home!!.find(field.text.toString()).takeIf(::oneDevice)
+        } catch (e: AppError) {
+            field.error = words(e.problem)
+            null
+        }
+    }
+
+    private fun openAdd() {
+        val home = Work.home ?: return
+        lateinit var form: View
+        val save = Choice(getString(R.string.save), R.color.main, half = true, stays = true) {
+            val field = form.findViewById<EditText>(R.id.first)
+            val name = field.text.toString()
+            if (name.isBlank()) {
+                field.error = words(Message(Text.NAME_MISSING))
+            } else {
+                address(form)?.let { key ->
+                    dialog?.dismiss()
+                    edit { it.rename(listOf(key), name) }
+                    if (form.findViewById<CheckBox>(R.id.check_wifi).isChecked) {
+                        Work.devices(this, Text.DONE_WIFI_ON, name) { allow(listOf(key), true) }
+                    }
+                }
+            }
+        }
+        form = menu(getString(R.string.add_device), getString(R.string.add_note), listOf(save, Choice(getString(R.string.cancel), half = true)))
+        form.field(R.id.first_label, R.id.first, R.string.device_name)
+        form.field(R.id.second_label, R.id.second, R.string.add_address)
+        if (home.wifi.isNotEmpty()) form.findViewById<View>(R.id.check_wifi).visibility = View.VISIBLE
+    }
+
+    private fun forget(home: Home, rows: List<Row>, title: String) {
+        if (rows.any { it.device.active || it.cut != null || it.guest != null || it.guarded }) {
+            return Work.tell(Message(Text.FORGET_NOT_NOW, title), Tone.WARN)
+        }
+        val name = getString(R.string.forget_device)
+        ask(name, getString(R.string.ask_forget_device, isolated(title)), name, R.color.stop) {
+            edit { it.forget(keys(rows)) }
+            if (rows.any { home.letsIn(it.device.key) == true }) wifi(rows, title, false)
+        }
+    }
+
+    private fun wifi(rows: List<Row>, title: String, on: Boolean) {
+        val name = getString(if (on) R.string.wifi_on else R.string.wifi_off)
+        val question = getString(if (on) R.string.ask_wifi_on else R.string.ask_wifi_off, isolated(title))
+        ask(name, question, name, if (on) R.color.main else R.color.stop) {
+            Work.devices(this, if (on) Text.DONE_WIFI_ON else Text.DONE_WIFI_OFF, title) { allow(keys(rows), on) }
+        }
+    }
+
+    /** Which devices the list shows. One that is cut stays visible, so that nobody forgets it. */
+    private enum class Filter(val label: Int, val takes: (Row) -> Boolean) {
+        ONLINE(R.string.filter_online, { it.device.active || it.cut != null || it.mine }),
+        ALL(R.string.filter_all, { true }),
+        CUT(R.string.filter_cut, { it.cut != null }),
+        UNNAMED(R.string.filter_unnamed, { !it.named && !it.mine });
+
+        companion object {
+            fun of(name: String?) = entries.firstOrNull { it.name == name } ?: ONLINE
+        }
+    }
+
+    private companion object {
+        val PRESETS = listOf(
+            R.string.length_5m to Duration.ofMinutes(5), R.string.length_30m to Duration.ofMinutes(30),
+            R.string.length_1h to Duration.ofHours(1), R.string.length_2h to Duration.ofHours(2),
+            R.string.length_6h to Duration.ofHours(6), R.string.length_12h to Duration.ofHours(12),
+            R.string.length_1d to Duration.ofDays(1),
+        )
+    }
+}

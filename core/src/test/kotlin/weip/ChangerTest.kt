@@ -15,6 +15,7 @@ class ChangerTest {
     private val said = mutableListOf<Text>()
     private val kept = mutableListOf<Outcome>()
     private val waited = mutableListOf<Int>()
+    private val asked = mutableListOf<String>()
     private var onWait: (Int) -> Unit = {}
     private val logins = FakeLogins(Login(router.host, FakeRouter.USER, FakeRouter.PASSWORD, null))
     private val pace = FakePace()
@@ -22,7 +23,7 @@ class ChangerTest {
 
     private val changer = Changer(
         logins = logins,
-        net = { it.openConnection() as HttpURLConnection },
+        net = { asked += it.host; it.openConnection() as HttpURLConnection },
         lookup = { seen() },
         pace = pace,
         emit = { said += it.text },
@@ -91,6 +92,7 @@ class ChangerTest {
     @Test fun `a different certificate gets nothing at all`() {
         logins.saved = Login(router.host, FakeRouter.USER, FakeRouter.PASSWORD, "0".repeat(64))
         assertEquals(Text.CERTIFICATE_CHANGED, problem { changer.status() })
+        assertEquals("not only: no router here", Text.CERTIFICATE_CHANGED, problem { changer.health() })
         assertTrue(router.calls.isEmpty())
     }
 
@@ -271,6 +273,7 @@ class ChangerTest {
         assertEquals(router.host, changer.elsewhere(nobody, router.host))
         assertNull("it answers where it should", changer.elsewhere(router.host, nobody))
         for (gateway in listOf(null, nobody, "5.6.7.8", "127.0.0.1:8")) assertNull(gateway, changer.elsewhere(nobody, gateway))
+        assertFalse("never outside the home", "5.6.7.8" in asked)
         router.foreign = true
         assertNull("not a router that the app knows", changer.elsewhere(nobody, router.host))
         assertEquals(0, router.count(FakeRouter.LOGIN))

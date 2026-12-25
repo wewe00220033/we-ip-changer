@@ -223,7 +223,7 @@
     <string name="ask_cut_guarded_again">Once more before choosing the length: %1$s will have no internet. Go on?</string>
     <string name="ask_guest">Give %1$s internet until %2$s and stop it after that? The router stops it by itself, even when this phone is off. Open Devices in the app within a week, so that it can make the cut permanent.</string>
     <string name="ask_cut_others">Cut the internet of %1$s devices (%2$s of them not online now) %3$s?</string>
-    <string name="ask_cut_others_safe">Only these keep their internet:\n%1$s\nIf one of yours is missing, cancel and protect it first. What you protected on the computer is not known here.</string>
+    <string name="ask_cut_others_safe">Only these keep their internet:\n%1$s\nIf one of yours is missing, cancel and protect it first. What you protected on the computer is here only after you move it from its page, Control from a phone.</string>
     <string name="ask_cut_all">Cut the internet of the whole home, this phone included: %1$s devices (%2$s of them not online now), %3$s?</string>
     <string name="ask_cut_all_until">The Wi-Fi stays connected. The router ends the cut by itself, even when this phone is off. To end it earlier, use the same button while you are on your home Wi-Fi. Open Devices in the app within a week, so that it can delete the rule.</string>
     <string name="ask_cut_all_open">The Wi-Fi stays connected, but the internet will not come back by itself. To restore it, use the same button while you are on your home Wi-Fi.</string>
@@ -325,5 +325,14 @@
     <string name="devices_new">Devices (new: %1$s)</string>
     <string name="strangers">New since last time: %1$s. Nothing was cut. If you do not know one of them, you can cut its internet or change the Wi-Fi password.</string>
     <string name="perhaps_known">%1$s may be %2$s with a new address. If so, link them with Same person.</string>
+    <string name="handover">Names from the computer</string>
+    <string name="handover_named">Names to add: %1$s</string>
+    <string name="handover_renamed">Names to change: %1$s</string>
+    <string name="handover_one">%1$s becomes %2$s</string>
+    <string name="handover_guarded">Devices to protect from cuts: %1$s</string>
+    <string name="handover_note">All other names and protection on this phone stay. This is only the app’s own list, and nothing changes on the router. If you did not send this from the computer’s page, cancel.</string>
+    <string name="handover_same">Every name and protected device of the computer is already here.</string>
+    <string name="handover_done">The names and protection are here now. See Devices.</string>
+    <string name="handover_damaged">The list from the computer cannot be read, so nothing was saved. Update the program and the app, and try again.</string>
     <string name="know_them">I know them</string>
 </resources>

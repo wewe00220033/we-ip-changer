@@ -32,6 +32,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- The names of the devices, from the page that the computer has for phones. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="weip" android:host="names" />
+            </intent-filter>
         </activity>
 
         <activity android:name=".DevicesActivity" android:exported="false" android:launchMode="singleTop" />

@@ -17,13 +17,18 @@ import android.widget.TextView
 import java.time.LocalDate
 import weip.AppError
 import weip.Event
+import weip.Handover
 import weip.ROUTERS
 import weip.Report
 import weip.Updates
+import weip.edit
 import weip.since
+import weip.take
 import weip.toCsv
 
 class MainActivity : Screen() {
+    private var given: Uri? = null // names from the computer that the user has not seen yet
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         setTitle(R.string.app_name)
@@ -40,6 +45,13 @@ class MainActivity : Screen() {
         onClick(R.id.reboot) { askReboot() }
         onClick(R.id.copy_lines) { copyLines() }
         onClick(R.id.report) { openReport() }
+        // Not again when the phone was only turned, or when the app is opened from the list of recent ones.
+        if (state == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) given = intent.data
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        given = intent.data
     }
 
     override fun onStart() {
@@ -50,6 +62,10 @@ class MainActivity : Screen() {
 
     override fun onResume() {
         super.onResume()
+        given?.let {
+            given = null
+            return openHandover(it)
+        }
         if (ChangeTile.take() && Vault(this).linked && !Work.busy) askChange()
     }
 
@@ -190,6 +206,41 @@ class MainActivity : Screen() {
     /** Copied text often brings spaces, line breaks or invisible signs that no password has. */
     private fun cleaned(text: String) = text
         .filterNot { it.category == CharCategory.FORMAT || it.category == CharCategory.CONTROL }.trim()
+
+    /** The names and protected devices from the computer, kept only after a yes. */
+    private fun openHandover(link: Uri) {
+        val books = Shelf(this)
+        val (gift, news) = try {
+            Handover.of(if (link.isHierarchical) link.getQueryParameter("book") else null).let { it to it.news(books.load()) }
+        } catch (e: AppError) {
+            return tell(R.string.handover, words(e.problem))
+        }
+        if (news.isEmpty) return tell(R.string.handover, getString(R.string.handover_same))
+        fun listed(words: Int, names: List<String>) =
+            if (names.isEmpty()) null else getString(words, names.joinToString(getString(R.string.comma)))
+        val note = listOfNotNull(
+            listed(R.string.handover_named, news.named.map(::isolated)),
+            listed(R.string.handover_renamed, news.renamed.map { (old, new) -> getString(R.string.handover_one, isolated(old), isolated(new)) }),
+            listed(R.string.handover_guarded, news.guarded.map(::isolated)),
+            getString(R.string.handover_note),
+        ).joinToString("\n\n")
+        val save = Choice(getString(R.string.save), R.color.main, half = true) {
+            val done = try {
+                books.edit { it.take(gift) }
+                Work.home = Work.home?.with(books.load())
+                getString(R.string.handover_done)
+            } catch (e: AppError) {
+                words(e.problem)
+            }
+            draw()
+            tell(R.string.handover, done)
+        }
+        menu(getString(R.string.handover), note, listOf(save, Choice(getString(R.string.cancel), half = true)))
+    }
+
+    private fun tell(title: Int, words: String) {
+        menu(getString(title), words, listOf(Choice(getString(R.string.close))))
+    }
 
     /** A report for GitHub that the user reads, completes and sends themselves. */
     private fun openReport() {

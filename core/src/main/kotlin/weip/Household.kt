@@ -5,6 +5,9 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.time.LocalDateTime
 
+/** One line without signs that nobody sees, so that the same name is the same person. */
+internal fun tidyName(name: String) = unmarked(name).trim().split(Regex("\\s+")).joinToString(" ")
+
 /** What this phone remembers about the devices at home: the user's own choices. */
 data class Book(
     val names: Map<String, String> = emptyMap(), // address: the user's own name for it
@@ -15,7 +18,7 @@ data class Book(
 ) {
     /** An empty name brings back the one from the router. */
     fun rename(keys: Collection<String>, name: String): Book {
-        val clean = unmarked(name).trim().split(Regex("\\s+")).joinToString(" ")
+        val clean = tidyName(name)
         val left = copy(fresh = fresh - keys.toSet())
         if (clean.isEmpty()) return left.copy(names = names - keys.toSet())
         return left.copy(names = names + keys.associateWith { clean }, hidden = hidden - keys.toSet())
@@ -40,7 +43,8 @@ data class Book(
         val still = hidden - online
         val new = keys.filter { it !in known && it !in still }
         val waiting = if (known.isEmpty()) emptySet() else fresh + new
-        return copy(known = known - (fresh - keys) + new, hidden = still, fresh = waiting.filter { it in keys && it !in own && it !in names }.toSet())
+        val strange = waiting.filter { it in keys && it !in own && it !in names && it !in guarded }
+        return copy(known = known - (fresh - keys) + new, hidden = still, fresh = strange.toSet())
     }
 
     fun toText() = toJson(mapOf("names" to names, "protected" to guarded, "known" to known, "hidden" to hidden, "fresh" to fresh))
@@ -103,7 +107,8 @@ interface Books {
     fun noteWifiOpen(open: WifiOpen)
 }
 
-fun Books.edit(change: (Book) -> Book) {
+/** One change at a time: the screen and a job may both have one. */
+fun Books.edit(change: (Book) -> Book) = synchronized(Books::class.java) {
     val old = load()
     val new = change(old)
     if (new != old) save(new)

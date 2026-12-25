@@ -119,6 +119,7 @@ private fun id(text: Text) = when (text) {
     Text.RESULT_CGNAT -> R.string.result_cgnat
     Text.RESULT_UNCONFIRMED -> R.string.result_unconfirmed
     Text.BOOK_DAMAGED -> R.string.book_damaged
+    Text.HANDOVER_DAMAGED -> R.string.handover_damaged
     Text.DEVICES_COUNT -> R.string.devices_count
     Text.DEVICE_GONE -> R.string.device_gone
     Text.DEVICE_GUARDED -> R.string.device_guarded

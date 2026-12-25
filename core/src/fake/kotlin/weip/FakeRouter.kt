@@ -328,6 +328,11 @@ class FakeRouter : AutoCloseable {
         const val KID = "02:00:5E:00:53:05" // made up by the phone
         const val KID_CABLE = "00:00:5E:00:53:08"
         const val STRANGER = "00:00:5E:00:53:77"
+
+        /** A link that the page of the Windows program made in a browser, with example names. */
+        const val HANDOVER = "eyJ2IjoxLCJuYW1lcyI6eyIwMDowMDo1RTowMDo1MzowMiI6Itij2K3ZhdivIiwiMDA6MDA6NUU6MDA6NTM6MDMiOiLYo9it2YXYryIsIjAwOjAwOjVFOjAwOjUzOjA0Ijoi2KfZhNiq2YTZitmB2LLZitmI2YYgLyBUVisg8J-TuiJ9LCJwcm90ZWN0ZWQiOlsiMDA6MDA6NUU6MDA6NTM6MDIiLCIwMDowMDo1RTowMDo1MzowMSJdfQ"
+        const val HANDOVER_LINK = "intent://names?book=$HANDOVER#Intent;scheme=weip;package=io.github.wewe00220033.weip;" +
+            "S.browser_fallback_url=https%3A%2F%2Fgithub.com%2Fwewe00220033%2Fwe-ip-changer%2Ftree%2Fandroid%23readme;end"
         const val WAN_ID = "InternetGatewayDevice.WANDevice.2.WANConnectionDevice.1.WANPPPConnection.1."
 
         private fun secureServer(): SSLServerSocket {

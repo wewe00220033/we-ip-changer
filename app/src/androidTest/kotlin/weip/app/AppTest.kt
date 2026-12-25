@@ -645,6 +645,67 @@ class AppTest {
         assertTrue("nothing is done about it", router.rules.isEmpty())
     }
 
+    /** Opens a link the way browsers do: any app that says it can may answer. */
+    private fun follow(link: String): MainActivity {
+        val screen = tests.addMonitor(MainActivity::class.java.name, null, false)
+        val intent = Intent.parseUri(link, Intent.URI_INTENT_SCHEME).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        assertNull(intent.component)
+        assertEquals(context.packageName, context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName)
+        context.startActivity(intent)
+        return (tests.waitForMonitorWithTimeout(screen, 20_000) as MainActivity).also { tests.waitForIdleSync() }
+    }
+
+    private fun MainActivity.asked() = onScreen { dialog!!.findViewById<TextView>(R.id.note).text.toString() }
+
+    @Test fun namesComeFromTheComputerAfterAYes() {
+        val shelf = Shelf(context)
+        Settings(context).language = "ar"
+        onScreen { shelf.save(Book(mapOf(FakeRouter.PHONE to "Phone", FakeRouter.STRANGER to "Aunt"), setOf(FakeRouter.STRANGER))) }
+        val before = shelf.load()
+        val app = follow(FakeRouter.HANDOVER_LINK)
+        for (words in listOf("أحمد", "التليفزيون", "Phone", FakeRouter.PC, app.getString(R.string.handover_note))) assertTrue(words, words in app.asked())
+        picture("ar-17-handover")
+        app.choose(R.string.cancel)
+        assertEquals("only after a yes", before, shelf.load())
+        onScreen { app.finish() }
+
+        val again = follow(FakeRouter.HANDOVER_LINK)
+        again.choose(R.string.save)
+        assertEquals(again.getString(R.string.handover_done), again.asked())
+        val book = shelf.load()
+        assertEquals(setOf(FakeRouter.STRANGER, FakeRouter.PC, FakeRouter.PHONE), book.guarded)
+        assertEquals("Aunt", book.names[FakeRouter.STRANGER])
+        assertEquals("أحمد", book.names[FakeRouter.PHONE])
+        again.choose(R.string.close)
+        // The app is open now, so the same link comes in another way.
+        onScreen { again.startActivity(Intent.parseUri(FakeRouter.HANDOVER_LINK, Intent.URI_INTENT_SCHEME)) }
+        waitFor { onScreen { again.dialog?.isShowing == true } }
+        assertEquals(again.getString(R.string.handover_same), again.asked())
+        again.choose(R.string.close)
+        val turned = tests.addMonitor(MainActivity::class.java.name, null, false)
+        onScreen { again.recreate() }
+        val last = tests.waitForMonitorWithTimeout(turned, 20_000) as MainActivity
+        assertTrue("asked once, not again after the phone is turned", onScreen { last.dialog == null })
+        onScreen { last.finish() }
+        assertEquals(book, shelf.load())
+        assertEquals("the router is not asked for this", 0, router.count(FakeRouter.LOGIN))
+    }
+
+    @Test fun aBrokenLinkChangesNothing() {
+        Settings(context).language = "en"
+        for (link in listOf("intent://names", "intent://names?book=x", "intent://names?book=")) {
+            val app = follow("$link#Intent;scheme=weip;package=${context.packageName};end")
+            assertEquals(app.getString(R.string.handover_damaged), app.asked())
+            onScreen { app.finish() }
+        }
+        // Another app can send anything to a screen that browsers may open.
+        val odd = Intent(context, MainActivity::class.java).setData(Uri.parse("mailto:x")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val app = tests.startActivitySync(odd) as MainActivity
+        assertEquals(app.getString(R.string.handover_damaged), app.asked())
+        onScreen { app.finish() }
+        assertEquals(Book(), Shelf(context).load())
+    }
+
     // --- the devices at home -------------------------------------------------------------
 
     /** The list of devices, opened from the main screen. */

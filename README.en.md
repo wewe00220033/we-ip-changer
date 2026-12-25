@@ -52,7 +52,7 @@ Tap **Devices**, and then any device:
 - **Cut internet** for one minute to six days, or until you restore it. The Wi-Fi stays connected, and the router ends the cut on time by itself, even while the phone is off. Open Devices within a week, so that the app can delete the rule from the router.
 - **Same person:** when somebody has several devices, or joins sometimes on the router's Wi-Fi and sometimes through a second access point, link them on one card. A cut then asks: everything, or only one link?
 - **Guest for a while:** online for as long as you choose, and then the router stops it by itself.
-- **Cut everyone else** first shows the names of those who stay online. **Names and protection are kept on each device separately**, so protect your computer from the phone too.
+- **Cut everyone else** first shows the names of those who stay online. **Names and protection are kept on each device separately.** To take them from the computer, open the Windows program's page, **Control from a phone**, in the phone's browser and tap **Move names and protection to the app**. Or protect your computer here by hand.
 - **Cut everyone and me** is the same with this phone included. The router ends it on time, and the same button ends it earlier while you are on your home Wi-Fi. It does not touch the line itself.
 - **Protection:** this phone and protected devices need two more confirmations.
 - **Add a device** by its MAC address without the router's page, and remove it from the list. **No name** shows the devices that you have not recognised yet.

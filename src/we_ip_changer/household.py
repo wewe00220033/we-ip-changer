@@ -89,36 +89,29 @@ def meet(keys, online=()):
 
 
 @dataclass(frozen=True)
-class Line:
-    """The internet of the whole home was cut on purpose. Times are seconds since 1970."""
-
-    since: float
-    until: float | None
-
-
-@dataclass(frozen=True)
 class Cuts:
+    """Times are seconds since 1970."""
+
     due: float | None = None  # when the first ended rule can be deleted
-    line: Line | None = None
+    own_since: float | None = None  # this computer's internet was cut on purpose
 
 
 def cuts():
     """Unlike the names this can be found out again, so damage only means "nothing known"."""
     try:
         saved = json.loads(_cuts_file().read_text(encoding="utf-8"))
-        line = saved["line"]
-        return Cuts(saved["due"], Line(line["since"], line["until"]) if line else None)
-    except (OSError, ValueError, KeyError, TypeError):
+        return Cuts(saved["due"], saved.get("own_since"))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return Cuts()
 
 
 def note_due(moment):
     now = cuts()
     if moment != now.due:
-        _write(_cuts_file(), asdict(Cuts(moment, now.line)))
+        _write(_cuts_file(), asdict(Cuts(moment, now.own_since)))
 
 
-def note_line(line):
+def note_own(since):
     now = cuts()
-    if line != now.line:
-        _write(_cuts_file(), asdict(Cuts(now.due, line)))
+    if since != now.own_since:
+        _write(_cuts_file(), asdict(Cuts(now.due, since)))

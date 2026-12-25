@@ -7,7 +7,7 @@ import pytest
 from fake_router import GUEST, MADE_UP, PC, PC_IP, PHONE, TV, host
 from test_gui import colors_of, one_line, press, walk, window  # noqa: F401
 
-from we_ip_changer import autostart, config, gui, gui_devices, household, i18n, network, watcher
+from we_ip_changer import config, gui, gui_devices, household, i18n, network, watcher
 from we_ip_changer.control import Control
 from we_ip_changer.service import Service
 
@@ -104,9 +104,11 @@ def test_everyone_else(devices, fake):
     assert fake.rules == []
 
 
-def test_the_whole_line_and_back_after_reopening(devices, fake, window):  # noqa: F811
+def test_everyone_and_back_after_reopening(devices, fake, window):  # noqa: F811
     devices.click("ui_cut_line")
-    assert devices.asked == [("ask_cut_line_until", "stop")] and fake.stay_down
+    assert devices.asked == [("ask_cut_line_until", "stop")]
+    assert fake.offline() == {PC, PHONE, TV, MADE_UP}
+    assert devices.buttons["ui_cut_others"]["text"] == gui.directed(i18n.text("ui_cut_others"))
     devices.box.destroy()
     window._show_idle()
     assert window.buttons["ui_devices"]["bg"] == GREEN, "the way back is the coloured button"
@@ -114,15 +116,7 @@ def test_the_whole_line_and_back_after_reopening(devices, fake, window):  # noqa
     window.settle()
     again.buttons["ui_cut_line"].invoke()
     window.settle()
-    assert not fake.stay_down and household.cuts().line is None
-
-
-def test_a_timed_line_cut_starts_the_watcher(devices, monkeypatch):
-    started = []
-    monkeypatch.setattr(watcher, "is_running", lambda: False)
-    monkeypatch.setattr(autostart, "start_now", lambda: started.append(True))
-    devices.click("ui_cut_line")
-    assert started == [True]
+    assert fake.rules == [] and household.cuts().own_since is None
 
 
 def test_the_window_ends_what_came_due_while_the_computer_was_off(fake, linked, window, pace, monkeypatch):  # noqa: F811

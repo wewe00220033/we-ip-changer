@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1
+
+Tried on a real HG630 V2: cutting everyone else, and a guest, both ended by the router itself.
+
+- Fixed: **Cut everyone and me** did not last. It disconnected the line, and a router that is set to "always online" dialled again within a minute while the program still showed a cut. It is now a time rule for every device that the router knows, this computer included. The router ends it on time by itself, even while the computer is off.
+- Fixed: the watcher could take a cut of this computer alone for a broken line and reconnect it.
+- `devices --json` has `all_cut` in place of `line`.
+
 ## 0.7.0
 
 Cutting a device behind a second access point on a `LAN` port has now worked on a real HG630 V2. What is new here was tested against a fake router only.

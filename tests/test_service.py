@@ -1,5 +1,5 @@
 import pytest
-from fake_router import PASSWORD, USER
+from fake_router import PASSWORD, USER, real_wans
 
 from we_ip_changer import config, credentials, history, publicip, vault
 from we_ip_changer.errors import AppError, Cancelled
@@ -33,6 +33,11 @@ def test_success(fake, service):
     assert (outcome.changed, outcome.after, outcome.attempts) == (True, NEW, 1)
     assert fake.count(*RESET) == 1
     assert history.read()[-1]["event"] == history.CHANGED
+
+
+def test_the_right_line_among_those_of_a_real_router(fake, service):
+    fake.extra_wans, fake.next_ips = real_wans(), [NEW]
+    assert service.change().changed and fake.count(*RESET) == 1
 
 
 def test_repeats_until_it_changes(fake, service):

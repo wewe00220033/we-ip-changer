@@ -87,7 +87,6 @@ class FakeRouter:
         self.link = "Up"
         self.triggers = []
         self.refuse_connects = 0
-        self.redials_by_itself = False
         self.hosts = [
             host(PC, "desktop", PC_IP), host(PHONE, "phone", "192.168.1.8"),
             host(TV, "tv", "192.168.1.9", source="Static"), host(MADE_UP, "", "192.168.1.10", active=False),
@@ -282,7 +281,7 @@ class _Handler(BaseHTTPRequestHandler):
                 r.refuse_connects -= 1
                 return self.send_json({"errcode": 1234, **fresh})
             r.triggers.append(body["data"]["Trigger"])
-            r.stay_down = not connect and not r.redials_by_itself
+            r.stay_down = not connect
             r.down_polls = 0 if connect else 2
             if connect and r.next_ips:
                 r.ip = r.next_ips.pop(0)

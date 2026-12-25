@@ -4,9 +4,9 @@ import json
 from datetime import datetime, timedelta
 
 import pytest
-from fake_router import GUEST, MADE_UP, PC, PC_IP, PHONE, TV, WAN_ID, host, real_wans
+from fake_router import GUEST, MADE_UP, PC, PC_IP, PHONE, TV, WAN_ID, host
 
-from we_ip_changer import cli, config, credentials, history, household, i18n, network, watcher
+from we_ip_changer import cli, config, credentials, household, i18n, network, watcher
 from we_ip_changer.control import Control, shape
 from we_ip_changer.devices import NEVER, cut_rule, end_of, mac_key, week_until
 from we_ip_changer.errors import AppError, NoReply
@@ -172,7 +172,7 @@ def test_a_wrong_clock_deletes_nothing(control, fake, pace):
 @pytest.mark.parametrize("length", [timedelta(seconds=30), timedelta(days=7), -HOUR])
 def test_lengths_that_a_rule_cannot_hold(control, fake, length):
     assert problem(lambda: control.cut([PHONE], length)) == "cut_length"
-    assert problem(lambda: control.cut_line(length)) == "cut_length"
+    assert problem(lambda: control.cut_all(length)) == "cut_length"
     assert fake.rules == [] and fake.triggers == []
 
 
@@ -323,14 +323,6 @@ def test_protecting_one_row_guards_the_other(control, fake):
     assert problem(lambda: control.cut([PHONE], HOUR)) == "device_guarded"
     control.cut_others(HOUR)
     assert fake.offline() == {TV}
-
-
-def test_the_right_line_among_those_of_a_real_router(control, fake):
-    fake.extra_wans = real_wans()
-    control.cut_line(None)
-    assert fake.stay_down
-    control.restore_line()
-    assert not fake.stay_down
 
 
 # --- persons and the list ------------------------------------------------------------------
@@ -588,56 +580,74 @@ def test_a_device_that_left_the_list_can_still_be_restored(control, fake):
     assert fake.rules == []
 
 
-# --- the whole line ----------------------------------------------------------------------------
+# --- everyone and me ---------------------------------------------------------------------------
+
+EVERYONE = {PC, PHONE, TV, MADE_UP}
 
 
-def test_the_whole_line(control, fake):
-    control.cut_line(None)
-    assert fake.stay_down and household.cuts().line and not control.is_due()
-    assert control.look().line, "the router still answers"
-    control.restore_line()
-    assert not fake.stay_down and household.cuts().line is None
-    assert [e["event"] for e in history.read()] == ["line_cut", "line_back"]
+def test_everyone_and_me(control, fake, pace):
+    household.protect([TV], True)
+    home = control.cut_all(HOUR)
+    assert fake.offline() == EVERYONE and home.all_cut and household.cuts().own_since
+    assert fake.triggers == [] and not fake.stay_down, "the line itself is left alone"
+    pace.time += 3700
+    assert fake.offline() == set(), "the router ends it by itself"
+    assert control.is_due()
+    control.catch_up()
+    assert fake.rules == [] and household.cuts().own_since is None
 
 
-def test_a_router_that_dials_by_itself(control, fake):
-    fake.redials_by_itself = True
-    assert problem(lambda: control.cut_line(None)) == "line_came_back"
-    assert household.cuts().line is None
+def test_everyone_and_me_until_restored(control, fake, pace):
+    control.cut_all(None)
+    pace.time += 30 * 86400
+    assert fake.offline() == EVERYONE and not control.is_due()
+    home = control.restore_others()
+    assert fake.rules == [] and not home.all_cut and household.cuts().own_since is None
 
 
-def test_a_refused_restore_is_not_forgotten(control, fake):
-    control.cut_line(HOUR)
-    fake.refuse_connects = 99
-    assert problem(control.restore_line) == "connect_failed"
-    assert household.cuts().line
+def test_from_everyone_to_everyone_else_and_back(control, fake):
+    control.cut_all(HOUR)
+    home = control.cut_others(HOUR)
+    assert fake.offline() == EVERYONE - {PC} and len(fake.rules) == 1
+    assert home.cut and not home.all_cut and household.cuts().own_since is None
+    assert control.cut_all(HOUR).all_cut and len(fake.rules) == 1
+
+
+def test_my_own_longer_cut_stays(control, fake, pace):
+    control.cut([PC], 2 * HOUR, sure=True)
+    control.cut_all(HOUR)
+    pace.time += 3700
+    control.look()
+    assert fake.offline() == {PC} and household.cuts().own_since
 
 
 def watch(control, pace, fake, minutes, monkeypatch, emitted):
-    """The watcher as it really runs, with the public IP following the fake line."""
+    """The watcher as it really runs, with the public IP following the line and the rules."""
     from we_ip_changer import publicip
 
-    monkeypatch.setattr(publicip, "lookup",
-                        lambda *a: publicip.PublicIP(None if fake.stay_down else fake.ip))  # fmt: skip
+    monkeypatch.setattr(publicip, "lookup", lambda *a: publicip.PublicIP(
+        None if fake.stay_down or PC in fake.offline() else fake.ip))  # fmt: skip
     pace.cancel.clear()
     pace.at(pace.time + minutes * 60, pace.cancel.set)
     watcher.Watcher(control.service, emitted).run()
 
 
-def test_the_watcher_leaves_a_cut_line_alone(control, fake, pace, monkeypatch, emitted):
+@pytest.mark.parametrize("cut", ["cut_all", "cut"])
+def test_the_watcher_leaves_a_cut_of_this_computer_alone(control, fake, pace, monkeypatch, emitted, cut):
     config.update({"rotate_minutes": 30})
-    control.cut_line(None)
+    control.cut_all(None) if cut == "cut_all" else control.cut([PC], None, sure=True)
     watch(control, pace, fake, 300, monkeypatch, emitted)
-    assert fake.stay_down and fake.triggers == [1] and fake.count(WAN, "pppreset") == 0
+    assert PC in fake.offline() and fake.triggers == [] and fake.count(WAN, "pppreset") == 0
     assert "watch_healing" not in emitted.keys
 
 
-def test_the_watcher_ends_a_timed_cut(control, fake, pace, monkeypatch, emitted):
-    control.cut_line(HOUR)
+def test_the_watcher_deletes_an_ended_cut_of_everyone(control, fake, pace, monkeypatch, emitted):
+    control.cut_all(HOUR)
     watch(control, pace, fake, 55, monkeypatch, emitted)
-    assert fake.stay_down
-    watch(control, pace, fake, 10, monkeypatch, emitted)
-    assert fake.triggers == [1, 2] and household.cuts().line is None
+    assert fake.offline() == EVERYONE
+    watch(control, pace, fake, 15, monkeypatch, emitted)
+    assert fake.rules == [] and household.cuts().own_since is None
+    assert "watch_healing" not in emitted.keys
 
 
 def test_the_watcher_still_repairs_an_accident(control, fake, pace, monkeypatch, emitted):
@@ -646,11 +656,11 @@ def test_the_watcher_still_repairs_an_accident(control, fake, pace, monkeypatch,
     assert "watch_healing" in emitted.keys
 
 
-def test_the_watcher_notices_a_line_brought_back_elsewhere(control, fake, pace, monkeypatch, emitted):
-    control.cut_line(None)
-    fake.stay_down = False
+def test_the_watcher_notices_a_cut_ended_elsewhere(control, fake, pace, monkeypatch, emitted):
+    control.cut_all(None)
+    fake.rules.clear()
     watch(control, pace, fake, 10, monkeypatch, emitted)
-    assert household.cuts().line is None
+    assert household.cuts().own_since is None
 
 
 def test_the_watcher_deletes_ended_rules(control, fake, pace, monkeypatch, emitted):
@@ -730,8 +740,10 @@ def test_commands(run, fake):
     assert run("cut", "desktop", "2h", "--yes")[0] == 1 and fake.rules == []
     assert run("cut", "others", "1d12h", "--yes")[0] == 0
     assert run("restore", "others")[0] == 0 and fake.rules == []
-    assert run("cut", "all", "open", "--yes")[0] == 0 and fake.stay_down
-    assert run("restore", "all")[0] == 0 and not fake.stay_down
+    code, out = run("cut", "all", "open", "--yes")
+    assert code == 0 and fake.offline() == EVERYONE
+    assert i18n.text("line_cut_open") in out.out
+    assert run("restore", "all")[0] == 0 and fake.rules == []
     assert run("cut", "nobody", "2h", "--yes")[0] == 1
     assert "report" not in run("router-report")[1].err
 

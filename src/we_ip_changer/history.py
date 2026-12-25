@@ -6,7 +6,7 @@ import time
 from we_ip_changer import paths
 
 CHANGED, UNCHANGED, SEEN, HEALED = "changed", "unchanged", "seen", "healed"
-LINE_CUT, LINE_BACK = "line_cut", "line_back"
+LINE_CUT, LINE_BACK = "line_cut", "line_back"  # written by 0.6 and 0.7.0
 
 
 def _path():

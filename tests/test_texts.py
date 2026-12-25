@@ -33,6 +33,7 @@ def computed_keys():
     yield from (f"ui_watcher_{now}_{later}" for now in ("running", "stopped") for later in ("auto", "manual"))
     yield from ("hint_" + name for name in config.FIELDS if i18n.has("hint_" + name))
     yield from LOGIN_ERRORS.values()
+    yield from (f"{who}_cut_{end}" for who in ("line", "others") for end in ("open", "until"))
     yield from ("column_" + name for name in gui_devices.COLUMNS)
     yield from ("unit_" + unit for unit in gui_devices.UNITS)
     yield from (f"length_{unit}_{number}" for unit, number in gui_devices.PRESETS)

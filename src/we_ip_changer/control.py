@@ -1,24 +1,21 @@
 """Who is online at home, and cutting the internet: for one device, for everyone else, or for all.
 
 A device is cut with a time rule on the router (`devices.py`), so its Wi-Fi stays connected and
-the router ends a timed cut by itself. The whole line is cut by disconnecting PPPoE, and the
-router's own page still opens, so it can be undone from inside the home without a reset.
+the router ends a timed cut by itself.
 """
 
 import re
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from we_ip_changer import config, history, household, network, reconnect
+from we_ip_changer import config, household, network
 from we_ip_changer.devices import (
     DEVICE, GUEST, HOME, MAX_CUT, Clock, Device, Rule, cut_rule, end_of, mac_key, one_device,
 )  # fmt: skip
 from we_ip_changer.errors import AppError, NoReply
-from we_ip_changer.wan import pick
 
 CHECKS = 3  # how often to look whether the router has taken a rule
 WIFI_CHECKS, WIFI_PAUSE = 12, 5  # the Wi-Fi itself may be gone for a while after its list changed
-STAYS_DOWN_SECONDS = 15  # a router set to "always online" dials again within this time
 
 
 @dataclass(frozen=True)
@@ -44,14 +41,18 @@ class Home:
     rows: tuple
     clock: Clock
     offset: timedelta  # this computer's time minus the router's
-    line: household.Line | None
     left_out: tuple = ()  # names that a cut of the whole home did not include
     wifi: tuple = ()  # every `WifiList` that keeps strangers out
 
     @property
     def cut(self):
-        """The rule for everyone else, while there is one."""
+        """The rule for the home, while there is one."""
         return next((r.cut for r in self.rows if r.cut and r.cut.kind == HOME), None)
+
+    @property
+    def all_cut(self):
+        """That rule has this computer in it too."""
+        return any(r.mine and r.cut and r.cut.kind == HOME for r in self.rows)
 
     @property
     def outside(self):
@@ -130,7 +131,7 @@ class Home:
                  "guest_until": r.guest and self.end(r.guest).isoformat()}
                 for r in self.rows
             ],
-            "line": self.line and asdict(self.line),
+            "all_cut": self.all_cut,
         }  # fmt: skip
 
 
@@ -235,8 +236,14 @@ class Control:
                 guest=next((rule for rule in its if rule.kind == GUEST), None),
                 other_rule=next((rule.name or "-" for rule in its if not rule.kind), None),
             ))  # fmt: skip
+        self._note_own(next((row.cut for row in rows if row.mine and row.cut), None))
         rows = _named(_listed(rows, household.book()), book)
-        return Home(rows, clock, offset, household.cuts().line, tuple(left_out), self._wifi(session))
+        return Home(rows, clock, offset, tuple(left_out), self._wifi(session))
+
+    def _note_own(self, cut):
+        """The watcher must not take a cut of this computer for a broken line."""
+        old = household.cuts().own_since
+        household.note_own(old or self.pace.clock() if cut else None)
 
     @staticmethod
     def _wifi(session):
@@ -316,18 +323,27 @@ class Control:
 
     def cut_others(self, length):
         """Everyone except this computer and the protected devices."""
+        return self._cut_home(length, lambda row: not row.guarded)
+
+    def cut_all(self, length):
+        """Everyone, this computer included. Not by disconnecting the line: a router that is set
+        to "always online" dials again within a minute, and has no end for it. The router's own
+        page still opens, so this can be undone from inside the home without a reset."""
+        return self._cut_home(length, lambda row: True)
+
+    def _cut_home(self, length, chosen):
         with self._session() as session:
             home = self._look(session)
             if not any(row.mine for row in home.rows):
                 raise AppError("own_device_unknown")
             end = self._end(home, length)
-            others = [row for row in home.rows if not row.guarded]
-            longer = [r for r in others if r.cut and r.cut.kind == DEVICE and _outlasts(r.cut, end)]
-            rows = [r for r in others if not r.other_rule and r not in longer]
+            wanted = [row for row in home.rows if chosen(row)]
+            longer = [r for r in wanted if r.cut and r.cut.kind == DEVICE and _outlasts(r.cut, end)]
+            rows = [r for r in wanted if not r.other_rule and r not in longer]
             if not rows:
                 raise AppError("nobody_to_cut")
             self._cut(session, HOME, rows, end, home)
-            return self._look(session, [r.name for r in others if r.other_rule])
+            return self._look(session, [r.name for r in wanted if r.other_rule])
 
     def _check_length(self, length):
         if not timedelta(minutes=1) <= length <= MAX_CUT:
@@ -449,7 +465,7 @@ class Control:
         return found
 
     def restore_others(self):
-        """End the cut of everyone else. A device that was cut on its own stays cut."""
+        """End the cut of the home. A device that was cut on its own stays cut."""
         return self._restore({HOME})
 
     def restore_all(self):
@@ -460,62 +476,15 @@ class Control:
             self._drop(session, None, kinds)
             return self._look(session)
 
-    # --- the line of the whole home --------------------------------------------------
-
-    def cut_line(self, length):
-        """No internet for anyone, this computer included. Only a running watcher or an open
-        window can end a timed one: the router has no rule for this."""
-        settings = config.load()
-        if length is not None:
-            self._check_length(length)
-        with self.service.session(settings) as session:
-            target = pick(session.do(lambda r: r.connections()))
-            now = self.pace.clock()
-            # Noted first, or the watcher could "repair" it in between.
-            household.note_line(household.Line(now, length and now + length.total_seconds()))
-            try:
-                self._send(session, lambda r: r.disconnect(target.id))
-            except AppError:
-                household.note_line(None)  # refused, so the line is still up
-                raise
-            wait = self.service.wait
-            if not wait(session, target.id, settings.drop_timeout, 1, lambda c: not c.online):
-                household.note_line(None)
-                raise AppError("line_still_up")
-            self.emit("dropped")
-            if wait(session, target.id, STAYS_DOWN_SECONDS, 3, lambda c: c.online):
-                household.note_line(None)
-                raise AppError("line_came_back")
-        history.add(history.LINE_CUT, None, None, settings.history_limit)
-
-    def restore_line(self):
-        settings = config.load()
-        with self.service.session(settings) as session:
-            target = pick(session.do(lambda r: r.connections()), online=False)
-            if not target.online:
-                reconnect.connect(session, target.id, self.pace)
-                back = self.service.wait(
-                    session, target.id, settings.reconnect_timeout, 2, lambda c: c.online
-                )
-                if not back:
-                    raise AppError("did_not_come_back", seconds=settings.reconnect_timeout)
-            household.note_line(None)
-        history.add(history.LINE_BACK, None, None, settings.history_limit)
-
     # --- what time brings -------------------------------------------------------------
 
     def is_due(self):
-        cuts, now = household.cuts(), self.pace.clock()
-        line_ends = cuts.line and cuts.line.until is not None and cuts.line.until <= now
-        return bool(line_ends or (cuts.due is not None and cuts.due <= now))
+        due = household.cuts().due
+        return due is not None and due <= self.pace.clock()
 
     def catch_up(self):
         """End what has reached its time. For the watcher, and for a window that just opened."""
-        cuts, now = household.cuts(), self.pace.clock()
-        if cuts.line and cuts.line.until is not None and cuts.line.until <= now:
-            self.emit("line_due")
-            self.restore_line()
-        if cuts.due is not None and cuts.due <= now:
+        if self.is_due():
             self.look()
 
     # --- seeing how this router answers -------------------------------------------------

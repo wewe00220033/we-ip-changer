@@ -5,7 +5,7 @@ import tkinter.font as tkfont
 from datetime import datetime, timedelta
 from tkinter import ttk
 
-from we_ip_changer import __version__, autostart, config, household, watcher
+from we_ip_changer import __version__, config, household
 from we_ip_changer.control import Control
 from we_ip_changer.errors import AppError
 from we_ip_changer.i18n import is_rtl, text, when
@@ -78,7 +78,7 @@ class DevicesDialog:
                 ("ui_copy_mac", "plain", lambda: self._copy("key")),
             )),
             ("ui_whole_home", (
-                ("ui_cut_others", "stop", self.others), ("ui_cut_line", "stop", self.line),
+                ("ui_cut_others", "stop", self.others), ("ui_cut_line", "stop", self.everyone),
                 ("ui_restore_all", "plain", self.restore_all),
             )),
         ):  # fmt: skip
@@ -292,19 +292,17 @@ class DevicesDialog:
 
     def _summary(self):
         home = self.home
-        if home.line:
-            end = home.line.until and datetime.fromtimestamp(home.line.until)
-            yield text("line_cut_until", time=when(end)) if end else text("line_is_cut")
         if home.cut:
             end = home.end(home.cut)
-            yield text("others_cut_until", time=when(end)) if end else text("others_cut_open")
+            key = "line_cut" if home.all_cut else "others_cut"
+            yield text(f"{key}_until", time=when(end)) if end else text(f"{key}_open")
         if home.outside:
             yield text("device_joined", names=", ".join(home.outside))
         if home.left_out:
             yield text("device_left_out", name=", ".join(home.left_out))
         if not home.clock.right:
             yield text("router_clock_wrong")
-        if not (home.line or home.cut):
+        if not home.cut:
             online = sum(r.device.active for r in home.rows)
             count = len(home.rows)
             yield text("devices_count", online=online, count=count) if count else text("devices_none")
@@ -327,7 +325,8 @@ class DevicesDialog:
         self._set("ui_forget", free and row)
         inside = bool(row) and all(home.lets_in(r.device.key) for r in rows)
         self._set("ui_wifi", free and row and home.wifi, text("ui_wifi_off" if inside else "ui_wifi"))
-        others, line = bool(home and home.cut), bool(home and home.line)
+        line = bool(home and home.all_cut)
+        others = bool(home and home.cut) and not line
         self._set("ui_cut_others", free and home, text("ui_restore_others" if others else "ui_cut_others"),
                   "main" if others else "stop")  # fmt: skip
         self._set("ui_cut_line", free and home, text("ui_restore_line" if line else "ui_cut_line"),
@@ -697,7 +696,7 @@ class DevicesDialog:
     # --- the whole home ----------------------------------------------------------------
 
     def others(self):
-        if self.home.cut:
+        if self.home.cut and not self.home.all_cut:
             return self._run(lambda control: control.restore_others())
         length = self._ask_length(text("ui_cut_others"))
         if length is GIVEN_UP or not self._sure("ask_cut_these", length, "stop", **self._these()):
@@ -712,24 +711,13 @@ class DevicesDialog:
         others = self.home.others
         return {"count": len(others), "away": sum(not r.device.active for r in others)}
 
-    def line(self):
-        if self.home.line:
-            def restore(control):
-                control.restore_line()
-                return control.look()
-
-            return self._run(restore)
+    def everyone(self):
+        if self.home.all_cut:
+            return self._run(lambda control: control.restore_others())
         length = self._ask_length(text("ui_cut_line"))
         if length is GIVEN_UP or not self._sure("ask_cut_line", length, "stop"):
             return None
-
-        def cut(control):
-            if length is not None and not watcher.is_running():
-                autostart.start_now()  # only it can end this cut while the window is closed
-            control.cut_line(length)
-            return control.look()
-
-        return self._run(cut)
+        return self._run(lambda control: control.cut_all(length))
 
     def restore_all(self):
         self._run(lambda control: control.restore_all())

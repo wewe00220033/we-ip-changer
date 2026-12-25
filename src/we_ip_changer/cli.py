@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timedelta
 
 from we_ip_changer import (
-    __version__, autostart, config, credentials, doctor, history, household, paths, phone, routers,
+    __version__, autostart, config, credentials, doctor, history, paths, phone, routers,
     shortcuts, updates, watcher,
 )  # fmt: skip
 from we_ip_changer.control import Control
@@ -125,8 +125,9 @@ def _device_rows(home):
 
 def _show_home(home, as_json=False):
     rows = list(_device_rows(home))
-    if home.line:
-        rows.append(text("line_is_cut"))
+    if home.all_cut:
+        end = home.end(home.cut)
+        rows.append(text("line_cut_until", time=when(end)) if end else text("line_cut_open"))
     show(home.to_dict(), rows or [text("devices_none")], as_json)
     for name in home.left_out:
         say("device_left_out", name=name)
@@ -156,11 +157,7 @@ def cut(args):
     if args.target == "all":
         if not _agree_to_cut("ask_cut_line", args):
             return EXIT_ERROR
-        if args.length and not watcher.is_running():
-            autostart.start_now()  # only it can end this cut
-        control.cut_line(args.length)
-        print(text("line_is_cut"))
-        return EXIT_OK
+        return _show_home(control.cut_all(args.length))
     if args.target == "others":
         if not _agree_to_cut("ask_cut_others", args):
             return EXIT_ERROR
@@ -176,8 +173,6 @@ def cut(args):
 def restore(args):
     control = Control(Service(say))
     if args.target == "all":
-        if household.cuts().line:
-            control.restore_line()
         return _show_home(control.restore_all())
     if args.target == "others":
         return _show_home(control.restore_others())

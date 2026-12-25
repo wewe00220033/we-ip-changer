@@ -9,7 +9,7 @@ from we_ip_changer.control import Control
 from we_ip_changer.errors import AppError, Cancelled
 
 STOP_CHECK_SECONDS = 2
-LINE_SETTLES_SECONDS = 90  # after a cut, before "online" means that it was undone
+CUT_SETTLES_SECONDS = 90  # after a cut, before "online" means that it was undone
 log = logging.getLogger("we_ip_changer")
 
 
@@ -121,12 +121,12 @@ class Watcher:
                 self.emit("watch_problem", problem=e)
 
     def _cut_on_purpose(self, online):
-        """The user cut the line, so there is nothing to repair."""
-        line = household.cuts().line
-        if line and online and self.pace.clock() - line.since > LINE_SETTLES_SECONDS:
-            household.note_line(None)  # brought back from somewhere else
+        """The user cut this computer's internet, so there is nothing to repair."""
+        since = household.cuts().own_since
+        if since and online and self.pace.clock() - since > CUT_SETTLES_SECONDS:
+            household.note_own(None)  # brought back from somewhere else
             return False
-        return bool(line)
+        return bool(since)
 
     def _round(self):
         s = self.settings

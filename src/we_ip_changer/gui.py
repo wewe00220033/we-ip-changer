@@ -455,7 +455,7 @@ class Window:
             return self._show_busy(True)
         linked = credentials.exist()
         needs_router = ("ui_change", "ui_check", "ui_devices", "ui_reboot")
-        cut = linked and household.cuts().line  # the first thing to know: it was no accident
+        cut = linked and household.cuts().own_since  # the first thing to know: it was no accident
         # The only coloured one.
         next_step = "ui_devices" if cut else "ui_change" if linked else "ui_setup"
         for key in self.buttons:

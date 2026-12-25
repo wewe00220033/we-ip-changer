@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.0
+
+Tested against a fake router only. On a real HG630 V2 the settings were read, and nothing was changed.
+
+- **Daily hours:** no internet for a device, or for all devices of a person, from 22:00 to 06:00 for example, on every day or on chosen ones. The router keeps them by itself with the computer off. A cut goes first and the hours go on after it; **Restore** ends the cut and leaves the hours. The router takes one period with internet for each day, so hours in the middle of a day are refused with the reason.
+- **Safe DNS** for the whole home: Cloudflare for Families, AdGuard Family or OpenDNS FamilyShield. The new server is asked a question first, the old setting is kept to go back to, and the result is read back. The WE line and its login are not touched.
+- **Guest Wi-Fi:** turn the router's second network on and off. It is not turned on without a password or with WEP, and its name and password never change here.
+- **Colours** in the list of devices that are easier to read, with every state in words as well, and with where each device comes in: Wi-Fi or cable.
+- Update the Android app to 0.6.0 as well. Older versions take a rule with daily hours for one made on the router's page, and leave it alone.
+- Confirmed on a real phone since 0.10.0: moving names, protected devices and who has several devices to the app.
+
 ## 0.10.1
 
 Tested against a fake router only.

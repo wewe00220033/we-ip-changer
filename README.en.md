@@ -39,7 +39,7 @@ You need [Python](https://www.python.org/downloads/) 3.10 or newer. There are no
 
 The phone must be on the same Wi-Fi and the computer must be on. To have the page back after a restart, start the watcher with Windows.
 
-On an Android phone, **Move names and protection to the app** on the same page gives the [Android app](https://github.com/wewe00220033/we-ip-changer/tree/android) the names of your devices and which are protected. The app shows what will change before it saves.
+On an Android phone, **Move names and protection to the app** on the same page gives the [Android app](https://github.com/wewe00220033/we-ip-changer/tree/android) the names of your devices and which are protected. The app shows what will change before it saves. Tried on a real phone.
 
 **Computer switched off?** There is a [separate Android app](https://github.com/wewe00220033/we-ip-changer/tree/android) that talks to the router directly. Release `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and succeeded on the first attempt.
 
@@ -63,6 +63,11 @@ On an Android phone, **Move names and protection to the app** on the same page g
 - **Open Wi-Fi to all:** for a guest whose address you do not know yet. Everybody who has the password may join, for as long as you choose, and the windows keep saying so. Press **Allow on Wi-Fi** for the guest, then **Listed devices only** to go back. The program refuses that while this computer or a protected device is on the router's Wi-Fi without being on the list, and names everyone else who would lose the Wi-Fi. The router has no timer for this, so going back on time needs the program or the watcher to be running; if the computer was off, it happens when the program is next opened. Tried on a real router: opened, and back to the listed devices.
 - **A long list?** At first it shows only the devices that are online, and any that are cut. **All**, **Cut** and **No name** above the list show the others, and the choice is remembered. **No name** has the devices that you have not recognised yet.
 - **New devices:** an address that was never seen before is named until you press **I know them**. Nothing is cut by itself.
+- **Daily hours:** no internet for a device, or for all devices of a person, every night, such as 22:00 to 06:00, on every day or on days that you choose. The router does this by itself while the computer is off. It takes one period with internet for each day, so the hours without it must pass or touch midnight.
+- **Safe DNS:** stops adult and harmful sites for the whole home, with Cloudflare, AdGuard or OpenDNS, and goes back to what was there before. Not a complete lock: a browser with Secure DNS, or a VPN, gets around it.
+- **Guest Wi-Fi:** only on and off. Without a password, or with old protection (WEP), the program refuses to turn it on and says how to set it on the router's page.
+- **Colours:** a cut is soft red, daily hours are violet, your own and protected devices light blue, guests and new ones amber. Each state is also written in words.
+- Daily hours, the guest Wi-Fi and the safe DNS have been **tested against a fake router only** so far.
 - **Random MAC:** a phone can change its address and escape a cut. The list marks such devices.
 - The router allows a cut device one minute a day, at 4 am. Rules made on the router's own page are never touched.
 
@@ -114,6 +119,7 @@ WE may hand back the same IP. The program says that the address did not change a
 
 ## Security
 
+- Get the program only from the [releases page](https://github.com/wewe00220033/we-ip-changer/releases) here. It is in no store, and has no ads, no subscription and no web pages inside the app.
 - On Windows the password is encrypted with DPAPI and can only be read by your Windows account. If encryption fails, it is not saved at all.
 - The router receives a hash, as its own web page sends, never the password. It is only ever sent to an address on your home network.
 - The router's certificate is remembered during setup. If another device answers in its place, nothing is sent.

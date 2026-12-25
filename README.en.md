@@ -39,6 +39,8 @@ You need [Python](https://www.python.org/downloads/) 3.10 or newer. There are no
 
 The phone must be on the same Wi-Fi and the computer must be on. To have the page back after a restart, start the watcher with Windows.
 
+On an Android phone, **Move names and protection to the app** on the same page gives the [Android app](https://github.com/wewe00220033/we-ip-changer/tree/android) the names of your devices and which are protected. The app shows what will change before it saves.
+
 **Computer switched off?** There is a [separate Android app](https://github.com/wewe00220033/we-ip-changer/tree/android) that talks to the router directly. Release `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and succeeded on the first attempt.
 
 ## Devices, and cutting the internet

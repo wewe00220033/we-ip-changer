@@ -18,7 +18,8 @@ from http.server import BaseHTTPRequestHandler
 from importlib.resources import files
 from socketserver import ThreadingTCPServer
 
-from we_ip_changer import config, credentials, history, i18n, network, paths, vault
+from we_ip_changer import config, credentials, history, household, i18n, network, paths, vault
+from we_ip_changer.devices import mac_key
 from we_ip_changer.errors import AppError, Cancelled
 from we_ip_changer.pace import Pace
 from we_ip_changer.service import Service
@@ -33,7 +34,7 @@ PAGE_TEXTS = (
     "ui_history", "ui_online", "ui_offline", "ui_working", "ui_ready", "ui_not_linked",
     "history_empty", "ask_change", "phone_pair_title", "phone_pair_note", "phone_enter",
     "phone_wrong_code", "phone_locked", "phone_unreachable", "phone_link_first", "phone_yes",
-    "phone_no", "phone_steps",
+    "phone_no", "phone_steps", "phone_names", "phone_names_none", "phone_names_failed", "phone_names_sent",
 )  # fmt: skip
 
 
@@ -237,10 +238,15 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send_page()
         if self.path == "/icon.svg":
             return self._send(200, _asset("icon.svg"), "image/svg+xml")
-        if self.path != "/api/state":
+        if self.path not in ("/api/state", "/api/names"):
             raise Refused(404)
         self._require_key()
-        self._send(200, self.server.desk.state(_language()))
+        if self.path == "/api/state":
+            return self._send(200, self.server.desk.state(_language()))
+        try:
+            return self._send(200, household.handover(mac_key(mac) for mac in network.own_macs()))
+        except (AppError, OSError):
+            raise Refused(500) from None  # the window says what is wrong with the file
 
     def _post(self):
         body = self._body()

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0
+
+Tested against a fake router and in Android's emulator only.
+
+- **Move names and protection to the app:** a new button on the page of **Control from a phone**, on Android. It opens the app (0.5.0 or later), which shows what will change and saves after a yes. The app gets your names, who has several devices, and the protected devices with this computer among them. It only adds, and nothing changes on the router. The list goes from the page straight to the app on the same phone, not through the internet.
+
 ## 0.9.1
 
 Tested against a fake router only.

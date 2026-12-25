@@ -75,6 +75,8 @@ dialog div { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin-
   <button id="change" class="main" data-text="ui_change"></button>
   <button id="stop" class="stop" data-text="ui_stop" hidden></button>
   <button id="check" data-text="ui_check"></button>
+  <button id="names" data-text="phone_names" hidden></button>
+  <p id="moved" class="dim" role="status" hidden></p>
   <details id="steps" hidden><summary data-text="phone_steps"></summary><ol id="lines"></ol></details>
   <section><h2 data-text="ui_history"></h2><p id="empty" class="dim" data-text="history_empty"></p><ol id="history"></ol></section>
 </main>
@@ -164,6 +166,30 @@ $("no").addEventListener("click", () => $("ask").close());
 $("yes").addEventListener("click", () => { $("ask").close(); press("change"); });
 $("check").addEventListener("click", () => press("check"));
 $("stop").addEventListener("click", () => press("stop"));
+// The app for Android takes the names over, and asks before it keeps them. The link says which app
+// it is for, so that no other one can answer it.
+const APP = "io.github.wewe00220033.weip", GET_APP = "https://github.com/wewe00220033/we-ip-changer/tree/android#readme";
+
+function link(book) {
+  const bytes = new TextEncoder().encode(JSON.stringify(book));
+  const packed = btoa(Array.from(bytes, b => String.fromCharCode(b)).join(""));
+  const data = packed.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  return `intent://names?book=${data}#Intent;scheme=weip;package=${APP};S.browser_fallback_url=${encodeURIComponent(GET_APP)};end`;
+}
+
+$("names").hidden = !/Android/.test(navigator.userAgent);
+$("names").addEventListener("click", async () => {
+  let note = "phone_names_failed";
+  try {
+    const { status, body } = await ask("GET", "/api/names");
+    if (status === 401) return show("pair");
+    if (status === 200) {
+      note = Object.keys(body.names).length + body.protected.length ? "phone_names_sent" : "phone_names_none";
+      if (note === "phone_names_sent") location.href = link(body);
+    }
+  } catch { note = "phone_unreachable"; }
+  $("moved").textContent = T[note]; $("moved").hidden = false;
+});
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 refresh();
 </script>

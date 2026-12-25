@@ -137,6 +137,14 @@ def greet():
         _save(replace(old, fresh=()))
 
 
+def handover(own=()):
+    """The user's choices, for the app on a phone. This computer needs no protection here, but on
+    the phone it does. Nothing else is told: not which other devices have been seen."""
+    now = book()
+    guarded = dict.fromkeys((*now.protected, *(key for key in own if key in now.known)))
+    return {"v": 1, "names": now.names, "protected": list(guarded)}
+
+
 def strangers():
     """How many new devices wait for the user. Never a reason to fail."""
     try:

@@ -9,7 +9,7 @@ import time
 import pytest
 from fake_router import PASSWORD
 
-from we_ip_changer import cli, config, history, i18n, network, phone, watcher
+from we_ip_changer import cli, config, history, household, i18n, network, phone, watcher
 from we_ip_changer.service import Service
 
 NEW = "9.8.7.6"
@@ -136,6 +136,26 @@ def test_one_job_at_a_time_and_stop(fake, linked, paired, monkeypatch):
     assert paired.wait()["result"]["level"] == "warn"
 
 
+def test_names_and_protection_for_the_app(paired, monkeypatch):
+    kid, tv, computer, card = (f"00:00:5E:00:53:0{n}" for n in range(1, 5))
+    monkeypatch.setattr(network, "own_macs", lambda: [computer.replace(":", ""), card.replace(":", "")])
+    assert paired.ask("GET", "/api/names")[1] == {"v": 1, "names": {}, "protected": []}
+    household.meet([kid, tv, computer, "00:00:5E:00:53:09"])
+    household.rename([kid], "أحمد / موبايل")
+    household.protect([tv], True)
+    status, found, headers = paired.ask("GET", "/api/names")
+    assert status == 200 and headers["Cache-Control"] == "no-store"
+    assert found["names"] == {kid: "أحمد / موبايل"}
+    assert found["protected"] == [tv, computer], "the phone could cut this computer; a card that is not used is no device"
+    household.protect([computer], True)
+    assert paired.ask("GET", "/api/names")[1]["protected"] == [tv, computer], "not twice"
+
+
+def test_damaged_names_are_not_an_empty_list(paired, home):
+    (home / "devices.json").write_text("{", encoding="utf-8")
+    assert paired.ask("GET", "/api/names")[:2] == (500, {})
+
+
 def test_not_linked_yet(paired):
     assert paired.state()["linked"] is False
 
@@ -145,7 +165,7 @@ def test_not_linked_yet(paired):
 
 @pytest.mark.parametrize("method, path", [
     ("GET", "/api/state"), ("POST", "/api/change"), ("POST", "/api/check"), ("POST", "/api/look"),
-    ("POST", "/api/stop"),
+    ("POST", "/api/stop"), ("GET", "/api/names"),
 ])  # fmt: skip
 def test_nothing_works_before_pairing(fake, linked, browser, method, path):
     assert browser.ask(method, path)[0] == 401

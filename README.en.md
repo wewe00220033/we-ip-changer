@@ -62,7 +62,8 @@ Tap **Devices**, and then any device:
 - **Daily hours:** no internet every night for a device, or for all devices of a person, such as 22:00 to 06:00, on every day or on days that you choose. The router does this by itself while the phone is off. The hours must pass or touch midnight, because the router takes one period with internet for each day.
 - **Safe DNS**, at the bottom of the screen, stops adult and harmful sites for the whole home, and goes back to what was there before. Not a complete lock: a browser with Secure DNS, or a VPN, gets around it.
 - **Guest Wi-Fi**, at the bottom of the screen: only on and off, and never on without a password or with old protection (WEP).
-- Daily hours, the safe DNS and the guest Wi-Fi have been **tested against a pretend router only** so far.
+- **Colours:** protected is green, this phone light blue, a cut red, daily hours violet, a guest or a new device yellow. Grey is only information. Every label also says it in words.
+- 0.6.0 was tried on a real phone with a real router and works. The guest Wi-Fi has been **tested against a pretend router only** so far.
 - **Random MAC:** a phone that changes its address escapes a cut. The list marks such devices.
 - Rules made on the router's own page are never touched. The app's own rules are the same as those of the Windows program, so you can cut here and restore there.
 
@@ -81,7 +82,7 @@ Tap **Devices**, and then any device:
 
 - The router code: tests against a pretend router that behaves like the HG630 V2.
 - The whole app: Android 8 and Android 15 in an emulator, on every change.
-- **Real phone with a real router:** with 0.3.0, one device was cut for 5 minutes. **Cut everyone and me** (back by itself after 10 minutes, and earlier with the button) and **Open Wi-Fi to all** with the way back to **Listed devices only** worked on the same router, and later **Cut everyone else** did too. Guests and changes to the Wi-Fi list were tried on a real router from the Windows program, and are not confirmed from a phone yet. Moving names and **Same person** from the computer (0.5.0) worked on a real phone. What is new in 0.4 and 0.6 was tested against a pretend router only. Before that, `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and the computer switched off: linking with an encrypted saved password, status check (no CGNAT), and changing the public IP succeeded on attempt 1 of 3 in under a minute.
+- **Real phone with a real router:** with 0.3.0, one device was cut for 5 minutes. **Cut everyone and me** (back by itself after 10 minutes, and earlier with the button) and **Open Wi-Fi to all** with the way back to **Listed devices only** worked on the same router, and later **Cut everyone else** did too. Guests and changes to the Wi-Fi list were tried on a real router from the Windows program, and are not confirmed from a phone yet. Moving names and **Same person** from the computer (0.5.0) worked on a real phone. 0.6.0 worked as well, except for the guest Wi-Fi, which was not turned on. What is new in 0.4 was tested against a pretend router only. Before that, `android-v0.1.1` was tested on a real Android phone with a `Huawei HG630 V2` and the computer switched off: linking with an encrypted saved password, status check (no CGNAT), and changing the public IP succeeded on attempt 1 of 3 in under a minute.
 
 ## For developers
 

@@ -13,7 +13,7 @@
 
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
             <TextView style="@style/Words" android:layout_width="0dp" android:layout_weight="1" android:text="@string/devices"
-                android:textColor="@color/title" android:textSize="28sp" android:textStyle="bold" />
+                android:textColor="@color/text" android:textSize="28sp" android:textStyle="bold" />
             <Button android:id="@+id/back" style="@style/Action" android:layout_width="wrap_content"
                 android:layout_marginTop="0dp" android:paddingHorizontal="24dp" android:text="@string/back" />
         </LinearLayout>

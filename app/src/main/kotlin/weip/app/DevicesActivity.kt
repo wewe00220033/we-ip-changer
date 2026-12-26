@@ -143,7 +143,7 @@ class DevicesActivity : Screen() {
                 cut > 0 -> Pill(getString(R.string.person_partly_cut, "$cut", "${rows.size}"), Look.CUT)
                 rows.all { it.resting } && rows.map { it.daily }.distinct().size == 1 -> states(home, rows.first()).first()
                 rows.any { it.guest != null } -> states(home, rows.first { it.guest != null }).first()
-                rows.any { it.guarded } -> Pill(getString(R.string.device_protected), Look.OWN)
+                rows.any { it.guarded } -> Pill(getString(R.string.device_protected), Look.SAFE)
                 else -> null
             }
             // Only what is the same for all: the rest is on their own lines.
@@ -183,18 +183,12 @@ class DevicesActivity : Screen() {
             setOnClickListener { action() }
         }
 
-    private fun colour(rows: List<Row>) = when {
-        rows.all { it.cut != null } -> Look.CUT.text
-        rows.all { it.cut != null || it.resting } -> Look.REST.text
-        rows.any { it.guarded } -> Look.OWN.text
-        rows.any { it.guest != null || it.new } -> Look.NOTICE.text
-        rows.none { it.device.active } -> Look.AWAY.text
-        else -> R.color.text
-    }
+    /** Of a name: the pills have the colours. */
+    private fun colour(rows: List<Row>) = if (rows.none { it.device.active }) R.color.dim else R.color.text
 
     private fun link(row: Row) = when {
-        row.device.wifi -> Pill(getString(R.string.via_wifi), Look.WIFI)
-        row.device.port.isNotEmpty() -> Pill(getString(R.string.via_cable, isolated(row.device.port)), Look.CABLE)
+        row.device.wifi -> Pill(getString(R.string.via_wifi), Look.LINK)
+        row.device.port.isNotEmpty() -> Pill(getString(R.string.via_cable, isolated(row.device.port)), Look.LINK)
         else -> null
     }
 
@@ -203,8 +197,8 @@ class DevicesActivity : Screen() {
     private fun away() = Pill(getString(R.string.device_away), Look.AWAY)
 
     private fun hours(home: Home, row: Row) = home.hours(row)?.let {
-        val words = if (row.resting) R.string.device_resting else R.string.device_daily
-        Pill(getString(words, isolated(clockText(it.start)), isolated(clockText(it.end))), Look.REST)
+        val (words, look) = if (row.resting) R.string.device_resting to Look.REST else R.string.device_daily to Look.HOURS
+        Pill(getString(words, isolated(clockText(it.start)), isolated(clockText(it.end))), look)
     }
 
     /** What there is to say about a device, the most important first. */
@@ -218,14 +212,14 @@ class DevicesActivity : Screen() {
             hours.takeIf { row.resting },
             row.guest?.let(home::end)?.let { Pill(getString(R.string.device_guest, moment(it)), Look.NOTICE) },
             said(R.string.device_mine, Look.OWN, row.mine),
-            said(R.string.device_protected, Look.OWN, row.guardedItself),
+            said(R.string.device_protected, Look.SAFE, row.guardedItself),
             said(R.string.device_new, Look.NOTICE, row.new),
             row.otherRule?.let { Pill(getString(R.string.device_rule, isolated(it)), Look.NOTICE) },
             online().takeIf { row.device.active && !offline },
             away().takeIf { !row.device.active },
             link(row).takeIf { row.device.active },
             hours.takeIf { !row.resting },
-            said(R.string.device_made_up, Look.NOTICE, row.device.madeUpMac),
+            said(R.string.device_made_up, Look.HINT, row.device.madeUpMac),
             said(R.string.device_wifi_out, Look.NOTICE, home.wifiOff.isEmpty() && home.letsIn(row.device.key) == false && row.device.port.isEmpty()),
             said(R.string.device_not_listed, Look.NOTICE, row in home.shutOut),
         )

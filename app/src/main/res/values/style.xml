@@ -1,37 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="back">#0b1020</color>
-    <color name="card">#141c30</color>
-    <color name="edge">#24304d</color>
-    <color name="text">#e8edf7</color>
-    <color name="dim">#a9b4cb</color>
-    <color name="title">#2dd4ee</color>
-    <color name="good">#34d399</color>
-    <color name="warn">#fbbf24</color>
-    <color name="bad">#f87171</color>
+    <!-- Grey without blue in it, so that the only colours on the screen mean something. -->
+    <color name="back">#0f1216</color>
+    <color name="card">#1b2028</color>
+    <color name="edge">#2d3540</color>
+    <color name="text">#f3f6fa</color>
+    <color name="dim">#b3bcc9</color>
+    <color name="title">#5cc8fa</color>
+    <color name="good">#3ddc97</color>
+    <color name="warn">#fcc541</color>
+    <color name="bad">#ff8a8a</color>
     <color name="main">#047857</color>
     <color name="stop">#b91c1c</color>
-    <color name="plain">#2b3a55</color>
-    <color name="person_head">#22335a</color>
-    <color name="person_band">#5b82d6</color>
+    <color name="plain">#303946</color>
+    <color name="person_head">#28313d</color>
+    <color name="person_band">#8fa3bd</color>
 
-    <!-- What a state looks like: pastel words on a dark ground. -->
-    <color name="cut_text">#fca5a5</color>
-    <color name="cut_back">#3a141b</color>
-    <color name="rest_text">#d0c2fd</color>
-    <color name="rest_back">#271d49</color>
-    <color name="own_text">#7dd3fc</color>
-    <color name="own_back">#0c2b40</color>
-    <color name="notice_text">#fcd34d</color>
-    <color name="notice_back">#33270b</color>
-    <color name="on_text">#86efac</color>
-    <color name="on_back">#0f2f20</color>
-    <color name="away_text">#a9b4cb</color>
-    <color name="away_back">#1d2740</color>
-    <color name="wifi_text">#d3def2</color>
-    <color name="wifi_back">#26344f</color>
-    <color name="cable_text">#99f6e4</color>
-    <color name="cable_back">#12353a</color>
+    <!-- What a state looks like. Nothing but a protected device is green. -->
+    <color name="cut_text">#ffffff</color>
+    <color name="cut_back">#d92d2d</color>
+    <color name="rest_text">#ffffff</color>
+    <color name="rest_back">#7a4ee0</color>
+    <color name="hours_text">#cbb8ff</color>
+    <color name="own_text">#04202e</color>
+    <color name="own_back">#5cc8fa</color>
+    <color name="safe_text">#04281a</color>
+    <color name="safe_back">#3ddc97</color>
+    <color name="notice_text">#2b1d00</color>
+    <color name="notice_back">#fcc541</color>
+    <color name="hint_text">#fcc541</color>
+    <color name="on_text">#eef2f7</color>
+    <color name="on_back">#39434f</color>
+    <color name="link_text">#c9d1dc</color>
 
     <style name="App" parent="android:Theme.Material.NoActionBar">
         <item name="android:colorAccent">@color/title</item>

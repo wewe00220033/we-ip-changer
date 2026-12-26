@@ -869,12 +869,41 @@ class AppTest {
         fun light(colour: Int) = android.graphics.Color.luminance(context.getColor(colour)) + 0.05
         fun contrast(one: Int, two: Int) = listOf(light(one), light(two)).sorted().let { (dark, bright) -> bright / dark }
         for (look in Look.entries) {
-            for (back in listOf(look.back, R.color.card, R.color.person_head)) {
-                assertTrue("$look ${contrast(look.text, back)}", contrast(look.text, back) >= 4.5)
-            }
+            assertTrue("$look ${contrast(look.text, look.back)}", contrast(look.text, look.back) >= 4.5)
+            // A full colour stands out from the card (3 is what WCAG asks of shapes), except for the usual "online".
+            if (!look.quiet && look != Look.ON) assertTrue("$look on a card", contrast(look.back, R.color.card) >= 3)
         }
+        for (words in listOf(R.color.text, R.color.dim, R.color.title, R.color.good, R.color.warn, R.color.bad)) {
+            for (back in listOf(R.color.back, R.color.card)) assertTrue(contrast(words, back) >= 4.5)
+        }
+        for (words in listOf(R.color.text, R.color.dim)) assertTrue(contrast(words, R.color.person_head) >= 4.5)
+        assertTrue(contrast(R.color.text, R.color.plain) >= 4.5)
         assertEquals("no two states look the same", Look.entries.size, Look.entries.map { context.getColor(it.text) to context.getColor(it.back) }.toSet().size)
     }
+
+    private fun colours(language: String) = atHome(language) {
+        tap("desktop")
+        choose(R.string.protect)
+        tap("tv")
+        choose(R.string.cut)
+        choose(R.string.until_i_restore)
+        agree(R.color.stop)
+        press(R.id.refresh)
+        waitForWork()
+        picture("$language-d42-colours")
+        fun back(words: Int) = onScreen {
+            val pills = inside(findViewById(R.id.list)).filterIsInstance<Pills>().flatMap { all -> (0 until all.childCount).map { all.getChildAt(it) as TextView } }
+            (pills.first { it.text.toString() == getString(words) }.background as android.graphics.drawable.GradientDrawable).color!!.defaultColor
+        }
+        assertEquals(getColor(R.color.safe_back), back(R.string.device_protected))
+        assertEquals(getColor(R.color.own_back), back(R.string.device_mine))
+        assertEquals(getColor(R.color.cut_back), back(R.string.device_cut_open))
+        assertEquals(getColor(R.color.on_back), back(R.string.device_online))
+    }
+
+    @Test fun coloursInArabic() = colours("ar")
+
+    @Test fun coloursInEnglish() = colours("en")
 
     private fun DevicesActivity.pressInside(id: Int) = assertTrue(onScreen { dialog!!.findViewById<View>(id).performClick() })
 

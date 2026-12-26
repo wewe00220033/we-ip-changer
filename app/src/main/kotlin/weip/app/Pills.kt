@@ -9,16 +9,19 @@ import android.view.ViewGroup
 import android.widget.TextView
 
 /** The colours of a state. Every pair is easy to read (WCAG AA), and the words in a pill always say
- * what its colour means. */
-enum class Look(val text: Int, val back: Int) {
+ * what its colour means. A full colour is for what matters. What is usual, or only worth knowing,
+ * is `quiet`: a frame around words. */
+enum class Look(val text: Int, val back: Int, val quiet: Boolean = false) {
     CUT(R.color.cut_text, R.color.cut_back),
-    REST(R.color.rest_text, R.color.rest_back), // hours that come back every week
+    REST(R.color.rest_text, R.color.rest_back), // offline now because of its daily hours
+    HOURS(R.color.hours_text, R.color.card, quiet = true), // the hours, while it is online
     OWN(R.color.own_text, R.color.own_back),
-    NOTICE(R.color.notice_text, R.color.notice_back), // a guest, a new one, or an address that may change
+    SAFE(R.color.safe_text, R.color.safe_back),
+    NOTICE(R.color.notice_text, R.color.notice_back), // a guest, or a new one
+    HINT(R.color.hint_text, R.color.card, quiet = true), // an address that may change
     ON(R.color.on_text, R.color.on_back),
-    AWAY(R.color.away_text, R.color.away_back),
-    WIFI(R.color.wifi_text, R.color.wifi_back),
-    CABLE(R.color.cable_text, R.color.cable_back),
+    AWAY(R.color.dim, R.color.card, quiet = true),
+    LINK(R.color.link_text, R.color.card, quiet = true),
 }
 
 class Pill(val words: String, val look: Look)
@@ -39,7 +42,7 @@ class Pills(context: Context, attributes: AttributeSet?) : ViewGroup(context, at
             view.setTextColor(colour)
             view.background = GradientDrawable().apply {
                 setColor(context.getColor(pill.look.back))
-                setStroke(resources.displayMetrics.density.toInt().coerceAtLeast(1), colour and 0xFFFFFF or EDGE)
+                if (pill.look.quiet) setStroke(resources.displayMetrics.density.toInt().coerceAtLeast(1), colour and 0xFFFFFF or EDGE)
                 cornerRadius = 14 * resources.displayMetrics.density
             }
             addView(view)

@@ -63,6 +63,7 @@ import weip.Sight
 import weip.Sighting
 import weip.Text
 import weip.Try
+import weip.Usage
 import weip.WifiOpen
 import weip.ageText
 import weip.edit
@@ -985,6 +986,7 @@ class AppTest {
         for ((hours, on) in listOf(5L to true, 3L to false, 2L to true)) router.join(FakeRouter.PHONE, on, now.minusHours(hours))
         router.join(FakeRouter.TV, false, now.minusMinutes(12))
         for (host in router.hosts) if (host.mac in listOf(FakeRouter.TV, FakeRouter.KID_CABLE)) host.active = false
+        router.hosts += FakeRouter.Host("00:00:5E:00:53:31", "visitor", "192.168.1.33", signal = -66)
         Settings(context).devicesShown = "ALL"
         atHome(language) {
             val shelf = Shelf(context)
@@ -994,6 +996,9 @@ class AppTest {
             fun seen(ago: Long) = listOf(Sighting(seconds - ago, seconds - ago, Sight.ONLINE))
             val old = Presence.of(shelf.presence(), id)
             shelf.notePresence(old.copy(seen = old.seen + mapOf(FakeRouter.KID_CABLE to seen(3 * day + 60), FakeRouter.KID to seen(30 * day + 60))).toText(id))
+            val counted = Usage.of(shelf.traffic(), id)!!
+            shelf.noteTraffic(counted.copy(counts = counted.counts.map { it.copy(at = it.at - 4 * 3600) }).toText(id))
+            for ((way, down) in listOf("LAN1" to 640_000_000L, "WIFI" to 1_300_000_000L)) router.move(way, down, down / 20)
             press(R.id.refresh)
             waitForWork()
             router.move("LAN1", down = 9_000_000)
@@ -1002,6 +1007,7 @@ class AppTest {
             fun last(device: String) = onScreen { lines().first { device in it.said(R.id.name) }.findViewById<Pills>(R.id.last).words }
             fun said(words: Int, ago: Long) = getString(words, ageText(ago))
             assertEquals(listOf(said(R.string.glance_on, 2 * 3600)), last("my-phone"))
+            assertEquals("there before the log begins", listOf(said(R.string.glance_over, 5 * 3600)), last("visitor"))
             assertEquals(listOf(said(R.string.glance_left, 12 * 60)), last("tv"))
             assertEquals(listOf(said(R.string.glance_last, 3 * day)), last("Kid-Phone-Ethernet"))
             assertEquals(listOf(said(R.string.glance_last, 30 * day)), last("Kid-Phone-Wireless"))
@@ -1014,6 +1020,7 @@ class AppTest {
             val report = asked()
             for (hours in listOf(1L, 4L)) assertTrue(report, lastingText(hours * 3600) in report) // the break, and all together
             assertTrue(report, getString(R.string.timeline_note) in report && signalText(-41) in report)
+            assertTrue(report, getString(R.string.timeline_shared, isolated("1")) in report && "1.3 GB".replace(' ', '\u00a0') in report)
             picture("$name-report")
             choose(R.string.close)
             tap("desktop")

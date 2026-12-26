@@ -45,7 +45,7 @@ From 0.1.1 on, releases are signed with a permanent key and install over the old
 
 > **Status:** tested against a pretend router and on Android in an emulator. From a real phone with a real HG630 V2, cutting one device for 5 minutes worked, and so did **Cut everyone else**. Start with one unimportant device, for 5 minutes.
 
-<img src="docs/en-d3-devices.png" width="24%" alt="Devices"> <img src="docs/en-d5-which.png" width="24%" alt="The whole person or one link"> <img src="docs/en-d7-ask.png" width="24%" alt="The question before a cut"> <img src="docs/en-d43-busy.png" width="24%" alt="Who is busy now">
+<img src="docs/en-d3-devices.png" width="24%" alt="Devices"> <img src="docs/en-d5-which.png" width="24%" alt="The whole person or one link"> <img src="docs/en-d7-ask.png" width="24%" alt="The question before a cut"> <img src="docs/en-d45-last.png" width="24%" alt="When each device was last here"> <img src="docs/en-d45-last-report.png" width="24%" alt="The report about one device">
 
 Tap **Devices**, and then any device:
 
@@ -63,8 +63,9 @@ Tap **Devices**, and then any device:
 - **Safe DNS**, at the bottom of the screen, stops adult and harmful sites for the whole home, and goes back to what was there before. Not a complete lock: a browser with Secure DNS, or a VPN, gets around it.
 - **Guest Wi-Fi**, at the bottom of the screen: only on and off, and never on without a password or with old protection (WEP).
 - **Who uses the internet now?** Ten seconds after the list opens, the app counts again by itself and says **busy now** or **online, quiet**. The router counts for each connection (all of the Wi-Fi, and each cable port), **not for each device**, and the app does not guess: when several devices share a busy connection, it says so with their number and picks nobody. **Usage** shows each connection now, in the last minutes and in the last hours, from the times that you opened the list. Tap a device for the strength of its Wi-Fi signal and when it was last seen busy or online.
+- **When was it here?** Under each device is when it was last busy, how long it has been online or how long it has been off, such as `5m` or `2h`, with a colour and a picture for each unit. Tap a device and then **Device report** for when it joined and left, and for how long. This comes from the router's own log, which is only read when you open Devices: **nothing runs in the background**. The log only has the router's own Wi-Fi and its last 200 lines. What is not known is shown as **nobody saw**.
 - **Colours:** the card of a person is all blue, Wi-Fi pink, cable copper, online white, busy now lime. Protected is green, this phone light blue, a cut red, daily hours violet, a guest or a new device yellow, and away a quiet grey. Every label also says it in words.
-- 0.6.0 was tried on a real phone with a real router and works. The counters of 0.7.0 were read from a real router by the computer, and are not confirmed from a real phone yet. The guest Wi-Fi has been **tested against a pretend router only** so far.
+- 0.6.0 was tried on a real phone with a real router and works. The counters of 0.7.0 and the log of 0.8.0 were read from a real router by the computer, and are not confirmed from a real phone yet. The guest Wi-Fi has been **tested against a pretend router only** so far.
 - **Random MAC:** a phone that changes its address escapes a cut. The list marks such devices.
 - Rules made on the router's own page are never touched. The app's own rules are the same as those of the Windows program, so you can cut here and restore there.
 

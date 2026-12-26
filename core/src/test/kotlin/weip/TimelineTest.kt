@@ -93,6 +93,11 @@ class TimelineTest {
         assertEquals(listOf(-60.0 to -50.0, -21.0 to 0.0), found.there[PHONE].minutes())
     }
 
+    @Test fun `who leaves first after a restart was not there all the time since`() {
+        val lines = listOf(line(-60, TV, true), LogLine(old), LogLine(old.plusSeconds(60)), line(-20), line(-10, PHONE))
+        assertNull(readLog(lines, noon, here).there[PHONE])
+    }
+
     @Test fun `two restarts in a row`() {
         val lines = listOf(
             line(-60, PHONE, true), LogLine(old), LogLine(old.plusSeconds(60), PHONE, true),
@@ -221,6 +226,16 @@ class TimelineTest {
         host(TV).active = false
         later(280)
         assertEquals(listOf(Hint.LEFT to 300L), control.look().said(TV))
+    }
+
+    @Test fun `one that left the Wi-Fi and was there by cable later`() {
+        router.join(TV, at = ago(60))
+        router.join(TV, on = false)
+        later(3600)
+        control.look() // online, whatever the log says
+        host(TV).active = false
+        later(600)
+        assertEquals(listOf(Hint.LAST to 600L), control.look().said(TV))
     }
 
     @Test fun `busy and idle, and a person like the most active device`() {

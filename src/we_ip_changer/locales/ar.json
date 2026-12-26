@@ -589,6 +589,7 @@
   "age_minutes": "{minutes} دقيقة",
   "age_hours": "{hours} ساعة و{minutes} دقيقة",
   "usage_way": "{way}‏ {what}",
+  "usage_soon": "بنشوف مين بيستخدم النت دلوقتي. النتيجة هتظهر هنا بعد حوالي 10 ثواني.",
   "usage_quiet": "ساكت",
   "usage_now": "الحركة دلوقتي: {ways}.",
   "use_busy": "شغال دلوقتي: {speed} في آخر {seconds} ثانية.",

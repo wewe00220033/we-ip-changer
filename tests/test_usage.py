@@ -231,6 +231,12 @@ def counted(devices, window, fake, pace):  # noqa: F811
     return after
 
 
+def _status(devices):
+    """Without the line breaks and direction marks, which depend on the font."""
+    marks = dict.fromkeys(map(ord, "\u202a\u202b\u202c\u200f\u200e"))
+    return " ".join(devices.status["text"].translate(marks).split())
+
+
 def test_busy_and_quiet_look_different(devices, counted, fake):  # noqa: F811
     fake.hosts[2]["Layer2Interface"] = "LAN4"
     counted(LAN4=3 * MB)
@@ -240,7 +246,7 @@ def test_busy_and_quiet_look_different(devices, counted, fake):  # noqa: F811
     names = {str(image): name for name, image in devices.pictures.items()}
     assert [names[picture[key]] for key in (PC, PHONE, TV)] == [("wifi", ""), ("wifi", ""), ("cable", "busy")]
     speed = gui_home.speed_text(300_000)
-    assert speed in devices.status["text"] and i18n.text("usage_quiet") in devices.status["text"]
+    assert speed in _status(devices) and i18n.text("usage_quiet") in _status(devices)
     devices.choose(TV)
     assert i18n.text("use_busy", speed=speed, seconds=10) in " ".join(devices.details["text"].split())
     devices.click("ui_cut")
@@ -279,10 +285,32 @@ def test_the_second_count_waits_for_an_open_question(devices, window, counted, f
     assert not window.worker and window.errors == []
 
 
+def _says_soon(devices):
+    return i18n.text("usage_soon") in _status(devices)
+
+
+def test_the_place_of_the_numbers_is_taken_from_the_beginning(devices, window, counted, fake):  # noqa: F811
+    assert _says_soon(devices)
+
+    def place():
+        window.root.update()
+        return devices.table.winfo_rooty() - devices.box.winfo_rooty()
+
+    before = place()
+    counted(LAN4=3 * MB)
+    assert not _says_soon(devices) and place() == before
+    fake.counts = False
+    devices.refresh()
+    window.settle()
+    assert not _says_soon(devices)
+
+
 def test_a_problem_with_the_second_count_leaves_the_list_alone(devices, window, counted, fake):  # noqa: F811
+    devices.choose(TV)
     fake.other_admin = True
     devices._measure()
     window.settle()
+    assert not _says_soon(devices) and devices.table.selection() == (TV,)
     assert len(devices.home.rows) == 4 and devices.problem["text"].strip("\u202b\u202c") == ""
     assert devices.timer is None and devices.buttons["ui_refresh"]["state"] == "normal"
 

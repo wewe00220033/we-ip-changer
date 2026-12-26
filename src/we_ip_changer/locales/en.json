@@ -589,6 +589,7 @@
   "age_minutes": "{minutes} min",
   "age_hours": "{hours} h {minutes} min",
   "usage_way": "{way} {what}",
+  "usage_soon": "Checking who uses the internet now. The result comes here in about 10 seconds.",
   "usage_quiet": "quiet",
   "usage_now": "Traffic now: {ways}.",
   "use_busy": "Busy now: {speed} in the last {seconds} seconds.",

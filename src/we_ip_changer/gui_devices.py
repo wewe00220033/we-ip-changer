@@ -58,6 +58,7 @@ class DevicesDialog:
         self.box, self.problem = window._dialog("ui_devices", resizable=True)
         self.box.reopen = lambda: DevicesDialog(window, directed, colors, self.home)
         self.timer = None  # until the second count
+        self.counting = False  # is it still to come?
         self.covers = False  # as large as the maximised window behind it
         self._draw()
         self._fit()
@@ -287,7 +288,8 @@ class DevicesDialog:
             else:
                 yield text("device_online" if row.device.active else "device_away")
 
-    def _fill(self):
+    def _fill(self, breaks=0):
+        """With at least so many line breaks above the table, which then stays where it is."""
         chosen = self.table.selection()
         self.table.delete(*self.table.get_children())
         for rows in self.home.people:
@@ -314,6 +316,8 @@ class DevicesDialog:
         else:
             self.known.pack_forget()
         self.status.say(" ".join(self._summary()))
+        shown = self.status["text"]
+        self.status.configure(text=shown + "\n" * (breaks - shown.count("\n")))
         self._fit()  # new devices make the lines above the table longer
         self._selected()
 
@@ -397,6 +401,8 @@ class DevicesDialog:
             yield text("devices_count", online=online, count=count) if count else text("devices_none")
         if moving := gui_home.moving(home):
             yield moving
+        elif self.counting:  # in the place of that sentence, so the list hardly moves later
+            yield text("usage_soon")
 
     def _selected(self):
         """The buttons follow the chosen device and what is cut now."""
@@ -513,7 +519,7 @@ class DevicesDialog:
         return None
 
     def _show(self, home):
-        self.home = home
+        self.home, self.counting = home, bool(home.usage)
         self._fill()
         self._measure_later(usage.WAIT)
 
@@ -533,13 +539,15 @@ class DevicesDialog:
             return self._measure_later(2)
 
         def finished(found):
+            self.counting = False
             if self.window.is_open(self.box):
                 self.home = replace(self.home, usage=found)  # names may have changed since
-                self._fill()
+                self._fill(self.status["text"].count("\n"))
 
         def failed(_):
+            self.counting = False
             if self.window.is_open(self.box):
-                self._selected()
+                self._fill(self.status["text"].count("\n"))
 
         self.window.run(lambda service: Control(service).measure(self.home), finished, quiet=True, failed=failed)
         self._selected()

@@ -327,7 +327,8 @@ def test_long_names_and_many_devices_are_visible(devices, window, fake):  # noqa
 def test_a_narrow_screen_loses_other_columns_before_names(devices, window, fake):  # noqa: F811
     fake.hosts.append(host("00:00:5E:00:53:20", "Somebodys-Very-Long-Phone-Name-Wireless", "192.168.1.20"))
     widths = devices.widths
-    window.space = sum(widths.values()) + window.px(60), 5000  # enough only for short names
+    # Enough only for short names, and no more than the screen really has.
+    window.space = min(sum(widths.values()) + window.px(60), window.root.winfo_screenwidth()), 5000
     devices.refresh()
     window.settle()
     font = tkfont.Font(window.root, window.font(12))
@@ -338,6 +339,21 @@ def test_a_narrow_screen_loses_other_columns_before_names(devices, window, fake)
     window.settle()
     assert "00:00:5E:00:53:20" in devices.details["text"]
     assert devices.box.winfo_reqwidth() <= window.space[0]
+
+
+def test_empty_room_goes_before_a_part_of_a_name(devices, window, fake):  # noqa: F811
+    fake.hosts.append(host("00:00:5E:00:53:20", "Somebodys-Very-Long-Phone-Name-Wireless", "192.168.1.20"))
+    font, widths = tkfont.Font(window.root, window.font(12)), devices.widths
+    name = font.measure(devices.directed("Somebodys-Very-Long-Phone-Name-Wireless"))
+    # The other columns are gone, and the state may not have all the room for its longest words.
+    window.space = name + widths["state"] + widths["last"] + devices.signs + window.px(40), 5000
+    devices.refresh()
+    window.settle()
+    table = devices.table
+    assert list(table["displaycolumns"]) and set(table["displaycolumns"]) == {"name", "state", "last"}
+    for key in table.get_children():
+        for column in ("name", "state", "last"):
+            assert font.measure(table.set(key, column)) < devices.wanted[column], column
 
 
 def test_a_long_explanation_keeps_the_buttons_on_the_screen(devices, window, fake):  # noqa: F811

@@ -148,6 +148,10 @@ class DevicesDialog:
         for spare in ("mac", "via", "ip"):  # the explanation and the copy buttons still have these
             if sum(wanted.values()) + edges > w.space[0]:
                 del wanted[spare]
+        for name, said in ("state", states), ("last", ages):  # no more than they need now
+            over = max(sum(wanted.values()) + edges - w.space[0], 0)
+            title = self.measure_title(self.directed(text("column_" + name)))
+            wanted[name] -= min(over, wanted[name] - max([title, *map(self.measure, said)]) - w.px(24))
         wanted["name"] -= max(sum(wanted.values()) + edges - w.space[0], 0)
         self.wanted = wanted
         self.table.configure(displaycolumns=_in_order(wanted))
@@ -189,7 +193,7 @@ class DevicesDialog:
     def _table(self, parent):
         w, colors = self.window, self.colors
         font = tkfont.Font(parent, w.font(12))
-        self.measure = font.measure
+        self.measure, self.measure_title = font.measure, tkfont.Font(parent, w.font(12, "bold")).measure
         look = ttk.Style(parent)
         look.configure("Devices.Treeview", background=colors["back"], fieldbackground=colors["back"],
                        foreground=colors["text"], borderwidth=0, font=w.font(12),

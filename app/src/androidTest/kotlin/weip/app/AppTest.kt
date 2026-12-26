@@ -55,13 +55,19 @@ import weip.Login
 import weip.NEXT_COUNT
 import weip.Net
 import weip.Outcome
+import weip.Presence
 import weip.PublicIp
 import weip.PublicLookup
 import weip.ROUTERS
+import weip.Sight
+import weip.Sighting
 import weip.Text
 import weip.Try
 import weip.WifiOpen
+import weip.ageText
 import weip.edit
+import weip.lastingText
+import weip.signalText
 import weip.toJson
 
 /** The whole app on a real Android system, against a pretend router inside the same phone. The
@@ -96,7 +102,7 @@ class AppTest {
         waitForWork()
         Work.connect = realConnect
         Work.nextCount = NEXT_COUNT
-        File(context.filesDir, "traffic.json").delete()
+        for (name in listOf("traffic.json", "presence.json")) File(context.filesDir, name).delete()
         vault.forget()
         router.close()
     }
@@ -885,6 +891,9 @@ class AppTest {
         for (back in listOf(R.color.person_head, R.color.person_inside)) {
             for (words in listOf(R.color.text, R.color.dim, R.color.hours_text, R.color.hint_text)) assertTrue(contrast(words, back) >= 4.5)
         }
+        for (look in Look.entries.filter { it.bare }) {
+            for (back in listOf(R.color.person_head, R.color.person_inside)) assertTrue("$look", contrast(look.text, back) >= 4.5)
+        }
         assertTrue(contrast(R.color.text, R.color.plain) >= 4.5)
         assertEquals("no two states look the same", Look.entries.size, Look.entries.map { context.getColor(it.text) to context.getColor(it.back) }.toSet().size)
     }
@@ -941,7 +950,7 @@ class AppTest {
             picture("$name-usage")
             choose(R.string.close)
             tap("my-phone")
-            assertTrue(asked(), getString(R.string.device_signal, getString(R.string.signal_3), isolated("-41")) in asked())
+            assertTrue(asked(), getString(R.string.device_signal, getString(R.string.signal_3), signalText(-41)) in asked())
             picture("$name-menu")
             choose(R.string.close)
             Thread.sleep(8000)
@@ -963,6 +972,66 @@ class AppTest {
         Settings(context).textSize = Settings.TEXT_SIZES.last()
         try {
             whoIsBusy("ar", "ar-d44-biggest-busy")
+        } finally {
+            Settings(context).textSize = 100
+        }
+    }
+
+    /** The line with how long ago, and the report about one device. */
+    private fun whenItWasHere(language: String, name: String = "$language-d45-last") {
+        Work.nextCount = 6
+        val now = LocalDateTime.now()
+        router.hosts[0] = FakeRouter.Host(FakeRouter.PHONE, "my-phone", FakeRouter.PHONE_IP, signal = -41)
+        for ((hours, on) in listOf(5L to true, 3L to false, 2L to true)) router.join(FakeRouter.PHONE, on, now.minusHours(hours))
+        router.join(FakeRouter.TV, false, now.minusMinutes(12))
+        for (host in router.hosts) if (host.mac in listOf(FakeRouter.TV, FakeRouter.KID_CABLE)) host.active = false
+        Settings(context).devicesShown = "ALL"
+        atHome(language) {
+            val shelf = Shelf(context)
+            val id = org.json.JSONObject(shelf.presence()!!).getString("router")
+            val day = 86_400L
+            val seconds = System.currentTimeMillis() / 1000
+            fun seen(ago: Long) = listOf(Sighting(seconds - ago, seconds - ago, Sight.ONLINE))
+            val old = Presence.of(shelf.presence(), id)
+            shelf.notePresence(old.copy(seen = old.seen + mapOf(FakeRouter.KID_CABLE to seen(3 * day + 60), FakeRouter.KID to seen(30 * day + 60))).toText(id))
+            press(R.id.refresh)
+            waitForWork()
+            router.move("LAN1", down = 9_000_000)
+            waitFor(20) { onScreen { Work.home!!.usage!!.now != null && !Work.uncounted } }
+            waitFor { router.session == null }
+            fun last(device: String) = onScreen { lines().first { device in it.said(R.id.name) }.findViewById<Pills>(R.id.last).words }
+            fun said(words: Int, ago: Long) = getString(words, ageText(ago))
+            assertEquals(listOf(said(R.string.glance_on, 2 * 3600)), last("my-phone"))
+            assertEquals(listOf(said(R.string.glance_left, 12 * 60)), last("tv"))
+            assertEquals(listOf(said(R.string.glance_last, 3 * day)), last("Kid-Phone-Ethernet"))
+            assertEquals(listOf(said(R.string.glance_last, 30 * day)), last("Kid-Phone-Wireless"))
+            assertTrue("${last("desktop")}", "Mb/s" in last("desktop").single())
+            assertTrue(state("my-phone"), signalText(-41) in state("my-phone"))
+            checkPills()
+            picture(name)
+            tap("my-phone")
+            choose(R.string.timeline)
+            val report = asked()
+            for (hours in listOf(1L, 4L)) assertTrue(report, lastingText(hours * 3600) in report) // the break, and all together
+            assertTrue(report, getString(R.string.timeline_note) in report && signalText(-41) in report)
+            picture("$name-report")
+            choose(R.string.close)
+            tap("desktop")
+            choose(R.string.timeline)
+            assertTrue(asked(), getString(R.string.timeline_note_cable) in asked() && getString(R.string.timeline_alone) in asked())
+            picture("$name-cable")
+            choose(R.string.close)
+        }
+    }
+
+    @Test fun whenItWasHereInArabic() = whenItWasHere("ar")
+
+    @Test fun whenItWasHereInEnglish() = whenItWasHere("en")
+
+    @Test fun whenItWasHereWithTheBiggestText() {
+        Settings(context).textSize = Settings.TEXT_SIZES.last()
+        try {
+            whenItWasHere("ar", "ar-d46-biggest-last")
         } finally {
             Settings(context).textSize = 100
         }

@@ -116,6 +116,11 @@ interface Books {
     fun traffic(): String?
 
     fun noteTraffic(text: String)
+
+    /** When the devices were here, as `Presence` writes it. */
+    fun presence(): String?
+
+    fun notePresence(text: String)
 }
 
 /** Null for a damaged note, which counts as unknown. */

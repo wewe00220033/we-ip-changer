@@ -29,6 +29,7 @@ import weip.clockText
 import weip.edit
 import weip.endOf
 import weip.oneDevice
+import weip.signalText
 import weip.unmarked
 
 /** Everyone at home. What the buttons do to the router is in `Control`. */
@@ -171,7 +172,7 @@ class DevicesActivity : Screen() {
             card.setBackgroundResource(R.drawable.card_person)
             card.clipToOutline = true // the corners stay round
             card.setPaddingRelative((6 * resources.displayMetrics.density).toInt(), 0, 0, 0)
-            val head = line(card, name, "", listOfNotNull(state) + online + listOfNotNull(hours), colour(rows)) { open(home, rows) }
+            val head = line(card, name, "", hints(home.glance(rows)), listOfNotNull(state) + online + listOfNotNull(hours), colour(rows)) { open(home, rows) }
             head.setBackgroundColor(getColor(R.color.person_head))
             head.findViewById<TextView>(R.id.name).run { sign(R.drawable.sign_person, currentTextColor) }
             card.addView(head)
@@ -181,12 +182,12 @@ class DevicesActivity : Screen() {
             val name = if (inside) "•  " + isolated(row.device.name.ifEmpty { row.device.key }) else isolated(row.name)
             val details = listOf(isolated(row.device.ip), isolated(row.device.key).takeIf { row.name != row.device.key })
                 .filterNot { it.isNullOrEmpty() || it == isolated("") }.joinToString("  ")
-            card.addView(line(card, name, details, states(home, row), colour(listOf(row))) { open(home, listOf(row)) })
+            card.addView(line(card, name, details, hints(home.glance(row)), states(home, row), colour(listOf(row))) { open(home, listOf(row)) })
         }
         return card
     }
 
-    private fun line(card: ViewGroup, name: String, details: String, state: List<Pill>, colour: Int, action: () -> Unit): View =
+    private fun line(card: ViewGroup, name: String, details: String, last: List<Pill>, state: List<Pill>, colour: Int, action: () -> Unit): View =
         layoutInflater.inflate(R.layout.device, card, false).apply {
             findViewById<TextView>(R.id.name).run {
                 text = name
@@ -196,6 +197,7 @@ class DevicesActivity : Screen() {
                 text = details
                 visibility = if (details.isEmpty()) View.GONE else View.VISIBLE
             }
+            findViewById<Pills>(R.id.last).show(last)
             findViewById<Pills>(R.id.state).show(state)
             isEnabled = !Work.busy
             setOnClickListener { action() }
@@ -244,7 +246,9 @@ class DevicesActivity : Screen() {
             row.otherRule?.let { Pill(getString(R.string.device_rule, isolated(it)), Look.NOTICE) },
             active(home, row).takeIf { row.device.active && !offline },
             away().takeIf { !row.device.active },
-            link(row).takeIf { row.device.active },
+            link(row)?.takeIf { row.device.active }?.run {
+                Pill(listOfNotNull(words, row.device.signal?.let(::signalText)).joinToString(" "), look, sign)
+            },
             hours.takeIf { !row.resting },
             said(R.string.device_made_up, Look.HINT, row.device.madeUpMac),
             said(R.string.device_wifi_out, Look.NOTICE, home.wifiOff.isEmpty() && home.letsIn(row.device.key) == false && row.device.port.isEmpty()),
@@ -282,6 +286,7 @@ class DevicesActivity : Screen() {
         } else {
             Choice(getString(R.string.guest)) { guest(target) }
         }
+        choices += Choice(getString(R.string.timeline)) { openTimeline(home, rows, title) }
         choices += Choice(getString(R.string.daily), half = true) { daily(target) }
         choices += Choice(getString(R.string.rename), half = true) { openRename(home, row) }
         choices += Choice(getString(R.string.same_person), half = true) { openLink(home, row) }
@@ -301,6 +306,13 @@ class DevicesActivity : Screen() {
         choices += Choice(getString(R.string.forget_device), half = true) { forget(home, rows, title) }
         choices += Choice(getString(R.string.close), half = true)
         menu(isolated(title), about(home, rows), choices)
+    }
+
+    /** When each of these devices was here, in one long text to read and copy. */
+    private fun openTimeline(home: Home, rows: List<Row>, title: String) {
+        val text = coloured(*rows.flatMap { timeline(home, it) }.toTypedArray(), between = "\n")
+        val choices = listOf(Choice(getString(R.string.copy_text), half = true) { copy(unmarked(text.toString())) }, Choice(getString(R.string.close), half = true))
+        menu(getString(R.string.timeline_of, isolated(title)), text, choices)
     }
 
     private class Target(val home: Home, val rows: List<Row>, val title: String)
@@ -467,9 +479,9 @@ class DevicesActivity : Screen() {
     // --- the guest network, and the DNS of the home ----------------------------------------------
 
     /** Paragraphs, each in its own colour. */
-    private fun coloured(vararg parts: Pair<String, Int>) = SpannableStringBuilder().apply {
+    private fun coloured(vararg parts: Pair<String, Int>, between: String = "\n\n") = SpannableStringBuilder().apply {
         for ((words, colour) in parts) {
-            if (isNotEmpty()) append("\n\n")
+            if (isNotEmpty()) append(between)
             append(words, ForegroundColorSpan(getColor(colour)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }

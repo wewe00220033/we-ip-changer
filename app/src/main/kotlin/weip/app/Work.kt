@@ -175,7 +175,7 @@ object Work {
             main.post {
                 measuring = false
                 // Names may have changed since, and a newer list has its own numbers.
-                if (found != null) home = home?.let { if (it.clock === seen.clock) it.copy(usage = found) else it }
+                if (found != null) home = home?.let { if (it.clock === seen.clock) it.copy(usage = found.usage, presence = found.presence) else it }
                 onChange?.invoke()
             }
         }

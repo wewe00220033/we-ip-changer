@@ -93,6 +93,7 @@ class Shelf(private val context: Context) : Books {
     private val open = AtomicFile(File(context.filesDir, "wifi-open.json"))
     private val dns = AtomicFile(File(context.filesDir, "dns-before.json"))
     private val traffic = AtomicFile(File(context.filesDir, "traffic.json"))
+    private val presence = AtomicFile(File(context.filesDir, "presence.json"))
 
     override fun load() = if (file.baseFile.exists()) Book.of(String(file.readFully())) else Book()
 
@@ -118,6 +119,10 @@ class Shelf(private val context: Context) : Books {
     override fun traffic() = if (traffic.baseFile.exists()) String(traffic.readFully()) else null
 
     override fun noteTraffic(text: String) = write(traffic, text)
+
+    override fun presence() = if (presence.baseFile.exists()) String(presence.readFully()) else null
+
+    override fun notePresence(text: String) = write(presence, text)
 
     private fun write(target: AtomicFile, text: String) {
         val stream = target.startWrite()

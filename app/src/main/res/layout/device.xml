@@ -13,6 +13,8 @@
 
     <TextView android:id="@+id/name" style="@style/Words" android:textSize="20sp" android:textStyle="bold" />
     <TextView android:id="@+id/details" style="@style/Words" android:textColor="@color/dim" android:textSize="16sp" />
+    <weip.app.Pills android:id="@+id/last" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="2dp" />
     <weip.app.Pills android:id="@+id/state" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="6dp" />
 </LinearLayout>

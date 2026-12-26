@@ -56,6 +56,16 @@ class FakeRouter : AutoCloseable {
     val traffic = listOf("LAN1", "LAN2", "LAN3", "LAN4", "WIFI").associateWith { LongArray(4) }
     @Volatile var counts = true // does it have the page with the counters?
 
+    /** Lines of its own log, the newest first. */
+    val journal: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+    @Volatile var journalLevel: String? = "Debug" // null: there is no such page
+
+    /** One more line in its log about somebody who joined its Wi-Fi, or left. */
+    fun join(mac: String, on: Boolean = true, at: LocalDateTime = clock()) {
+        val time = at.truncatedTo(ChronoUnit.SECONDS).plusNanos(1).toString().take(19).replace('T', ' ')
+        journal.add(0, "$time|User Level|Notice| $mac is ${if (on) "connected" else "disconnected"}.")
+    }
+
     /** Real counters begin again after 32 bits. */
     fun move(way: String, down: Long = 0, up: Long = 0) = synchronized(this) {
         listOf(down, up, down / 1000, up / 1000).forEachIndexed { n, more -> traffic.getValue(way).let { it[n] = (it[n] + more) % (1L shl 32) } }
@@ -264,6 +274,8 @@ class FakeRouter : AutoCloseable {
             path.startsWith(GUEST) -> list(listOfNotNull(guest?.let { if ("showpass=true" in path) it else it + ("WpaPreSharedKey" to "********") }))
             path == LAN -> list(listOf(lan))
             path == PORTS && counts -> list(traffic.keys.filter { it != "WIFI" }.map { counters(it) + ("ID" to it) })
+            path == LOG && journalLevel != null ->
+                Reply("while(1); /*${toJson(mapOf("LogContent" to journal.toList().joinToString("\n"), "DisplayLevel" to journalLevel!!, "DisplayType" to 0))}*/")
             path == AIR_COUNTS && counts -> list(listOf(counters("WIFI") + ("name" to "example")))
             else -> Reply("", 404)
         }
@@ -376,6 +388,7 @@ class FakeRouter : AutoCloseable {
         const val LAN = "/api/ntwk/lan_server"
         const val PORTS = "/api/ntwk/lan_info"
         const val AIR_COUNTS = "/api/ntwk/wifi_info"
+        const val LOG = "/api/system/loginfo"
         const val WIFI_ID = "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1."
         const val PHONE_IP = "192.168.1.8"
         const val PC = "00:00:5E:00:53:01"
@@ -430,6 +443,9 @@ class FakeBooks(var book: Book = Book()) : Books {
     var traffic: String? = null
     override fun traffic() = traffic
     override fun noteTraffic(text: String) { traffic = text }
+    var presence: String? = null
+    override fun presence() = presence
+    override fun notePresence(text: String) { presence = text }
     override fun noteWifiOpen(open: WifiOpen) { this.open = if (open.lists.isEmpty()) null else open.toText() }
 }
 

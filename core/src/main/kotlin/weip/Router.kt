@@ -41,6 +41,9 @@ interface Router {
     /** What each way into the home has carried so far. Empty for a model that does not count. */
     fun traffic(): Map<String, Moved>
 
+    /** Who joined and left the router's own Wi-Fi, the oldest first. Null where that is not known. */
+    fun log(): List<LogLine>? = null
+
     fun wifiLists(): List<WifiList>
 
     /** Replaces the whole list and its mode at once, so a wrong one locks everybody out. */

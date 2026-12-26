@@ -33,6 +33,7 @@ data class Home(
     val wifiUntil: LocalDateTime? = null, // when to use them again, on this phone's clock
     val wifiBlocks: Boolean = false, // the router keeps certain devices out instead
     val usage: Usage? = null, // who uses the network now, where that is known
+    val presence: Presence? = null, // who was here when
 ) {
     /** The rule for the home, while there is one. */
     val cut = rows.firstNotNullOfOrNull { row -> row.cut?.takeIf { it.use == Use.HOME } }
@@ -63,6 +64,20 @@ data class Home(
 
     /** What is known about its traffic now. A device that is cut only talks to the router. */
     fun traffic(row: Row) = usage?.devices?.get(row.device.key).takeIf { row.device.active && row.cut == null && !row.resting }
+
+    /** What to know about it at first sight. */
+    fun glance(row: Row) =
+        firstSight(row.device.key, row.device.active, traffic(row)?.takeIf { it.busy == true }?.speed, usage, presence)
+
+    /** The same for a person, who was here when any of the devices was. */
+    fun glance(rows: List<Row>): List<Glance> =
+        rows.filter { it.device.active }.ifEmpty { rows }.map { glance(it) }.filter { it.isNotEmpty() }
+            .minWithOrNull(
+                compareBy<List<Glance>>(
+                    { all -> all.first().hint.takeIf { it < Hint.LEFT } },
+                    { all -> all.first().run { if (hint == Hint.BUSY) -value else value } }, // the fastest, or the latest
+                ),
+            ).orEmpty()
 
     fun row(key: String) = rows.firstOrNull { it.device.key == key }
 
@@ -116,12 +131,16 @@ data class Home(
         private val HOW = Regex("-(wireless|ethernet)$")
 
         /** The router adds how a device is connected, so one phone appears under two names. */
-        private fun names(row: Row) = listOf(row.name, row.device.name, row.device.host)
+        private fun names(row: Row) = listOf(row.device.name, row.device.host)
             .filter { it.isNotEmpty() }.map { it.lowercase().replace(HOW, "") }.toSet()
 
-        /** May these be one device? One that is online twice is two devices, perhaps of one model. */
+        /** May these be one device? One that is online twice is two devices, perhaps of one model. And
+         * the user has already said who is who by giving names, or by protecting: two phones of one
+         * model have the same name on the router. */
         private fun alike(one: Row, two: Row) =
-            !(one.device.active && two.device.active) && names(one).any { it in names(two) }
+            !(one.device.active && two.device.active) && !(settled(one) && settled(two)) && names(one).any { it in names(two) }
+
+        private fun settled(row: Row) = row.named || row.guardedItself || row.mine
 
         /** With everyone who has a name, so that a person's other phone is there before it joins, and
          * without those taken off the list. What a rule is about stays in sight. */
@@ -214,12 +233,43 @@ class Control(
         }
         val book = books.load()
         val home = Home(Home.named(Home.listed(rows, book), book), clock, Duration.between(clock.now, pace.clock()))
-        return withWifi(session, home).copy(usage = count(session, devices.values, mine))
+        val counted = withWifi(session, home).copy(usage = count(session, devices.values, mine))
+        return counted.copy(presence = watch(session, counted, read = true))
     }
 
-    /** Counts again a little later, which tells what goes on now. Nothing else is asked. */
-    fun measure(home: Home): Usage? = sessions.open { session ->
-        count(session, home.rows.map { it.device }, home.rows.filter { it.mine }.map { it.device.key }.toSet())
+    /** The same home, counted again a little later, which tells what goes on now. Nothing else is asked. */
+    fun measure(home: Home): Home = sessions.open { session ->
+        val usage = count(session, home.rows.map { it.device }, home.rows.filter { it.mine }.map { it.device.key }.toSet())
+        val counted = home.copy(usage = usage ?: home.usage)
+        counted.copy(presence = watch(session, counted) ?: home.presence)
+    }
+
+    private fun seconds() = pace.clock().atZone(ZoneId.systemDefault()).toEpochSecond()
+
+    /** Adds who is here to what is known from before, with the router's own log when it is read.
+     * Like the counts it is only worth knowing. */
+    private fun watch(session: Session, home: Home, read: Boolean = false): Presence? {
+        if (session.presence != null) return session.presence
+        val now = seconds()
+        val log = try {
+            if (read && home.clock.right) session.askOnce(Router::log)?.ifEmpty { null }?.let { readLog(it, home.clock.now, now) } else null
+        } catch (e: AppError) {
+            null
+        }
+        val sights = home.rows.associate { row ->
+            row.device.key to when {
+                !row.device.active -> Sight.AWAY
+                home.traffic(row)?.busy == true -> Sight.BUSY
+                else -> Sight.ONLINE
+            }
+        }
+        val onAir = home.rows.filter { it.device.active && it.device.wifi }.map { it.device.key }
+        try {
+            session.presence = Presence.of(books.presence(), session.id).plus(now, sights, log, onAir).also { books.notePresence(it.toText(session.id)) }
+        } catch (e: AppError) {
+            // The list shows everything else.
+        }
+        return session.presence
     }
 
     /** Only worth knowing, so the list never fails because of it. Once is enough for a cut, which
@@ -228,7 +278,7 @@ class Control(
         if (session.usage != null) return session.usage
         try {
             val ways = session.askOnce(Router::traffic).ifEmpty { return null }
-            val count = Count(pace.clock().atZone(ZoneId.systemDefault()).toEpochSecond(), ways, ownTraffic())
+            val count = Count(seconds(), ways, ownTraffic())
             session.usage = Usage.of(books.traffic(), session.id).plus(count, devices, mine).also { books.noteTraffic(it.toText(session.id)) }
         } catch (e: AppError) {
             // The list shows everything else.

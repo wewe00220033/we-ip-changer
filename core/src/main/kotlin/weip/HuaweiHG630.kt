@@ -233,6 +233,22 @@ class HuaweiHG630(
         return ports + (AIR to air)
     }
 
+    /** Null for a log that is set to leave such lines out, because then nothing follows from it. */
+    override fun log(): List<LogLine>? {
+        val reply = list(LOG_API).firstOrNull()?.takeIf { it.has("LogContent") } ?: throw AppError(Text.REPLY_UNREADABLE)
+        if (reply.text("DisplayType") != "0" || reply.text("DisplayLevel") !in ALL_LINES) return null
+        return reply.text("LogContent").lines().mapNotNull { line ->
+            val (time, words) = LOG_LINE.matchEntire(line.trim())?.destructured ?: return@mapNotNull null
+            val at = try {
+                LocalDateTime.parse(time.replace(' ', 'T'))
+            } catch (e: DateTimeException) {
+                return@mapNotNull null
+            }
+            val (mac, how) = JOINED.matchEntire(words)?.destructured ?: return@mapNotNull LogLine(at)
+            LogLine(at, macKey(mac), how.equals("connected", ignoreCase = true))
+        }.asReversed().toList()
+    }
+
     override fun clock(): Clock {
         val reply = list(CLOCK_API).first()
         try {
@@ -326,6 +342,12 @@ class HuaweiHG630(
         private const val LAN_API = "/api/ntwk/lan_server" // what devices are told when they join
         private const val PORTS_API = "/api/ntwk/lan_info" // the page "Statistics"
         private const val AIR_API = "/api/ntwk/wifi_info"
+        private const val LOG_API = "/api/system/loginfo" // its last 200 lines, which a restart does not delete
+
+        // "2026-03-02 20:00:00|User Level|Notice|phone 00:00:5E:00:53:01 is connected."
+        private val LOG_LINE = Regex("""(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\|[^|]*\|[^|]*\|(.*)""")
+        private val JOINED = Regex("""(?:.*\s)?([0-9A-F]{2}(?::[0-9A-F]{2}){5}) is (connected|disconnected)\.?\s*""", RegexOption.IGNORE_CASE)
+        private val ALL_LINES = listOf("Debug", "Informational", "Notice") // levels of a log that has these lines
         private const val DAILY = "0" // values of "TimeMode"
         private const val WEEKLY = "1"
         private val DAYS = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")

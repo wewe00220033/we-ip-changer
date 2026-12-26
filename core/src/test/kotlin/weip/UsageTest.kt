@@ -89,7 +89,7 @@ class UsageTest {
         assertTrue(home.usage!!.devices.isEmpty())
         later(10, "LAN1" to 3 * MB)
         val asked = router.calls.size
-        val now = home.copy(usage = control.measure(home))
+        val now = control.measure(home)
         assertEquals(mapOf(PHONE to false, TV to false, PC to true, KID_CABLE to false), now.usage!!.devices.mapValues { it.value.busy })
         assertEquals(300_000.0, now.traffic(now.row(PC)!!)!!.speed, 1.0)
         val read = router.calls.drop(asked).filter { it.method == "GET" }.map { it.path }

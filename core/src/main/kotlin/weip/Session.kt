@@ -12,6 +12,9 @@ class Session internal constructor(
     /** What goes through the network, once it was counted in this session. */
     internal var usage: Usage? = null
 
+    /** Who was here when, once the router's log was read. */
+    internal var presence: Presence? = null
+
     /** Tells two routers apart. */
     internal val id get() = router.fingerprint ?: login.host
 

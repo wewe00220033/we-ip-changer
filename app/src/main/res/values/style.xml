@@ -40,6 +40,13 @@
     <color name="cable_text">#ffb37d</color>
     <color name="cable_back">#4d280f</color>
 
+    <!-- How long ago: from fresh to old. -->
+    <color name="age_seconds">#5eeaf5</color>
+    <color name="age_minutes">#a9c6ff</color>
+    <color name="age_hours">#e6c77a</color>
+    <color name="age_days">#f7b195</color>
+    <color name="age_months">#d9ccd0</color>
+
     <style name="App" parent="android:Theme.Material.NoActionBar">
         <item name="android:colorAccent">@color/title</item>
         <item name="android:colorPrimary">@color/back</item>

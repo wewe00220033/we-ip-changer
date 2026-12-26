@@ -17,6 +17,7 @@ from we_ip_changer.devices import (
 )  # fmt: skip
 from we_ip_changer.errors import AppError, NoReply
 from we_ip_changer.i18n import listed
+from we_ip_changer.usage import Usage
 
 ZONE = 15  # minutes; clocks that differ by such steps are in different time zones
 CHECKS = 3  # how often to look whether the router has taken a rule
@@ -53,7 +54,7 @@ class Home:
     wifi_off: tuple = ()  # those that would, but are not in use: everybody may join
     wifi_until: datetime | None = None  # when they are used again, on this computer's clock
     wifi_blocks: bool = False  # the router keeps certain devices out instead
-    usage: usage.Usage | None = None  # who uses the network now, where that is known
+    usage: Usage | None = None  # who uses the network now, where that is known
 
     @property
     def cut(self):

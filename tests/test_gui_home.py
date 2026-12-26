@@ -39,7 +39,7 @@ def test_every_line_is_easy_to_read(devices):  # noqa: F811
             tag = devices.table.tag_configure(name + place)
             assert contrast(str(tag["foreground"]), str(tag["background"])) >= 4.5, name + place
             seen.add((str(tag["foreground"]), str(tag["background"])))
-    assert len(seen) == 10  # a card and what is in it stand out unless the state matters more
+    assert len(seen) == 11  # a card and what is in it stand out unless the state matters more
     assert contrast("#ffffff", gui.COLORS["line"]) >= 4.5  # the chosen line
 
 
@@ -57,7 +57,7 @@ def test_each_state_has_a_colour_and_a_word(devices, window, fake):  # noqa: F81
     household.protect([TV], True)
     devices.refresh()
     window.settle()
-    assert (look(devices, PC), look(devices, TV)) == ("own", "own")
+    assert (look(devices, PC), look(devices, TV)) == ("own", "safe")
     assert badge(devices, PC, "device_mine") and badge(devices, TV, "device_protected")
     assert look(devices, PHONE) == "on" and badge(devices, PHONE, "device_online")
     assert look(devices, GUEST) == "notice" and badge(devices, GUEST, "device_new")
@@ -268,3 +268,14 @@ def test_the_dialogs_fit_on_a_small_screen(window, linked, fake, monkeypatch, la
         assert needed[0] <= 984 and needed[1] <= 668
 
     inner(window, lambda: show(devices, fake), measure)
+
+
+def test_my_own_things_and_protected_ones_look_different(devices, window):  # noqa: F811
+    household.rename([PC, PHONE], "Me")  # the phone is mine because it belongs to the same person
+    household.protect([TV], True)
+    devices.refresh()
+    window.settle()
+    assert look(devices, gui_devices.CARD + PC) == "own_card" and look(devices, PHONE) == "own_inside"
+    assert look(devices, TV) == "safe"
+    green = [name for name, (fore, _) in gui_devices.LOOKS.items() if int(fore[3:5], 16) > int(fore[1:3], 16) + 60]
+    assert [n for n in green if int(gui_devices.LOOKS[n][0][5:], 16) < 200] == ["safe"]  # nothing else is green

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.1
+
+- Protected devices are green in the list. They had the same light blue as your own device.
+- 0.11.0 was tried on a real HG630 V2, and its owner confirms that it works. The guest Wi-Fi has not been turned on there yet, because its protection is still WEP.
+
 ## 0.11.0
 
 Tested against a fake router only. On a real HG630 V2 the settings were read, and nothing was changed.

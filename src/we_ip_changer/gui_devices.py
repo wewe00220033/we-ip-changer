@@ -31,6 +31,7 @@ LOOKS = {
     "cut": ("#fca5a5", "#3a141b"),
     "rest": ("#d0c2fd", "#271d49"),  # offline now because of its daily hours
     "own": ("#7dd3fc", "#0c2b40"),
+    "safe": ("#6ee7b7", "#0b4030"),  # protected. Nothing else in the list is green
     "notice": ("#fcd34d", "#33270b"),  # a guest, a new one, or one whose address may change
     "on": ("#ffffff", "#0b1020"),
     "away": ("#93a0ba", "#0b1020"),
@@ -275,14 +276,13 @@ class DevicesDialog:
         self._fit()  # new devices make the lines above the table longer
         self._selected()
 
-    @staticmethod
-    def _color(rows):
+    def _color(self, rows):
         if all(row.cut for row in rows):
             return "cut"
         if all(row.cut or row.resting for row in rows):
             return "rest"
         if rows[0].guarded:
-            return "own"
+            return "own" if any(row.mine for row in self._mates(rows[0])) else "safe"
         active = [row for row in rows if row.device.active]
         if any(row.guest or row.new and not row.named for row in rows) or any(r.device.made_up_mac for r in active):
             return "notice"

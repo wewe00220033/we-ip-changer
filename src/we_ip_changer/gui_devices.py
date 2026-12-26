@@ -21,7 +21,7 @@ FILTERS = {  # a device that is cut stays visible, so that nobody forgets it
     "new": lambda row: not (row.named or row.mine),
 }
 CARD = "+"  # begins the id of a line that stands for a whole person
-MOST_ROWS, USUAL_ROWS, FEWEST_ROWS = 20, 8, 3
+MOST_ROWS, USUAL_ROWS, FEWEST_ROWS = 20, 8, 2
 PRESETS = (
     ("minutes", 5), ("minutes", 30), ("hours", 1), ("hours", 2), ("hours", 6), ("hours", 12), ("days", 1),
 )  # fmt: skip

@@ -8,9 +8,6 @@ on:
 permissions:
   contents: read
 
-env:
-  GRADLE: gradle --no-daemon
-
 jobs:
   core:
     runs-on: ubuntu-latest
@@ -22,8 +19,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
         with: {gradle-version: 8.10.2}
       - name: Test the router code against a pretend router
-        shell: bash
-        run: $GRADLE :core:test 2>&1 | tee build.log
+        run: bash .github/gradle.sh :core:test
       - if: failure()
         run: python3 .github/annotate.py build.log
 
@@ -45,8 +41,7 @@ jobs:
           echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/own.keystore"
           { echo "KEYSTORE_FILE=$RUNNER_TEMP/own.keystore"; echo "KEYSTORE_PASSWORD=$PASSWORD"; } >> "$GITHUB_ENV"
       - name: Build the APK
-        shell: bash
-        run: $GRADLE :app:assembleRelease 2>&1 | tee build.log
+        run: bash .github/gradle.sh :app:assembleRelease
       - if: failure()
         run: python3 .github/annotate.py build.log
       - name: Check the APK
@@ -88,6 +83,8 @@ jobs:
         with: {distribution: temurin, java-version: 17}
       - uses: gradle/actions/setup-gradle@v5
         with: {gradle-version: 8.10.2}
+      - name: Build the app and its tests, before the emulator starts
+        run: bash .github/gradle.sh :app:assembleRelease :app:assembleReleaseAndroidTest
       - name: Allow a fast emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -106,7 +103,7 @@ jobs:
             adb shell settings put global hide_error_dialogs 1
             adb shell settings put system font_scale 1.1 && sleep 3
             adb shell settings put system font_scale 1.0 && sleep 3
-            bash -o pipefail -c "$GRADLE :app:connectedReleaseAndroidTest 2>&1 | tee build.log"
+            bash .github/gradle.sh :app:connectedReleaseAndroidTest
             adb pull /sdcard/weip pictures
       - if: failure()
         run: python3 .github/annotate.py build.log

@@ -104,7 +104,7 @@ jobs:
             adb shell settings put system font_scale 1.1 && sleep 3
             adb shell settings put system font_scale 1.0 && sleep 3
             bash .github/gradle.sh :app:connectedReleaseAndroidTest
-            adb pull /sdcard/weip pictures
+            adb pull /sdcard/weip pictures || { sleep 5; adb pull /sdcard/weip pictures; } || echo "::warning::the tests passed, but their pictures are missing"
       - if: failure()
         run: python3 .github/annotate.py build.log
       - name: Keep the pictures of the README up to date

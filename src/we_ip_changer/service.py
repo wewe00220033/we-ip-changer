@@ -102,6 +102,7 @@ class Session:
         self._router, self._login, self._emit = router, login, emit
         self._relogins = MAX_RELOGINS
         self.usage = None  # what goes through the network, once it was counted in this session
+        self.presence = None  # who was here when, once the router's log was read
 
     def __enter__(self):
         try:

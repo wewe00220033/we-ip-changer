@@ -76,6 +76,11 @@ class Router(ABC):
         from them, packets to, packets from), "WIFI": ...}. Empty for a model that does not count."""
         return {}
 
+    def log(self):
+        """Who joined and left the router's own Wi-Fi: (its time, address or None for a line about
+        something else, whether it joined), the oldest first. None where that is not known."""
+        return None
+
     def wifi_lists(self):
         """A `WifiList` for each Wi-Fi network, where the model has them."""
         return []

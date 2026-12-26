@@ -1,19 +1,20 @@
 """The dialog with the devices at home. What the buttons do is in `control.py`."""
 
+import itertools
 import tkinter as tk
 import tkinter.font as tkfont
 from dataclasses import replace
 from datetime import datetime, timedelta
 from tkinter import ttk
 
-from we_ip_changer import __version__, config, gui_home, household, icons, usage
+from we_ip_changer import __version__, config, gui_home, household, icons, measures, usage
 from we_ip_changer.control import Control
 from we_ip_changer.daily import clock_text
 from we_ip_changer.errors import AppError
 from we_ip_changer.gui_home import GIVEN_UP, hours_text
 from we_ip_changer.i18n import is_rtl, listed, text, when
 
-COLUMNS = "name", "via", "ip", "mac", "state"
+COLUMNS = "name", "via", "ip", "mac", "last", "state"
 FILTERS = {  # a device that is cut stays visible, so that nobody forgets it
     "online": lambda row: row.device.active or row.cut or row.resting or row.mine,
     "all": lambda row: True,
@@ -46,7 +47,7 @@ def _in_order(names):
     """From left to right. Tk always puts the pictures at the left, and beside them comes the name
     or, in a language that ends there, the connection that they show."""
     if is_rtl():
-        return [name for name in ("via", "state", "mac", "ip", "name") if name in names]
+        return [name for name in ("last", "via", "state", "mac", "ip", "name") if name in names]
     return [name for name in COLUMNS if name in names]
 
 
@@ -86,6 +87,8 @@ class DevicesDialog:
             self.buttons["filter_" + name] = button
         self.buttons["ui_usage"] = self._button(self.filters, text("ui_usage"), "plain", self.usage)
         self.buttons["ui_usage"].pack(side=w.end)
+        self.buttons["ui_timeline"] = self._button(self.filters, text("ui_timeline"), "plain", self.timeline)
+        self.buttons["ui_timeline"].pack(side=w.end, padx=w._after(8))
         middle = tk.Frame(box, bg=card)
         middle.pack(fill="both", expand=True, pady=(w.px(8), 0))
         self._table(middle)
@@ -130,17 +133,19 @@ class DevicesDialog:
         names = [self.directed(row.name) for row in rows]
         names += [self._name(rows[0], len(rows)) for rows in people if len(rows) > 1]
         names += [self._inside(row) for row in rows if len(row.mates) > 1]
-        links = [self._links(rows) for rows in people]
+        links = [self._links(rows) for rows in people] + [self._via(row.device) for row in rows]
+        ages = [self._last(rows)[0] for rows in people] + [self._last((row,))[0] for row in rows]
         states = [self.directed(" · ".join(self._state(row))) for row in rows]
-        fitting = names, links, states, self.status["text"].count("\n")
+        fitting = names, links, states, ages, self.status["text"].count("\n")
         if self.fitted == fitting:
             return  # the user may have moved the dialog or changed its size
         self.fitted = fitting
         wanted = self.widths | {"name": max(map(self.measure, [*names, "M" * 14])) + w.px(24)}
         wanted["via"] = max(wanted["via"], *(self.measure(link) + w.px(24) for link in links), 0)
         wanted["state"] = max(wanted["state"], *(self.measure(state) + w.px(24) for state in states), 0)
+        wanted["last"] = max(wanted["last"], *(self.measure(age) + w.px(24) for age in ages), 0)
         edges = self.bar.winfo_reqwidth() + 2 * w.px(20) + w.px(8) + self.signs
-        for spare in ("mac", "via"):  # the explanation and the copy button still have these
+        for spare in ("mac", "via", "ip"):  # the explanation and the copy buttons still have these
             if sum(wanted.values()) + edges > w.space[0]:
                 del wanted[spare]
         wanted["name"] -= max(sum(wanted.values()) + edges - w.space[0], 0)
@@ -199,19 +204,21 @@ class DevicesDialog:
         longest = (text("device_cut_until", time=text("time_date", time="00:00", date="00/00")),
                    text("device_protected"), text("device_made_up"))  # fmt: skip
         via = max(text("via_wifi") + " 0", text("via_cable", port="LAN4"), key=font.measure)
-        samples = "M" * 14, via, "000.000.000.000", "DD:DD:DD:DD:DD:DD", " · ".join(longest)
+        ago = max((text("glance_" + kind, age=measures.age(59)) for kind in ("idle", "over", "left", "last")), key=font.measure)
+        samples = "M" * 14, via, "000.000.000.000", "DD:DD:DD:DD:DD:DD", ago, " · ".join(longest)
         self.table = ttk.Treeview(
             parent, columns=names, displaycolumns=_in_order(names), show=("tree", "headings"),
             height=8, selectmode="browse", style="Devices.Treeview",
         )  # fmt: skip
-        # Two small pictures at the left: how it is connected, and whether it is busy.
+        # Small pictures at the left: how long ago something happened, how it is connected, and
+        # whether it is busy.
         look.layout("Devices.Treeview.Item", [("Treeitem.image", {"side": "left"})])
         size = font.metrics("linespace") * 9 // 10
         self.pictures = {
-            names: icons.picture(parent, names[::-1] if is_rtl() else names, size, w.px(8))
-            for names in [(way, busy) for way in ("wifi", "cable", "people", "") for busy in ("busy", "")]
+            names: icons.picture(parent, names, size, w.px(8))
+            for names in itertools.product(("wifi", "cable", "people", ""), ("busy", ""), ("s", "m", "h", "d", "mo", ""))
         }
-        self.signs = self.pictures["", ""].width() + w.px(8)
+        self.signs = self.pictures["", "", ""].width() + w.px(8)
         self.table.column("#0", width=self.signs, minwidth=self.signs, stretch=False)
         self.widths = {n: font.measure(s) + w.px(24) for n, s in zip(COLUMNS, samples, strict=True)}
         for name, width in self.widths.items():
@@ -231,6 +238,7 @@ class DevicesDialog:
         self.bar.pack(side=w.end, fill="y")
         self.table.pack(side=w.start, fill="both", expand=True)
         self.table.bind("<<TreeviewSelect>>", lambda _: self._selected())
+        self.table.bind("<Double-1>", lambda event: self.table.identify_row(event.y) and self.timeline())
 
     # --- showing -------------------------------------------------------------------
 
@@ -254,11 +262,22 @@ class DevicesDialog:
         """A person with several devices has the sign for that, and each device its way."""
         active = [row for row in rows if row.device.active]
         way = "people" if len(rows) > 1 else "" if not active else "cable" if rows[0].device.wired else "wifi"
-        return self.pictures[way, "busy" if any(map(self._busy, active)) else ""]
+        return self.pictures[way, "busy" if any(map(self._busy, active)) else "", self._last(rows)[1]]
 
     def _busy(self, row):
-        use = self.home.use(row)
-        return bool(use and use.busy and row.device.active and not (row.cut or row.resting))
+        return self.home.busy(row) is not None
+
+    def _last(self, rows):
+        """When it was last busy or here, and the sign for how long ago. A person was there when
+        any of the devices was."""
+        there = [row for row in rows if row.device.active] or rows
+        order = "busy", "idle", "on", "over", "here", "left", "last"
+        said = [(order.index(kind) if row.device.active else 0, -value if kind == "busy" else value, row)
+                for row in there for kind, value in self.home.glance(row)[:1]]  # fmt: skip
+        if not said:
+            return "—", ""
+        words, sign = next(gui_home.glance(self.home, min(said, key=lambda one: one[:2])[2]))
+        return self.directed(words), sign
 
     def _state(self, row):
         if row.cut:
@@ -297,7 +316,7 @@ class DevicesDialog:
             if not any(map(FILTERS[self.window.settings.devices_shown], rows)):
                 continue
             if len(rows) > 1:
-                shown = self._name(rows[0], len(rows)), self._links(rows), "", "", self._person_state(rows)
+                shown = self._name(rows[0], len(rows)), self._links(rows), "", "", self._last(rows)[0], self._person_state(rows)
                 self.table.insert("", "end", iid=CARD + rows[0].device.key, tags=(self._color(rows) + "_card",),
                                   image=self._picture(rows), values=shown)  # fmt: skip
             for row in rows:
@@ -307,7 +326,7 @@ class DevicesDialog:
                 place = "_inside" if len(rows) > 1 else ""
                 self.table.insert("", "end", iid=d.key, tags=(self._color((row,)) + place,),
                                   image=self._picture((row,)),
-                                  values=(name, self._via(d), d.ip or "—", d.key, state))  # fmt: skip
+                                  values=(name, self._via(d), d.ip or "—", d.key, self._last((row,))[0], state))  # fmt: skip
         if chosen and self.table.exists(chosen[0]):
             self.table.selection_set(chosen[0])
         self.status.configure(fg=self.colors["warn" if self.home.wifi_off or self.home.strangers else "text"])
@@ -365,7 +384,8 @@ class DevicesDialog:
         if not device.wifi:
             return device.port or "—"
         several = len({r.device.port for r in self.home.rows if r.device.wifi}) > 1
-        return self.directed(text("via_wifi") + (f" {device.port[4:]}" if several else ""))
+        signal = " · " + measures.signal(device.signal) if device.active and device.signal is not None else ""
+        return self.directed(text("via_wifi") + (f" {device.port[4:]}" if several else "") + signal)
 
     def _filter(self, name):
         try:
@@ -416,6 +436,7 @@ class DevicesDialog:
         self._set("ui_daily", free and row)
         for key in ("ui_guest_wifi", "ui_dns", "ui_usage"):
             self._set(key, free and home)
+        self._set("ui_timeline", row)
         one = len(rows) == 1  # a person has several addresses
         self._set("ui_copy_ip", one and row.device.ip)
         self._set("ui_copy_mac", one)
@@ -465,13 +486,12 @@ class DevicesDialog:
             yield text("device_wifi_in" if self.home.lets_in(d.key) else out)
         if d.source == "DHCP":
             # The router says 0 when it does not know, as for devices that have left.
-            hours, minutes = divmod(d.lease // 60, 60)
-            known = hours or minutes
-            yield text("device_lease", hours=hours, minutes=minutes) if known else text("device_dhcp")
+            yield text("device_lease", age=measures.lasting(d.lease)) if d.lease >= 60 else text("device_dhcp")
         elif d.source:
             yield text("device_static")
-        if "mac" not in map(str, self.table["displaycolumns"]):
-            yield f"MAC: {d.key}."
+        for name, value in ("mac", d.key), ("ip", d.ip):
+            if value and name not in map(str, self.table["displaycolumns"]):
+                yield f"{name.upper()}: {value}."
         if len(row.mates) > 1:
             yield text("device_mates", count=len(row.mates))
         if row.looks_like:
@@ -541,7 +561,7 @@ class DevicesDialog:
         def finished(found):
             self.counting = False
             if self.window.is_open(self.box):
-                self.home = replace(self.home, usage=found)  # names may have changed since
+                self.home = replace(self.home, usage=found.usage, presence=found.presence)  # names may have changed since
                 self._fill(self.status["text"].count("\n"))
 
         def failed(_):
@@ -685,6 +705,9 @@ class DevicesDialog:
 
     def usage(self):
         gui_home.usage_facts(self, self.home)
+
+    def timeline(self):
+        gui_home.timeline_report(self, self.home, self.rows)
 
     def guest_network(self):
         self._run(lambda control: control.guest_wifi(), lambda found: gui_home.guest_network(self, found))

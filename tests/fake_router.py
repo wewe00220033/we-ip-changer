@@ -114,6 +114,8 @@ class FakeRouter:
         }  # fmt: skip
         self.traffic = {name: [0, 0, 0, 0] for name in ("LAN1", "LAN2", "LAN3", "LAN4", "WIFI")}
         self.counts = True  # does it have the page with the counters?
+        self.journal = []  # lines of its own log, the newest first
+        self.journal_shows = {"DisplayLevel": "Debug", "DisplayType": 0}
         self.fault = None  # what goes wrong when the guest network or the DNS is saved
         self.wifi_fault = None  # what goes wrong when a list is saved
         self.wifi_forgets = False  # a list that is not in use loses its devices
@@ -141,6 +143,13 @@ class FakeRouter:
         """Bytes to and from the devices on it. Real counters begin again after 32 bits."""
         for n, more in enumerate((down, up, down // size, up // size)):
             self.traffic[way][n] = (self.traffic[way][n] + more) % 2**32
+
+    def note(self, words, at=None):
+        """One more line in its log."""
+        self.journal.insert(0, f"{at or self.now():%Y-%m-%d %H:%M:%S}|User Level|Notice|{words}")
+
+    def join(self, mac, on=True, name="", at=None):
+        self.note(f"{name} {mac} is {'connected' if on else 'disconnected'}.", at)
 
     def counters(self, name):
         names = "sendbytes", "receivebytes", "sendpacket", "receivepacket"
@@ -297,6 +306,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_json(r.wans())
         elif self.path == "/api/system/HostInfo" and self.authed():
             self.send_json(r.hosts)
+        elif self.path == "/api/system/loginfo" and self.authed() and r.journal is not None:
+            self.send_json({"LogContent": "\n".join(r.journal)} | r.journal_shows)
         elif self.path == "/api/ntwk/macfilter" and self.authed():
             self.send_json(r.rules)
         elif self.path == "/api/ntwk/wlanfilterone" and self.authed():

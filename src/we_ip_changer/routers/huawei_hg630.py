@@ -35,6 +35,7 @@ WIFI_LISTS_API = "/api/ntwk/wlanfilterone"  # "WLAN Access", one entry for each 
 GUEST_WIFI_API = "/api/ntwk/wlan_ssids"  # every network but the main one
 LAN_API = "/api/ntwk/lan_server"  # what devices are told when they join
 PORTS_API, AIR_API = "/api/ntwk/lan_info", "/api/ntwk/wifi_info"  # the page "Statistics"
+LOG_API = "/api/system/loginfo"  # its last 200 lines, which a restart does not delete
 # Values of "errcode". The router explains the second one as "maximum number reached".
 CSRF_REJECTED, DENIED = 1, 9004
 DISCONNECT, CONNECT = 1, 2  # values of "Trigger" in wan.js
@@ -172,6 +173,33 @@ def parse_traffic(ports, air):
     except (KeyError, TypeError, ValueError):
         raise AppError("reply_unreadable") from None
     return ways | {WIFI: tuple(map(sum, zip(*networks, strict=True)))} if networks else ways
+
+
+# "2026-03-02 20:00:00|User Level|Notice|phone 00:00:5E:00:53:01 is connected."
+_LINE = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\|[^|]*\|[^|]*\|(.*)")
+_JOINED = re.compile(r"(?:.*\s)?([0-9A-F]{2}(?::[0-9A-F]{2}){5}) is (connected|disconnected)\.?\s*", re.IGNORECASE)
+_ALL_LINES = "Debug", "Informational", "Notice"  # levels of a log that has these lines
+
+
+def parse_log(reply):
+    """None for a log that is set to leave such lines out, because then nothing follows from it."""
+    try:
+        if reply["DisplayType"] not in (0, "0") or reply["DisplayLevel"] not in _ALL_LINES:
+            return None
+        written = str(reply["LogContent"])
+    except (KeyError, TypeError):
+        raise AppError("reply_unreadable") from None
+    found = []
+    for line in written.splitlines():
+        if not (parts := _LINE.fullmatch(line.strip())):
+            continue
+        try:
+            at = datetime.strptime(parts[1], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+        event = _JOINED.fullmatch(parts[2])
+        found.append((at, mac_key(event[1]) if event else None, bool(event) and event[2].lower() == "connected"))
+    return found[::-1]
 
 
 def _minute(value):
@@ -429,6 +457,9 @@ class HuaweiHG630(Router):
 
     def traffic(self):
         return parse_traffic(self._read(PORTS_API), self._read(AIR_API))
+
+    def log(self):
+        return parse_log(self._read(LOG_API))
 
     def wifi_lists(self):
         return parse_wifi_lists(self._read(WIFI_LISTS_API))

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.0
+
+The router's log was read from a real HG630 V2, which was not changed. Everything else was tested against a fake router.
+
+- **How long ago, in the list:** a new column says when a device was last busy, how long it has been online or how long it has been off, such as `5m`, `2h` or `3d`. Seconds, minutes, hours, days and months each have a colour and a picture.
+- **Device report:** when a device joined and left the router's Wi-Fi, for how long, the total of each of the last seven days, and what its connection carried. A double click opens it too. It comes from the log that the router keeps by itself, which is only read when you open the list. Nothing runs in the background.
+- What the log does not have is said and not guessed: it only knows the router's own Wi-Fi and its last 200 lines. A time without a log is **nobody saw**, and a device on a cable or a second access point only has the times when the list was open. What was read is kept for 31 days in `data/presence.json` on this computer.
+- Speeds, sizes, times and the signal have the same short English units in both languages, and the minus of `-37 dBm` is in front.
+- Two devices that you have both named or protected are no longer said to be perhaps the same one. Phones of one model have the same name on the router.
+- Update the Android app to 0.8.0 for the same there.
+
 ## 0.12.0
 
 The new counters were read from a real HG630 V2, which was not changed. Everything else was tested against a fake router.

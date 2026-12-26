@@ -11,7 +11,7 @@ from test_gui import window  # noqa: F401
 from test_gui_devices import devices  # noqa: F401
 from test_gui_home import badge, look
 
-from we_ip_changer import gui_devices, gui_home, household, i18n, icons, network, usage
+from we_ip_changer import gui_devices, gui_home, household, i18n, icons, measures, network, usage
 from we_ip_changer.devices import Device
 from we_ip_changer.errors import AppError
 from we_ip_changer.routers.huawei_hg630 import parse_devices, parse_traffic
@@ -132,7 +132,7 @@ def test_the_second_count_says_who_is_busy(control, fake, pace):  # noqa: F811
     assert home.usage.devices == {} and home.usage.now is None
     later(control, fake, pace, LAN4=3 * MB)
     asked = len(fake.log)
-    now = control.measure(home)
+    now = control.measure(home).usage
     assert states(now.devices) == {PC: False, PHONE: False, TV: True}
     paths = [path for method, path, _ in fake.log[asked:] if method == "GET"]
     assert paths[-2:] == ["/api/ntwk/lan_info", "/api/ntwk/wifi_info"] and len(paths) == 4
@@ -231,10 +231,14 @@ def counted(devices, window, fake, pace):  # noqa: F811
     return after
 
 
-def _status(devices):
+def plain(words):
     """Without the line breaks and direction marks, which depend on the font."""
     marks = dict.fromkeys(map(ord, "\u202a\u202b\u202c\u200f\u200e"))
-    return " ".join(devices.status["text"].translate(marks).split())
+    return " ".join(words.translate(marks).split())
+
+
+def _status(devices):
+    return plain(devices.status["text"])
 
 
 def test_busy_and_quiet_look_different(devices, counted, fake):  # noqa: F811
@@ -244,16 +248,18 @@ def test_busy_and_quiet_look_different(devices, counted, fake):  # noqa: F811
     assert look(devices, PHONE) == "on" and badge(devices, PHONE, "device_quiet")
     picture = {key: str(devices.table.item(key, "image")[0]) for key in (PC, PHONE, TV)}
     names = {str(image): name for name, image in devices.pictures.items()}
-    assert [names[picture[key]] for key in (PC, PHONE, TV)] == [("wifi", ""), ("wifi", ""), ("cable", "busy")]
-    speed = gui_home.speed_text(300_000)
-    assert speed in _status(devices) and i18n.text("usage_quiet") in _status(devices)
+    assert [names[picture[key]] for key in (PC, PHONE, TV)] == [("wifi", "", "s"), ("wifi", "", "s"), ("cable", "busy", "s")]
+    speed = measures.speed(300_000)
+    assert plain(speed) in _status(devices) and i18n.text("usage_quiet") in _status(devices)
     devices.choose(TV)
-    assert i18n.text("use_busy", speed=speed, seconds=10) in " ".join(devices.details["text"].split())
+    said = plain(devices.details["text"])
+    assert plain(i18n.text("use_busy", speed=speed, age=measures.lasting(10))) in said
+    assert speed in devices.table.set(TV, "last") and names[picture[TV]][2] == "s"
     devices.click("ui_cut")
     counted(LAN4=3 * MB)  # what the device still sends does not reach the internet
     assert look(devices, TV) == "cut" and not badge(devices, TV, "device_busy")
-    assert names[str(devices.table.item(TV, "image")[0])] == ("cable", "")
-    assert speed not in " ".join(devices.details["text"].split())
+    assert names[str(devices.table.item(TV, "image")[0])] == ("cable", "", "s")
+    assert plain(speed) not in plain(devices.details["text"])
 
 
 def test_a_person_is_busy_when_one_of_the_devices_is(devices, counted, fake):  # noqa: F811
@@ -269,7 +275,7 @@ def test_nobody_is_blamed_when_several_share_a_busy_way(devices, counted):  # no
     counted(WIFI=3 * MB)
     assert {look(devices, key) for key in (PHONE, TV)} == {"on"} and badge(devices, PHONE, "device_online")
     devices.choose(PHONE)
-    assert i18n.text("use_among", speed=gui_home.speed_text(300_000), count=3) in " ".join(devices.details["text"].split())
+    assert plain(i18n.text("use_among", speed=measures.speed(300_000), count=3)) in plain(devices.details["text"])
 
 
 def test_the_second_count_waits_for_an_open_question(devices, window, counted, fake):  # noqa: F811
@@ -286,7 +292,7 @@ def test_the_second_count_waits_for_an_open_question(devices, window, counted, f
 
 
 def _says_soon(devices):
-    return i18n.text("usage_soon") in _status(devices)
+    return plain(i18n.text("usage_soon")) in _status(devices)
 
 
 def test_the_place_of_the_numbers_is_taken_from_the_beginning(devices, window, counted, fake):  # noqa: F811
@@ -336,16 +342,8 @@ def test_the_dialog_says_when_it_is_only_a_minimum(devices, window, counted, fak
     monkeypatch.setattr(gui_home, "_facts", lambda dialog, box, lines: shown.extend(words for words, _ in lines))
     monkeypatch.setattr(gui_home, "_wait", lambda dialog, box: box.destroy())
     devices.click("ui_usage")
-    age, down, up = gui_home._age(310), gui_home.size_text(2 * MB), gui_home.size_text(0)
+    age, down, up = measures.lasting(310), measures.size(2 * MB), measures.size(0)
     assert i18n.text("usage_least", age=age, down=down, up=up) in shown[1]
-
-
-def test_numbers_as_people_say_them():
-    assert [gui_home.speed_text(n) for n in (0, 12_500, 125_000, 1_250_000)] == [
-        "0 kbit/s", "100 kbit/s", "1.0 Mbit/s", "10.0 Mbit/s"]  # fmt: skip
-    sizes = [gui_home.size_text(n) for n in (5, 3 * MB, 1234 * MB)]
-    assert sizes == ["less than 1 MB", "3 MB", "1.2 GB"]
-    assert [gui_home._age(n) for n in (5, 400, 14800)] == ["1 min", "7 min", "4 h 7 min"]
 
 
 def test_the_pictures():
@@ -354,5 +352,5 @@ def test_the_pictures():
     pixels = zlib.decompress(data[data.index(b"IDAT") + 4 : data.index(b"IEND") - 8])
     assert (width, height) == (36, 16) and len(pixels) == 16 * (1 + 4 * 36)
     drawn = {name: icons.png((name,), 24) for name in icons.SHAPES}
-    assert len(set(drawn.values())) == 4
+    assert len(set(drawn.values())) == 9
     assert PC_IP not in str(data)

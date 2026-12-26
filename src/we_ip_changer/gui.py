@@ -73,7 +73,7 @@ class Paragraph(tk.Label):
 
     def say(self, value):
         lines = [""]
-        for word in str(value).split():
+        for word in filter(None, str(value).replace("\n", " ").split(" ")):  # a number and its unit stay together
             longer = f"{lines[-1]} {word}".strip()
             too_long = self.measure(longer) > self.width or is_rtl() and len(longer) > LINE_CHARACTERS
             if lines[-1] and too_long:
@@ -343,6 +343,8 @@ class Window:
         for name in ("text", "dim", "good", "warn", "bad"):
             lines.tag_configure(name + "_left", foreground=COLORS[name], justify="left")
             lines.tag_configure(name + "_right", foreground=COLORS[name], justify="right")
+        for side in ("left", "right"):
+            lines.tag_configure(f"title_{side}", foreground=COLORS["text"], justify=side, font=self.font(BODY, "bold"))
         return lines
 
     def _switch(self, on):

@@ -7,7 +7,7 @@ import pytest
 from fake_router import GUEST, MADE_UP, PC, PC_IP, PHONE, TV, host
 from test_gui import REAL_ASK, colors_of, one_line, press, pump, walk, window  # noqa: F401
 
-from we_ip_changer import config, gui, gui_devices, household, i18n, network, watcher
+from we_ip_changer import config, gui, gui_devices, household, i18n, measures, network, watcher
 from we_ip_changer.control import Control
 from we_ip_changer.service import Service
 
@@ -462,7 +462,7 @@ def test_an_unknown_lease_is_not_shown_as_zero(devices, window, fake):  # noqa: 
     window.settle()
     facts = [" ".join(devices._facts(devices.home.row(f"00:00:5E:00:53:{n}"))) for n in (20, 21)]
     assert i18n.text("device_dhcp") in facts[0]
-    assert i18n.text("device_lease", hours=2, minutes=1) in facts[1]
+    assert i18n.text("device_lease", age=measures.lasting(2 * 3600 + 60)) in facts[1]
 
 
 def test_the_window_opens_at_full_size_unless_told_otherwise(monkeypatch):

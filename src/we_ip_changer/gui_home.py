@@ -1,10 +1,12 @@
-"""Dialogs that belong to the one with the devices: daily hours, the guest network, the DNS, and
-what goes through the network."""
+"""Dialogs that belong to the one with the devices: daily hours, the guest network, the DNS,
+what goes through the network, and when a device was here."""
 
 import re
 import tkinter as tk
-from datetime import datetime
+from datetime import datetime, timedelta
+from tkinter import ttk
 
+from we_ip_changer import measures, timeline
 from we_ip_changer.daily import EVERY_DAY, Daily, clock_text
 from we_ip_changer.devices import unmarked
 from we_ip_changer.homenet import PROTECTIVE
@@ -214,24 +216,6 @@ def home_dns(dialog, found):
 # --- what goes through the network -------------------------------------------------------
 
 
-def speed_text(speed):
-    """From bytes in a second to what providers count in."""
-    kilobits = speed * 8 / 1000
-    return text("speed_m", n=f"{kilobits / 1000:.1f}") if kilobits >= 1000 else text("speed_k", n=round(kilobits))
-
-
-def size_text(size):
-    millions = size / 1e6
-    if millions < 1:
-        return text("size_small")
-    return text("size_g", n=f"{millions / 1000:.1f}") if millions >= 1000 else text("size_m", n=round(millions))
-
-
-def _age(seconds):
-    hours, minutes = divmod(round(seconds / 60), 60)
-    return text("age_hours", hours=hours, minutes=minutes) if hours else text("age_minutes", minutes=max(minutes, 1))
-
-
 def _ways(home):
     """Each way that somebody is on now, with their names. The Wi-Fi comes first."""
     ways = {}
@@ -253,29 +237,47 @@ def moving(home):
     said = []
     for name, flow in flows:
         if flow:
-            what = speed_text(flow.speed) if flow.speed >= BUSY else text("usage_quiet")
+            what = measures.speed(flow.speed) if flow.speed >= BUSY else text("usage_quiet")
             said.append(text("usage_way", way=_way_name(name), what=what))
     return text("usage_now", ways=listed(said)) if said else None
 
 
+def glance(home, row):
+    """What to know about a device at first sight, and the sign for how long ago that was."""
+    for kind, value in home.glance(row):
+        if kind == "busy":
+            yield text("glance_busy", speed=measures.speed(value)), "s"
+        else:
+            yield text("glance_" + kind, age=measures.age(value)), measures.unit(value)
+
+
+def _ago(home, moment):
+    now = home.presence.now if home.presence else home.usage.counts[-1].at
+    return {"time": when(datetime.fromtimestamp(moment)), "age": measures.lasting(now - moment)}
+
+
 def activity(home, row):
     """What is known about one device, for the lines below the list."""
-    d, use = row.device, home.use(row)
-    seen, busy = (home.usage.seen if home.usage else {}).get(d.key, (None, None))
+    d, use, presence = row.device, home.use(row), home.presence
+    busy = (home.usage.seen if home.usage else {}).get(d.key, (None, None))[1]
     if use and d.active and not (row.cut or row.resting):
-        seconds = round(home.usage.counts[-1].at - home.usage.now.at)
+        age = measures.lasting(home.usage.counts[-1].at - home.usage.now.at)
         if use.busy is None:
-            yield text("use_among", speed=speed_text(use.speed), count=use.among)
+            yield text("use_among", speed=measures.speed(use.speed), count=use.among)
         else:
-            yield (text("use_busy", speed=speed_text(use.speed), seconds=seconds) if use.busy
-                   else text("use_quiet", seconds=seconds))  # fmt: skip
+            yield (text("use_busy", speed=measures.speed(use.speed), age=age) if use.busy
+                   else text("use_quiet", age=age))  # fmt: skip
     if busy and not (use and use.busy):
-        yield text("last_busy", time=when(datetime.fromtimestamp(busy)))
-    if seen and not d.active:
-        yield text("last_online", time=when(datetime.fromtimestamp(seen)))
+        yield text("last_busy", **_ago(home, busy))
+    if d.active and presence and (joined := presence.since(d.key)):
+        yield text("joined_before" if joined[1] else "joined_at", **_ago(home, joined[0]))
+    if not d.active:
+        kind, value = next(iter(home.glance(row)), (None, 0))
+        if kind:
+            yield text("left_at" if kind == "left" else "last_online", **_ago(home, presence.now - value))
     if d.active and d.signal is not None:
         level = sum(d.signal > least for least in (-50, -61, -70))  # as the router's own page draws it
-        yield text("device_signal", level=text(f"signal_{level}"), signal=d.signal)
+        yield text("device_signal", level=text(f"signal_{level}"), signal=measures.signal(d.signal))
 
 
 def usage_facts(dialog, home):
@@ -287,13 +289,97 @@ def usage_facts(dialog, home):
         said = []
         if flow := use.flow(name, use.now):
             seconds = flow.seconds
-            said.append(text("usage_speed", down=speed_text(flow.down / seconds), up=speed_text(flow.up / seconds)))
+            said.append(text("usage_speed", down=measures.speed(flow.down / seconds), up=measures.speed(flow.up / seconds)))
         for period in PERIODS:
             if flow := use.flow(name, use.since(*period)):
                 key = "usage_since" if flow.exact else "usage_least"
-                said.append(text(key, age=_age(flow.seconds), down=size_text(flow.down), up=size_text(flow.up)))
+                said.append(text(key, age=measures.lasting(flow.seconds), down=measures.size(flow.down), up=measures.size(flow.up)))
         lines.append((" ".join(said) or text("usage_wait"), "text"))
     if not lines:
         lines.append((text("usage_none"), "warn"))
     _facts(dialog, box, [*lines, (text("usage_note"), "dim")])
     _choices(dialog, box, [])
+
+
+# --- when a device was here -------------------------------------------------------------------
+
+
+def _day(start, now):
+    back = (now.date() - start.date()).days
+    return text(("day_today", "day_yesterday")[back]) if back < 2 else measures.ltr(f"{start:%d/%m}")
+
+
+def _clock(moment, end=False):
+    """The end of a day is 24:00 and not the beginning of the next one."""
+    return "24:00" if end and moment.hour == moment.minute == moment.second == 0 else f"{moment:%H:%M}"
+
+
+def timeline_lines(home, row, days=7):
+    """The whole report about one device, as (text, colour). What nobody saw is said too."""
+    d, presence = row.device, home.presence
+    yield row.name, "title"
+    where = [d.ip, d.key]
+    yield measures.ltr(" · ".join(filter(None, where))), "dim"
+    for words in activity(home, row):
+        yield words, "text"
+    name, usage = way(d.port), home.usage
+    if d.active and name and usage and (flow := usage.flow(name, usage.since(*PERIODS[1]))):
+        others = sum(r.device.active and way(r.device.port) == name for r in home.rows) - 1
+        key = "timeline_usage" if flow.exact else "timeline_usage_least"
+        yield text(key, way=_way_name(name), age=measures.lasting(flow.seconds), down=measures.size(flow.down),
+                   up=measures.size(flow.up)), "text"  # fmt: skip
+        yield text("timeline_shared", count=others) if others else text("timeline_alone"), "warn" if others else "good"
+    found = timeline.days(presence, d.key, days) if presence else []
+    logged = [day for day in found if day.times]
+    if logged:
+        yield text("timeline_total", days=len(logged), age=measures.lasting(sum(day.joined for day in logged))), "text"
+    now = datetime.fromtimestamp(presence.now) if presence else None
+    for day in found:
+        said = _day(day.start, now)
+        if day.times:
+            said = text("timeline_day", day=said, age=measures.lasting(day.joined))
+        yield said, "title"
+        for begin, end, joined in day.times:
+            key, color = {True: ("timeline_on", "good"), False: ("timeline_off", "text"),
+                          None: ("timeline_unknown", "dim")}[joined]  # fmt: skip
+            yield text(key, times=measures.hours(_clock(begin), _clock(end, True)),
+                       age=measures.lasting((end - begin).total_seconds())), color  # fmt: skip
+        if day.seen:
+            looks = [text("timeline_look", state=text(("look_away", "look_online", "look_busy")[state]),
+                          time=measures.ltr(_clock(begin) if end - begin < timedelta(minutes=1)
+                                            else f"{_clock(begin)} → {_clock(end)}"))
+                     for begin, end, state in day.seen]  # fmt: skip
+            yield text("timeline_looks", looks=listed(looks)), "dim"
+    if not found:
+        yield text("timeline_nothing"), "warn"
+    yield "", "dim"
+    yield text("timeline_note" if logged else "timeline_note_cable"), "dim"
+
+
+def timeline_report(dialog, home, rows):
+    """When each of these devices was here, in one long text to read and copy."""
+    w = dialog.window
+    box, _ = w._dialog("ui_timeline")
+    middle = tk.Frame(box, bg=box["bg"])
+    middle.pack(fill="both", expand=True)
+    lines = w._lines(middle, dialog.colors["back"], width=78, height=20)
+    bar = ttk.Scrollbar(middle, command=lines.yview)
+    lines.configure(yscrollcommand=bar.set)
+    bar.pack(side=w.end, fill="y")
+    lines.pack(side=w.start, fill="both", expand=True)
+    written = []
+    for row in rows:
+        for words, color in timeline_lines(home, row):
+            if color == "title" and written:
+                w._draw_line(lines, "", "text", w.start)
+                written.append("")
+            w._draw_line(lines, dialog.directed(words), color, w.start)
+            written.append(words)
+    lines.see("1.0")
+    last = tk.Frame(box, bg=box["bg"])
+    last.pack(fill="x", pady=(w.px(12), 0))
+    copied = w._label(last, "", 12, "good")
+    dialog._button(last, text("ui_copy_report"), "main", lambda: w._copy("\n".join(written), copied)).pack(side=w.start)
+    copied.pack(side=w.start, padx=w._before(8))
+    dialog._button(last, text("ui_close"), "plain", box.destroy).pack(side=w.end)
+    _wait(dialog, box)

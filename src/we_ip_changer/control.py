@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from we_ip_changer import config, homenet, household, network, privacy, usage
+from we_ip_changer import config, homenet, household, network, privacy, timeline, usage
 from we_ip_changer.daily import Daily
 from we_ip_changer.devices import (
     DAILY, DEVICE, GUEST, HOME, MAX_CUT, Clock, Device, Rule, cut_rule, daily_rule, end_of, mac_key, one_device,
@@ -17,6 +17,7 @@ from we_ip_changer.devices import (
 )  # fmt: skip
 from we_ip_changer.errors import AppError, NoReply
 from we_ip_changer.i18n import listed
+from we_ip_changer.timeline import Presence
 from we_ip_changer.usage import Usage
 
 ZONE = 15  # minutes; clocks that differ by such steps are in different time zones
@@ -55,6 +56,7 @@ class Home:
     wifi_until: datetime | None = None  # when they are used again, on this computer's clock
     wifi_blocks: bool = False  # the router keeps certain devices out instead
     usage: Usage | None = None  # who uses the network now, where that is known
+    presence: Presence | None = None  # who was here when
 
     @property
     def cut(self):
@@ -157,6 +159,15 @@ class Home:
     def use(self, row):
         return self.usage and self.usage.devices.get(row.device.key)
 
+    def busy(self, row):
+        """Its speed while it uses the internet, or None."""
+        use = self.use(row)
+        return use.speed if use and use.busy and row.device.active and not (row.cut or row.resting) else None
+
+    def glance(self, row):
+        """What to know about it at first sight, see `timeline.glance`."""
+        return tuple(timeline.glance(row.device.key, row.device.active, self.busy(row), self.usage, self.presence))
+
     def row(self, key):
         return next((r for r in self.rows if r.device.key == key), None)
 
@@ -185,11 +196,17 @@ def _base_name(name):
 
 
 def _alike(one, two):
-    """May these be one device? One that is online twice is two devices, perhaps of one model."""
-    if one.device.active and two.device.active:
+    """May these be one device? One that is online twice is two devices, perhaps of one model. And
+    the user has already said who is who by giving names, or by protecting: two phones of one
+    model have the same name on the router."""
+    if one.device.active and two.device.active or _settled(one) and _settled(two):
         return False
-    names = [{_base_name(n) for n in (r.name, r.device.name, r.device.host) if n} for r in (one, two)]
-    return bool(names[0] & names[1])  # a row without any name has its own address, which is unique
+    names = [{_base_name(n) for n in (r.device.name, r.device.host) if n} for r in (one, two)]
+    return bool(names[0] & names[1])
+
+
+def _settled(row):
+    return row.named or row.protected or row.mine
 
 
 def _blank(key):
@@ -290,15 +307,40 @@ class Control:
         self._note_own(any(row.mine and (row.cut or row.resting) for row in rows))
         rows = _named(_listed(rows, household.book()), book)
         home = Home(rows, clock, offset, tuple(left_out), usage=self._count(session, devices.values(), own), **wifi)
+        home = replace(home, presence=self._watch(session, home, read=True))
         if arrived := [row.name for row in rows if row.new and row.device.key in new]:
             self.emit("devices_arrived", names=listed(arrived))
         return home
 
     def measure(self, home):
-        """Count again a little later, which tells what goes on now. Nothing else is asked."""
+        """The same home, counted again a little later, which tells what goes on now. Nothing else
+        is asked."""
         devices, own = [row.device for row in home.rows], {row.device.key for row in home.rows if row.mine}
         with self._session() as session:
-            return self._count(session, devices, own) or home.usage
+            home = replace(home, usage=self._count(session, devices, own) or home.usage)
+            return replace(home, presence=self._watch(session, home) or home.presence)
+
+    def _watch(self, session, home, read=False):
+        """Add who is here to what is known from before, with the router's own log when it is read.
+        Like the counts it is only worth knowing."""
+        if session.presence:
+            return session.presence
+        now, log = self.pace.clock(), None
+        try:
+            if read and home.clock.right and (lines := session.do(lambda r: r.log(), renew=False)):
+                log = timeline.read(lines, home.clock.now, now)
+        except AppError:
+            pass
+        states = {
+            row.device.key: timeline.AWAY if not row.device.active else
+            timeline.BUSY if home.busy(row) else timeline.ONLINE for row in home.rows
+        }  # fmt: skip
+        on_air = [row.device.key for row in home.rows if row.device.active and row.device.wifi]
+        try:
+            session.presence = timeline.note(now, session.router_id, states, log, on_air)
+        except OSError:
+            return None
+        return session.presence
 
     def _count(self, session, devices, own):
         """Only worth knowing, so the list of devices never fails because of it. Once is enough

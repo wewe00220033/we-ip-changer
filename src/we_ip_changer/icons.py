@@ -34,8 +34,43 @@ def _busy(x, y):
     return _box(x, y, 3, 12, 7, 20) or _box(x, y, 10, 4, 14, 20) or _box(x, y, 17, 8, 21, 20)
 
 
+def _round(x, y, size):
+    return math.hypot(x - 12, y - 12) <= size
+
+
+def _seconds(x, y):
+    """Just now: a spot with a ring around it."""
+    return _round(x, y, 5) or _round(x, y, 10.5) and not _round(x, y, 8)
+
+
+def _minutes(x, y):
+    """A clock."""
+    hands = _box(x, y, 10.9, 6, 13.1, 13.1) or _box(x, y, 10.9, 10.9, 17, 13.1)
+    return _round(x, y, 10.5) and not hands
+
+
+def _hours(x, y):
+    """An hourglass."""
+    glass = abs(x - 12) <= max(abs(y - 12) * 0.85, 1.2) and 4 <= y <= 20
+    return glass or _box(x, y, 3.5, 2, 20.5, 5) or _box(x, y, 3.5, 19, 20.5, 22)
+
+
+def _days(x, y):
+    """A page of a calendar."""
+    page = _box(x, y, 2.5, 4, 21.5, 21.5) or _box(x, y, 6, 1.5, 8.5, 5) or _box(x, y, 15.5, 1.5, 18, 5)
+    return page and not _box(x, y, 5, 10, 19, 19)
+
+
+def _months(x, y):
+    """The moon."""
+    return _round(x, y, 10.5) and math.hypot(x - 16.5, y - 8.5) > 8.5
+
+
 SHAPES = {"wifi": (_wifi, "#ffa8dc"), "cable": (_cable, "#ffb37d"), "people": (_people, "#ffffff"),
-          "busy": (_busy, "#c8f542")}  # fmt: skip
+          "busy": (_busy, "#c8f542"),
+          # How long ago, from fresh to old.
+          "s": (_seconds, "#3fe0f0"), "m": (_minutes, "#8fb4ff"), "h": (_hours, "#d9b25f"),
+          "d": (_days, "#e58f6c"), "mo": (_months, "#c0aeb4")}  # fmt: skip
 
 
 @functools.cache

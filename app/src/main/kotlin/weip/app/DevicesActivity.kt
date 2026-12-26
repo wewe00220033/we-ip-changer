@@ -403,7 +403,7 @@ class DevicesActivity : Screen() {
                 }
                 setTextColor(getColor(if (wanted.possible) R.color.good else R.color.bad))
             }
-            enable(column.findViewById(R.id.one), wanted.possible) // the button that saves
+            enable(column.findViewById<View>(R.id.one), wanted.possible) // the button that saves
         }
 
         fun pick(minute: Int, chosen: (Int) -> Unit) {

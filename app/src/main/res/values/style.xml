@@ -80,6 +80,8 @@
         <item name="android:stateListAnimator">@null</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:textColor">@color/text</item>
+        <!-- A label can begin with an English name in the middle of Arabic. -->
+        <item name="android:textDirection">locale</item>
         <item name="android:textSize">18sp</item>
     </style>
 

@@ -380,7 +380,7 @@ class DevicesActivity : Screen() {
     private fun askHours(name: String, now: Daily?, madeUp: Boolean, go: (Daily?) -> Unit) {
         var wanted = now ?: Daily(22 * 60, 6 * 60)
         val save = Choice(getString(R.string.save), R.color.main, half = true, stays = true) {
-            if (wanted.possible) { // otherwise the red sentence says why not
+            if (wanted.possible) { // the button is off otherwise, and the red sentence says why
                 dialog?.dismiss()
                 go(wanted)
             }
@@ -403,6 +403,7 @@ class DevicesActivity : Screen() {
                 }
                 setTextColor(getColor(if (wanted.possible) R.color.good else R.color.bad))
             }
+            enable(column.findViewById(R.id.one), wanted.possible) // the button that saves
         }
 
         fun pick(minute: Int, chosen: (Int) -> Unit) {

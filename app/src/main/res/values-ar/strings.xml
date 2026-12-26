@@ -355,7 +355,7 @@
     <string name="daily_times">%1$s لـ %2$s</string>
     <string name="daily_days">القفل بيبدأ في الأيام دي:</string>
     <string name="daily_no_day">اختار يوم واحد على الأقل.</string>
-    <string name="daily_midnight">الراوتر بيقبل فترة نت واحدة في اليوم، فالقفل لازم يعدّي على نص الليل أو يبدأ أو يخلص عنده، زي من 22:00 لـ 06:00. قفل في نص النهار بس مش ممكن.</string>
+    <string name="daily_midnight">الراوتر بيقبل فترة نت واحدة في اليوم، فالقفل لازم يعدّي على نص الليل أو يبدأ أو يخلص عنده، زي من 22:00 لـ 06:00.</string>
     <string name="daily_guest">%1$s ضيف مؤقت دلوقتي. أنهِ وقت الضيف الأول، وبعدها اعمل المواعيد.</string>
     <string name="guest_daily">%1$s ليه مواعيد يومية. امسحها الأول عشان تخليه ضيف مؤقت.</string>
     <string name="done_daily">اتحفظت المواعيد اليومية لـ %1$s.</string>

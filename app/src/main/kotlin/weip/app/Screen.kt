@@ -62,9 +62,11 @@ abstract class Screen : Activity() {
 
     protected fun label(id: Int) = findViewById<TextView>(id)
 
-    protected fun enable(id: Int, on: Boolean) = findViewById<View>(id).run {
-        isEnabled = on
-        alpha = if (on) 1f else 0.45f
+    protected fun enable(id: Int, on: Boolean) = enable(findViewById<View>(id), on)
+
+    protected fun enable(view: View, on: Boolean) {
+        view.isEnabled = on
+        view.alpha = if (on) 1f else 0.45f
     }
 
     protected fun colour(tone: Tone?) = when (tone) {

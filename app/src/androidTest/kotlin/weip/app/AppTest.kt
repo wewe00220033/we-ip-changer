@@ -902,9 +902,12 @@ class AppTest {
         setTime(R.id.daily_end, 17)
         assertEquals(getString(R.string.daily_midnight), onScreen { dialog!!.findViewById<TextView>(R.id.daily_result).text.toString() })
         picture("$language-d32-refused")
+        fun canSave() = onScreen { inside(dialog!!.window!!.decorView).filterIsInstance<Button>().single { it.text.toString() == getString(R.string.save) }.isEnabled }
+        assertTrue("nothing to save", !canSave())
         choose(R.string.save)
         assertTrue("still open", onScreen { dialog!!.isShowing } && router.rules.isEmpty())
         pressInside(R.id.usual_1)
+        assertTrue(canSave())
         choose(R.string.save)
         waitForWork()
         assertEquals(mapOf("weip-daily-2200-0600-1111111" to setOf(FakeRouter.KID, FakeRouter.KID_CABLE)), ruleNames())
@@ -967,6 +970,8 @@ class AppTest {
         press(R.id.home_dns)
         waitForWork()
         picture("$language-d40-dns")
+        val directions = onScreen { inside(dialog!!.window!!.decorView).filterIsInstance<Button>().filter { it.isShown }.map { it.layout.getParagraphDirection(0) } }
+        assertEquals("labels that begin with an English name", setOf(if (language == "ar") -1 else 1), directions.toSet())
         choose(R.string.dns_cloudflare)
         agree(R.color.main)
         assertEquals("1.1.1.3", router.lan["DNSServerone"])

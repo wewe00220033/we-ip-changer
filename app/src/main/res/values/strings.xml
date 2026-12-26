@@ -355,7 +355,7 @@
     <string name="daily_times">%1$s to %2$s</string>
     <string name="daily_days">It begins on these days:</string>
     <string name="daily_no_day">Choose at least one day.</string>
-    <string name="daily_midnight">The router takes one period with internet for each day, so the hours without it must pass midnight, or begin or end there, such as 22:00 to 06:00. Hours in the middle of the day are not possible.</string>
+    <string name="daily_midnight">The router takes one period with internet for each day, so the hours without it must pass midnight, or begin or end there, such as 22:00 to 06:00.</string>
     <string name="daily_guest">%1$s is a guest right now. End that first, then set the hours.</string>
     <string name="guest_daily">%1$s has daily hours. Remove them first to make it a guest.</string>
     <string name="done_daily">The daily hours of %1$s are saved.</string>

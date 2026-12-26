@@ -85,6 +85,7 @@ def linked(fake, monkeypatch, pace):
     fake.now = lambda: datetime.fromtimestamp(pace.clock()) + fake.clock_error
     monkeypatch.setattr(publicip, "lookup", lambda *a: publicip.PublicIP(fake.ip))
     monkeypatch.setattr(network, "own_macs", frozenset)  # not those of the real computer
+    monkeypatch.setattr(network, "own_traffic", dict)
     monkeypatch.setattr(cli, "Service", lambda emit: Service(emit, pace))
     return login
 

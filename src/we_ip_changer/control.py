@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from we_ip_changer import config, homenet, household, network, privacy
+from we_ip_changer import config, homenet, household, network, privacy, usage
 from we_ip_changer.daily import Daily
 from we_ip_changer.devices import (
     DAILY, DEVICE, GUEST, HOME, MAX_CUT, Clock, Device, Rule, cut_rule, daily_rule, end_of, mac_key, one_device,
@@ -53,6 +53,7 @@ class Home:
     wifi_off: tuple = ()  # those that would, but are not in use: everybody may join
     wifi_until: datetime | None = None  # when they are used again, on this computer's clock
     wifi_blocks: bool = False  # the router keeps certain devices out instead
+    usage: usage.Usage | None = None  # who uses the network now, where that is known
 
     @property
     def cut(self):
@@ -151,6 +152,9 @@ class Home:
     def end(self, rule):
         """The end of a cut on this computer's clock, in whole minutes."""
         return rule.until and _whole_minute(rule.until + self.offset)
+
+    def use(self, row):
+        return self.usage and self.usage.devices.get(row.device.key)
 
     def row(self, key):
         return next((r for r in self.rows if r.device.key == key), None)
@@ -284,10 +288,29 @@ class Control:
             ))  # fmt: skip
         self._note_own(any(row.mine and (row.cut or row.resting) for row in rows))
         rows = _named(_listed(rows, household.book()), book)
-        home = Home(rows, clock, offset, tuple(left_out), **wifi)
+        home = Home(rows, clock, offset, tuple(left_out), usage=self._count(session, devices.values(), own), **wifi)
         if arrived := [row.name for row in rows if row.new and row.device.key in new]:
             self.emit("devices_arrived", names=listed(arrived))
         return home
+
+    def measure(self, home):
+        """Count again a little later, which tells what goes on now. Nothing else is asked."""
+        devices, own = [row.device for row in home.rows], {row.device.key for row in home.rows if row.mine}
+        with self._session() as session:
+            return self._count(session, devices, own) or home.usage
+
+    def _count(self, session, devices, own):
+        """Only worth knowing, so the list of devices never fails because of it. Once is enough
+        for a cut, which reads the list before and after."""
+        if session.usage:
+            return session.usage
+        try:
+            ways, moved = session.do(lambda r: r.traffic(), renew=False), network.own_traffic()
+            count = usage.Count(self.pace.clock(), ways, {key: moved[key] for key in own if key in moved})
+            session.usage = usage.note(count, session.router_id, devices, own) if ways else None
+            return session.usage
+        except (AppError, OSError):
+            return None
 
     def _note_own(self, cut):
         """The watcher must not take a cut of this computer for a broken line."""

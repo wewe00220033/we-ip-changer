@@ -1,12 +1,15 @@
-"""Dialogs that belong to the one with the devices: daily hours, the guest network and the DNS."""
+"""Dialogs that belong to the one with the devices: daily hours, the guest network, the DNS, and
+what goes through the network."""
 
 import re
 import tkinter as tk
+from datetime import datetime
 
 from we_ip_changer.daily import EVERY_DAY, Daily, clock_text
 from we_ip_changer.devices import unmarked
 from we_ip_changer.homenet import PROTECTIVE
-from we_ip_changer.i18n import is_rtl, listed, text
+from we_ip_changer.i18n import is_rtl, listed, text, when
+from we_ip_changer.usage import BUSY, PERIODS, WIFI, way
 
 GIVEN_UP = object()  # the user closed the dialog without an answer
 WIDTH = 610  # of the words. With the largest text this just fits on a screen of 1024 x 768
@@ -206,3 +209,91 @@ def home_dns(dialog, found):
     if not dialog._ask(question[0], dialog.directed(text("ui_go_on")), **question[1]):
         return None
     return dialog._run(lambda control: control.set_home_dns(answer[0]), lambda now: home_dns(dialog, now))
+
+
+# --- what goes through the network -------------------------------------------------------
+
+
+def speed_text(speed):
+    """From bytes in a second to what providers count in."""
+    kilobits = speed * 8 / 1000
+    return text("speed_m", n=f"{kilobits / 1000:.1f}") if kilobits >= 1000 else text("speed_k", n=round(kilobits))
+
+
+def size_text(size):
+    millions = size / 1e6
+    if millions < 1:
+        return text("size_small")
+    return text("size_g", n=f"{millions / 1000:.1f}") if millions >= 1000 else text("size_m", n=round(millions))
+
+
+def _age(seconds):
+    hours, minutes = divmod(round(seconds / 60), 60)
+    return text("age_hours", hours=hours, minutes=minutes) if hours else text("age_minutes", minutes=max(minutes, 1))
+
+
+def _ways(home):
+    """Each way that somebody is on now, with their names. The Wi-Fi comes first."""
+    ways = {}
+    for row in home.rows:
+        if row.device.active and way(row.device.port):
+            ways.setdefault(way(row.device.port), []).append(row.name)
+    return sorted(ways.items(), key=lambda item: (item[0] != WIFI, item[0]))
+
+
+def _way_name(name):
+    return text("via_wifi") if name == WIFI else text("via_cable", port=name)
+
+
+def moving(home):
+    """One sentence about now, or None before the second count."""
+    if not home.usage or not home.usage.now:
+        return None
+    flows = [(name, home.usage.flow(name, home.usage.now)) for name, _ in _ways(home)]
+    said = []
+    for name, flow in flows:
+        if flow:
+            what = speed_text(flow.speed) if flow.speed >= BUSY else text("usage_quiet")
+            said.append(text("usage_way", way=_way_name(name), what=what))
+    return text("usage_now", ways=listed(said)) if said else None
+
+
+def activity(home, row):
+    """What is known about one device, for the lines below the list."""
+    d, use = row.device, home.use(row)
+    seen, busy = (home.usage.seen if home.usage else {}).get(d.key, (None, None))
+    if use and d.active and not (row.cut or row.resting):
+        seconds = round(home.usage.counts[-1].at - home.usage.now.at)
+        if use.busy is None:
+            yield text("use_among", speed=speed_text(use.speed), count=use.among)
+        else:
+            yield (text("use_busy", speed=speed_text(use.speed), seconds=seconds) if use.busy
+                   else text("use_quiet", seconds=seconds))  # fmt: skip
+    if busy and not (use and use.busy):
+        yield text("last_busy", time=when(datetime.fromtimestamp(busy)))
+    if seen and not d.active:
+        yield text("last_online", time=when(datetime.fromtimestamp(seen)))
+    if d.active and d.signal is not None:
+        level = sum(d.signal > least for least in (-50, -61, -70))  # as the router's own page draws it
+        yield text("device_signal", level=text(f"signal_{level}"), signal=d.signal)
+
+
+def usage_facts(dialog, home):
+    """What each way has carried: now, in the last minutes and in the last hours."""
+    box, _ = dialog.window._dialog("ui_usage")
+    use, lines = home.usage, []
+    for name, names in _ways(home) if use else ():
+        lines.append((text("usage_who", way=_way_name(name), names=listed(names)), "title"))
+        said = []
+        if flow := use.flow(name, use.now):
+            seconds = flow.seconds
+            said.append(text("usage_speed", down=speed_text(flow.down / seconds), up=speed_text(flow.up / seconds)))
+        for period in PERIODS:
+            if flow := use.flow(name, use.since(*period)):
+                key = "usage_since" if flow.exact else "usage_least"
+                said.append(text(key, age=_age(flow.seconds), down=size_text(flow.down), up=size_text(flow.up)))
+        lines.append((" ".join(said) or text("usage_wait"), "text"))
+    if not lines:
+        lines.append((text("usage_none"), "warn"))
+    _facts(dialog, box, [*lines, (text("usage_note"), "dim")])
+    _choices(dialog, box, [])

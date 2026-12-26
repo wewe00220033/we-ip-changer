@@ -2,7 +2,7 @@
 
 The request shapes come from the router's own scripts: user_login.js, wan.js, link.js,
 menu.js, device_mngt.js, landevices.js, parent_control.js, sntp.js, wlan_access.js,
-wlan_ssids.js and lan_setup.js.
+wlan_ssids.js, lan_setup.js and homenetwork_info.js.
 """
 
 import base64
@@ -23,6 +23,7 @@ from we_ip_changer.devices import ALL_DAY, Clock, Device, Rule, WifiList, mac_ke
 from we_ip_changer.errors import AppError, LoginRefused, NoReply, SessionExpired
 from we_ip_changer.homenet import GuestWifi, HomeDns
 from we_ip_changer.routers.base import Router
+from we_ip_changer.usage import WIFI
 from we_ip_changer.wan import Connection, clean_ipv4
 
 ADMIN_PAGE = "/html/advance.html"
@@ -33,6 +34,7 @@ CLOCK_API = "/api/ntwk/sntp"
 WIFI_LISTS_API = "/api/ntwk/wlanfilterone"  # "WLAN Access", one entry for each network
 GUEST_WIFI_API = "/api/ntwk/wlan_ssids"  # every network but the main one
 LAN_API = "/api/ntwk/lan_server"  # what devices are told when they join
+PORTS_API, AIR_API = "/api/ntwk/lan_info", "/api/ntwk/wifi_info"  # the page "Statistics"
 # Values of "errcode". The router explains the second one as "maximum number reached".
 CSRF_REJECTED, DENIED = 1, 9004
 DISCONNECT, CONNECT = 1, 2  # values of "Trigger" in wan.js
@@ -151,10 +153,25 @@ def parse_devices(reply):
             lease=int(item["LeaseTime"]) if str(item.get("LeaseTime")).isdigit() else 0,
             port=str(item.get("Layer2Interface") or ""),
             host=str(item.get("HostName") or "").strip(),
+            signal=int(item["Rssi"]) if re.fullmatch(r"-\d{1,3}", str(item.get("Rssi"))) else None,
+            rate=str(item.get("AssociatedDeviceRate") or "").split(" ")[0],
         )
         for item in _items(reply)
         if mac_key(item.get("MACAddress"))
     ]
+
+
+def parse_traffic(ports, air):
+    """The router sends to the devices what they download."""
+    def numbers(item):
+        return tuple(int(item[name]) for name in ("sendbytes", "receivebytes", "sendpacket", "receivepacket"))
+
+    try:
+        ways = {str(item["ID"]).upper(): numbers(item) for item in _items(ports)}
+        networks = [numbers(item) for item in _items(air)]
+    except (KeyError, TypeError, ValueError):
+        raise AppError("reply_unreadable") from None
+    return ways | {WIFI: tuple(map(sum, zip(*networks, strict=True)))} if networks else ways
 
 
 def _minute(value):
@@ -409,6 +426,9 @@ class HuaweiHG630(Router):
 
     def remove_rule(self, rule_id):
         self._command(RULES_API, action="delete", data={"ID": rule_id})
+
+    def traffic(self):
+        return parse_traffic(self._read(PORTS_API), self._read(AIR_API))
 
     def wifi_lists(self):
         return parse_wifi_lists(self._read(WIFI_LISTS_API))

@@ -101,6 +101,7 @@ class Session:
     def __init__(self, router, login, emit):
         self._router, self._login, self._emit = router, login, emit
         self._relogins = MAX_RELOGINS
+        self.usage = None  # what goes through the network, once it was counted in this session
 
     def __enter__(self):
         try:
@@ -127,13 +128,19 @@ class Session:
         if not (self._router.logout() or self._router.logout()):
             self._emit("logout_unconfirmed")
 
-    def do(self, action):
-        """Run `action(router)`. If the login had ended, log in and run it again."""
+    @property
+    def router_id(self):
+        """Tells two routers apart."""
+        return self._login.fingerprint or self._login.host
+
+    def do(self, action, renew=True):
+        """Run `action(router)`. If the login had ended, log in and run it again, unless it is
+        not worth that."""
         while True:
             try:
                 return action(self._router)
             except SessionExpired:
-                if self._relogins <= 0:
+                if self._relogins <= 0 or not renew:
                     raise
                 self._relogins -= 1
                 self._emit("session_renewed")

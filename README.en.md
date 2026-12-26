@@ -66,8 +66,9 @@ On an Android phone, **Move names and protection to the app** on the same page g
 - **Daily hours:** no internet for a device, or for all devices of a person, every night, such as 22:00 to 06:00, on every day or on days that you choose. The router does this by itself while the computer is off. It takes one period with internet for each day, so the hours without it must pass or touch midnight.
 - **Safe DNS:** stops adult and harmful sites for the whole home, with Cloudflare, AdGuard or OpenDNS, and goes back to what was there before. Not a complete lock: a browser with Secure DNS, or a VPN, gets around it.
 - **Guest Wi-Fi:** only on and off. Without a password, or with old protection (WEP), the program refuses to turn it on and says how to set it on the router's page.
-- **Colours:** a cut is soft red, daily hours are violet, protected devices are green, your own light blue, guests and new ones amber. Each state is also written in words.
-- 0.11.0 was tried on a real HG630 V2 and works. The guest Wi-Fi has been **tested against a fake router only** so far.
+- **Who uses the internet now?** Ten seconds after the list opens, the program counts again by itself and says **busy now** or **online, quiet**. The router counts for each connection (all of the Wi-Fi, and each `LAN` port), **not for each device**, and the program does not guess: when several devices share a busy connection, it says so and picks nobody. **Usage** shows each connection now, in the last minutes and in the last hours, from the times that you opened the list. Choose a device for the strength of its Wi-Fi signal and when it was last seen busy or online.
+- **Colours and pictures:** the card of a person is blue, Wi-Fi has pink waves, cable a copper plug, and busy now lime bars. A cut is soft red, daily hours are violet, protected devices are green, your own light blue, guests and new ones amber. Each state is also written in words.
+- 0.11.0 was tried on a real HG630 V2 and works, and the counters of 0.12.0 were read from the same router. The guest Wi-Fi has been **tested against a fake router only** so far.
 - **Random MAC:** a phone can change its address and escape a cut. The list marks such devices.
 - The router allows a cut device one minute a day, at 4 am. Rules made on the router's own page are never touched.
 

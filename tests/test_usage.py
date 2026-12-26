@@ -1,0 +1,330 @@
+"""Who uses the network: what follows from the router's counters, and what must not be claimed."""
+
+import json
+import struct
+import zlib
+
+import pytest
+from fake_router import GUEST, MADE_UP, PC, PC_IP, PHONE, TV, host
+from test_devices import control  # noqa: F401
+from test_gui import window  # noqa: F401
+from test_gui_devices import devices  # noqa: F401
+from test_gui_home import badge, look
+
+from we_ip_changer import gui_devices, gui_home, household, i18n, icons, network, usage
+from we_ip_changer.devices import Device
+from we_ip_changer.errors import AppError
+from we_ip_changer.routers.huawei_hg630 import parse_devices, parse_traffic
+from we_ip_changer.usage import BUSY, WIFI, Count, Use, flow, judge
+
+MB = 1_000_000
+
+
+def device(key, port="SSID1", active=True):
+    return Device(key, key, "", active, "DHCP", 0, port)
+
+
+def counts(ways, own=None, seconds=10, own_before=(0, 0)):
+    """Two counts, with these (bytes to the devices, bytes from them) in between."""
+    full = {name: (down, up, down // 1000, up // 1000) for name, (down, up) in ways.items()}
+    old = Count(1000, dict.fromkeys(ways, (0, 0, 0, 0)), {PC: own_before} if own else {})
+    return old, Count(1000 + seconds, full, {PC: own} if own else {})
+
+
+def states(found):
+    return {key: use.busy for key, use in found.items()}
+
+
+# --- what follows -----------------------------------------------------------------------------
+
+
+def test_everybody_on_a_quiet_way_is_quiet():
+    there = [device(PC), device(PHONE), device(TV, "LAN4"), device(GUEST, "LAN4"), device(MADE_UP, "LAN4", False)]
+    found = judge(*counts({WIFI: (9 * MB, 0), "LAN4": (20_000, 5_000)}), there, set())
+    assert states(found) == {PC: None, PHONE: None, TV: False, GUEST: False}, "one that is away is not said to be quiet"
+    assert found[PC].among == 2
+
+
+def test_the_only_one_on_a_busy_way_is_busy():
+    found = judge(*counts({"LAN1": (5 * MB, 0), "LAN4": (0, 5 * MB)}), [device(TV, "LAN1"), device(GUEST, "LAN4")], set())
+    assert found == {TV: Use(True, 0.5 * MB), GUEST: Use(True, 0.5 * MB)}
+
+
+def test_what_this_computer_moved_is_taken_off():
+    two = [device(PC), device(PHONE)]
+    assert states(judge(*counts({WIFI: (5 * MB, 0)}, own=(1000, 0)), two, {PC})) == {PC: False, PHONE: True}
+    assert states(judge(*counts({WIFI: (50_000, 0)}, own=(20_000, 0)), two, {PC})) == {PC: False, PHONE: False}
+    # Both count a little differently, so a small rest beside a lot of its own says nothing.
+    assert states(judge(*counts({WIFI: (10 * MB, 0)}, own=(9 * MB, 0)), two, {PC})) == {PC: True}
+    assert states(judge(*counts({WIFI: (9 * MB, 0)}, own=(9 * MB, 0)), two, {PC})) == {PC: True}
+    assert states(judge(*counts({WIFI: (20 * MB, 0)}, own=(9 * MB, 0)), two, {PC})) == {PC: True, PHONE: True}
+
+
+def test_three_on_a_busy_way_are_not_told_apart():
+    three = [device(PC), device(PHONE), device(TV)]
+    found = judge(*counts({WIFI: (5 * MB, 0)}, own=(1000, 0)), three, {PC})
+    assert states(found) == {PC: False, PHONE: None, TV: None} and found[TV].among == 2
+
+
+@pytest.mark.parametrize("own, before", [(None, (0, 0)), ((5, 5), (900, 900)), ((90 * MB, 0), (0, 0))])
+def test_a_card_that_cannot_be_trusted_is_one_of_the_devices(own, before):
+    """Unknown, started again meanwhile, or more than what came through the router."""
+    found = judge(*counts({WIFI: (5 * MB, 0)}, own=own, own_before=before), [device(PC), device(PHONE)], {PC})
+    assert states(found) == {PC: None, PHONE: None}
+
+
+def test_the_limit():
+    for speed, busy in ((BUSY - 1, False), (BUSY, True)):
+        assert states(judge(*counts({WIFI: (speed * 10, 0)}), [device(PHONE)], set())) == {PHONE: busy}
+
+
+# --- the counters -------------------------------------------------------------------------------
+
+
+def test_a_counter_that_begins_again():
+    old = Count(0, {WIFI: (2**32 - 1000, 10, 5000, 10)}, {})
+    new = Count(10, {WIFI: (4000, 60, 5005, 11)}, {})
+    assert flow(old, new, WIFI) == usage.Flow(5000, 50, 10, True)
+
+
+def test_a_restart_of_the_router_and_hours_with_many_packets_are_only_a_minimum():
+    old = Count(0, {WIFI: (5000, 10, 5000, 10)}, {})
+    assert flow(old, Count(10, {WIFI: (700, 60, 7, 1)}, {}), WIFI) == usage.Flow(700, 60, 10, False)
+    many = Count(18000, {WIFI: (6000, 10, 5000 + 2**32 // 1000, 10)}, {})
+    assert flow(old, many, WIFI) == usage.Flow(1000, 0, 18000, False), "it may have turned once unseen"
+
+
+def test_ways_that_come_and_go():
+    old, new = counts({"LAN1": (5, 5)})
+    assert flow(old, new, "LAN2") is None and judge(old, new, [device(PHONE)], set()) == {}
+    assert flow(new, new, "LAN1") is None
+
+
+def test_the_reply_of_the_router():
+    numbers = {"sendbytes": 7, "receivebytes": 3, "sendpacket": 2, "receivepacket": 1, "senderror": 0}
+    network_of_guests = numbers | {"name": "SPARE"}
+    assert parse_traffic([numbers | {"ID": "LAN1"}], [numbers, network_of_guests]) == {
+        "LAN1": (7, 3, 2, 1), WIFI: (14, 6, 4, 2)}  # fmt: skip
+    assert parse_traffic([], []) == {}
+    with pytest.raises(AppError) as caught:
+        parse_traffic([{"ID": "LAN1"}], [])
+    assert caught.value.code == "reply_unreadable"
+
+
+@pytest.mark.parametrize("sent, signal", [("-41", -41), ("0", None), (None, None), ("", None), ("41", None)])
+def test_the_signal(sent, signal):
+    found = parse_devices([host(PHONE, "phone", "192.168.1.8") | {"Rssi": sent, "AssociatedDeviceRate": "130 Mbps"}])
+    assert (found[0].signal, found[0].rate) == (signal, "130")
+
+
+# --- with a router, again and again ---------------------------------------------------------------
+
+
+def later(control, fake, pace, seconds=10, **moved):  # noqa: F811
+    for name, down in moved.items():
+        fake.move(name, down)
+    pace.time += seconds
+
+
+def test_the_second_count_says_who_is_busy(control, fake, pace):  # noqa: F811
+    fake.hosts[2]["Layer2Interface"] = "LAN4"
+    home = control.look()
+    assert home.usage.devices == {} and home.usage.now is None
+    later(control, fake, pace, LAN4=3 * MB)
+    asked = len(fake.log)
+    now = control.measure(home)
+    assert states(now.devices) == {PC: False, PHONE: False, TV: True}
+    paths = [path for method, path, _ in fake.log[asked:] if method == "GET"]
+    assert paths[-2:] == ["/api/ntwk/lan_info", "/api/ntwk/wifi_info"] and len(paths) == 4
+    assert fake.session is None
+    posts = {path for method, path, _ in fake.log if method == "POST"}
+    assert posts == {"/api/system/user_login", "/api/system/user_logout"}, "it only reads"
+
+
+def test_a_cut_counts_only_once(control, fake):  # noqa: F811
+    assert control.cut([PHONE], None).usage
+    assert sum(path == "/api/ntwk/lan_info" for _, path, _ in fake.log) == 1
+
+
+def test_when_somebody_was_last_there(control, fake, pace):  # noqa: F811
+    home = control.look()
+    later(control, fake, pace, WIFI=3 * MB)
+    fake.hosts[1]["Active46"] = fake.hosts[2]["Active46"] = False
+    busy = pace.clock()
+    assert control.look().usage.seen[PC] == (busy, busy)
+    later(control, fake, pace, seconds=7200)
+    seen = control.look().usage.seen
+    assert seen[PC] == (busy + 7200, busy) and seen[PHONE] == (busy - 10, None) and MADE_UP not in seen
+    assert home.usage.seen[PHONE] == (busy - 10, None)
+
+
+def test_the_last_minutes_and_hours(control, fake, pace):  # noqa: F811
+    control.look()
+    later(control, fake, pace, 4 * 3600, WIFI=900 * MB)
+    control.look()
+    later(control, fake, pace, 400, WIFI=70 * MB)
+    found = control.look().usage
+    assert found.now is None, "that was too long ago to say something about now"
+    minutes, hours = (found.flow(WIFI, found.since(*period)) for period in usage.PERIODS)
+    assert (minutes.down, minutes.seconds) == (70 * MB, 400) and (hours.down, hours.seconds) == (970 * MB, 14800)
+    later(control, fake, pace, 25 * 3600)
+    assert len(control.look().usage.counts) == 1, "yesterday is over"
+
+
+def test_the_file_stays_small(pace):
+    for n in range(2000):
+        found = usage.note(Count(n * 30, {WIFI: (n, n, n, n)}, {}), "router", [], set())
+    assert 100 < len(found.counts) < 400 and usage._file().stat().st_size < 40_000
+    assert found.since(*usage.PERIODS[0]) and found.since(*usage.PERIODS[1])
+
+
+def test_another_router_or_a_damaged_file_is_a_new_beginning(home):
+    first = Count(0, {WIFI: (9, 9, 9, 9)}, {})
+    usage.note(first, "router", [device(PHONE)], set())
+    assert len(usage.note(Count(10, first.ways, {}), "router", [], set()).counts) == 2
+    assert len(usage.note(Count(20, first.ways, {}), "other", [], set()).counts) == 1
+    for damage in ("", "[]", "{}", '{"router": "r", "counts": [[1, {"WIFI": [1]}, {}]], "seen": {}}', '{"router": "r", "counts": 5}'):
+        usage._file().write_text(damage)
+        assert len(usage.note(Count(30, first.ways, {}), "r", [], set()).counts) == 1, damage
+    assert json.loads(usage._file().read_text())["router"] == "r"
+
+
+def test_a_clock_that_was_set_back_leaves_no_count_from_the_future():
+    usage.note(Count(5000, {WIFI: (9, 9, 9, 9)}, {}), "router", [], set())
+    assert len(usage.note(Count(100, {WIFI: (9, 9, 9, 9)}, {}), "router", [], set()).counts) == 1
+
+
+def test_the_list_works_without_counters(control, fake):  # noqa: F811
+    fake.counts = False
+    home = control.look()
+    assert len(home.rows) == 4 and home.usage is None and home.use(home.rows[0]) is None
+    assert fake.session is None
+    logins = [path for method, path, _ in fake.log if (method, path) == ("POST", "/api/system/user_login")]
+    assert len(logins) == 1, "it is not worth another login"
+
+
+def test_the_cards_of_this_computer():
+    """On the computer that runs the tests: numbers that never fall, for real addresses only."""
+    one, two = network.own_traffic(), network.own_traffic()
+    assert all(len(mac) == 17 and before[0] <= two[mac][0] for mac, before in one.items() if mac in two)
+    assert {mac.replace(":", "") for mac in one} <= network.own_macs() | {""}
+
+
+# --- in the window --------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def counted(devices, window, fake, pace):  # noqa: F811
+    """`counted(LAN4=...)` lets that much pass and presses nothing: the second count comes alone."""
+
+    def after(**moved):
+        devices.refresh()
+        window.settle()
+        for name, down in moved.items():
+            fake.move(name, down)
+        pace.time += 10
+        assert devices.timer
+        window.root.after_cancel(devices.timer)
+        devices._measure()
+        window.settle()
+
+    return after
+
+
+def test_busy_and_quiet_look_different(devices, counted, fake):  # noqa: F811
+    fake.hosts[2]["Layer2Interface"] = "LAN4"
+    counted(LAN4=3 * MB)
+    assert look(devices, TV) == "busy" and badge(devices, TV, "device_busy")
+    assert look(devices, PHONE) == "on" and badge(devices, PHONE, "device_quiet")
+    picture = {key: str(devices.table.item(key, "image")[0]) for key in (PC, PHONE, TV)}
+    names = {str(image): name for name, image in devices.pictures.items()}
+    assert [names[picture[key]] for key in (PC, PHONE, TV)] == [("wifi", ""), ("wifi", ""), ("cable", "busy")]
+    speed = gui_home.speed_text(300_000)
+    assert speed in devices.status["text"] and i18n.text("usage_quiet") in devices.status["text"]
+    devices.choose(TV)
+    assert i18n.text("use_busy", speed=speed, seconds=10) in " ".join(devices.details["text"].split())
+    devices.click("ui_cut")
+    counted(LAN4=3 * MB)  # what the device still sends does not reach the internet
+    assert look(devices, TV) == "cut" and not badge(devices, TV, "device_busy")
+    assert names[str(devices.table.item(TV, "image")[0])] == ("cable", "")
+    assert speed not in " ".join(devices.details["text"].split())
+
+
+def test_a_person_is_busy_when_one_of_the_devices_is(devices, counted, fake):  # noqa: F811
+    fake.hosts[2]["Layer2Interface"] = "LAN4"
+    household.rename([PHONE, TV], "Sam")
+    counted(LAN4=3 * MB)
+    card = gui_devices.CARD + PHONE
+    assert look(devices, card) == "busy_card" and badge(devices, card, "device_busy")
+    assert not badge(devices, card, "device_quiet") and look(devices, PHONE) == "on_inside"
+
+
+def test_nobody_is_blamed_when_several_share_a_busy_way(devices, counted):  # noqa: F811
+    counted(WIFI=3 * MB)
+    assert {look(devices, key) for key in (PHONE, TV)} == {"on"} and badge(devices, PHONE, "device_online")
+    devices.choose(PHONE)
+    assert i18n.text("use_among", speed=gui_home.speed_text(300_000), count=3) in " ".join(devices.details["text"].split())
+
+
+def test_the_second_count_waits_for_an_open_question(devices, window, counted, fake):  # noqa: F811
+    box, _ = window._dialog("ui_rename")
+    window._place(box)
+    asked = len(fake.log)
+    devices._measure()
+    assert not window.worker and len(fake.log) == asked and devices.timer
+    box.destroy()
+    devices._take_over()
+    devices.box.destroy()
+    devices._measure()
+    assert not window.worker and window.errors == []
+
+
+def test_a_problem_with_the_second_count_leaves_the_list_alone(devices, window, counted, fake):  # noqa: F811
+    fake.other_admin = True
+    devices._measure()
+    window.settle()
+    assert len(devices.home.rows) == 4 and devices.problem["text"].strip("\u202b\u202c") == ""
+    assert devices.timer is None and devices.buttons["ui_refresh"]["state"] == "normal"
+
+
+@pytest.mark.parametrize("language", ["ar", "en"])
+def test_the_dialog_with_the_numbers(devices, window, counted, monkeypatch, language):  # noqa: F811
+    counted(WIFI=3 * MB)
+    i18n.set_language(language)
+    shown = []
+    monkeypatch.setattr(gui_home, "_facts", lambda dialog, box, lines: shown.extend(words for words, _ in lines))
+    monkeypatch.setattr(gui_home, "_wait", lambda dialog, box: box.destroy())
+    devices.click("ui_usage")
+    assert len(shown) == 3 and "desktop" in shown[0] and "2.4" in shown[1]
+    assert shown[2] == i18n.text("usage_note") and window.errors == []
+
+
+def test_the_dialog_says_when_it_is_only_a_minimum(devices, window, counted, fake, pace, monkeypatch):  # noqa: F811
+    counted(WIFI=3 * MB)
+    pace.time += 300
+    fake.traffic["WIFI"] = [0, 0, 0, 0]  # the router was started again
+    counted(WIFI=2 * MB)
+    shown = []
+    monkeypatch.setattr(gui_home, "_facts", lambda dialog, box, lines: shown.extend(words for words, _ in lines))
+    monkeypatch.setattr(gui_home, "_wait", lambda dialog, box: box.destroy())
+    devices.click("ui_usage")
+    age, down, up = gui_home._age(310), gui_home.size_text(2 * MB), gui_home.size_text(0)
+    assert i18n.text("usage_least", age=age, down=down, up=up) in shown[1]
+
+
+def test_numbers_as_people_say_them():
+    assert [gui_home.speed_text(n) for n in (0, 12_500, 125_000, 1_250_000)] == [
+        "0 kbit/s", "100 kbit/s", "1.0 Mbit/s", "10.0 Mbit/s"]  # fmt: skip
+    sizes = [gui_home.size_text(n) for n in (5, 3 * MB, 1234 * MB)]
+    assert sizes == ["less than 1 MB", "3 MB", "1.2 GB"]
+    assert [gui_home._age(n) for n in (5, 400, 14800)] == ["1 min", "7 min", "4 h 7 min"]
+
+
+def test_the_pictures():
+    data = icons.png(("wifi", ""), 16)
+    width, height = struct.unpack(">II", data[16:24])
+    pixels = zlib.decompress(data[data.index(b"IDAT") + 4 : data.index(b"IEND") - 8])
+    assert (width, height) == (36, 16) and len(pixels) == 16 * (1 + 4 * 36)
+    drawn = {name: icons.png((name,), 24) for name in icons.SHAPES}
+    assert len(set(drawn.values())) == 4
+    assert PC_IP not in str(data)

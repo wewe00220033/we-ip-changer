@@ -71,6 +71,11 @@ class Router(ABC):
     def remove_rule(self, rule_id):
         raise AppError("devices_unsupported", title=self.title)
 
+    def traffic(self):
+        """What each way into the home has carried so far: {"LAN1": (bytes to the devices, bytes
+        from them, packets to, packets from), "WIFI": ...}. Empty for a model that does not count."""
+        return {}
+
     def wifi_lists(self):
         """A `WifiList` for each Wi-Fi network, where the model has them."""
         return []

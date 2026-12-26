@@ -112,6 +112,8 @@ class FakeRouter:
             "DNSServerone": "192.168.1.1", "DNSServertwo": "192.168.1.1", "UseAllocatedWAN": "Normal",
             "PassthroughMACAddress": "", "PassthroughLease": 60, "AssociatedConnection": "",
         }  # fmt: skip
+        self.traffic = {name: [0, 0, 0, 0] for name in ("LAN1", "LAN2", "LAN3", "LAN4", "WIFI")}
+        self.counts = True  # does it have the page with the counters?
         self.fault = None  # what goes wrong when the guest network or the DNS is saved
         self.wifi_fault = None  # what goes wrong when a list is saved
         self.wifi_forgets = False  # a list that is not in use loses its devices
@@ -134,6 +136,20 @@ class FakeRouter:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
+
+    def move(self, way, down=0, up=0, size=1000):
+        """Bytes to and from the devices on it. Real counters begin again after 32 bits."""
+        for n, more in enumerate((down, up, down // size, up // size)):
+            self.traffic[way][n] = (self.traffic[way][n] + more) % 2**32
+
+    def counters(self, name):
+        names = "sendbytes", "receivebytes", "sendpacket", "receivepacket"
+        rest = dict.fromkeys(("senderror", "senddiscard", "receiveerror", "receivediscard"), 0)
+        if name == "wifi_info":
+            about = {"wifimode": "802.11b/g/n", "name": "HOME-WIFI"}
+            return [dict(zip(names, self.traffic["WIFI"], strict=True)) | rest | about]
+        ports = [n for n in self.traffic if n != "WIFI"]
+        return [dict(zip(names, self.traffic[n], strict=True)) | rest | {"ID": n} for n in ports]
 
     def rotate(self):
         self.csrf = (secrets.token_hex(8), secrets.token_hex(8))
@@ -290,6 +306,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_json([r.guest | ({} if shown else {"WpaPreSharedKey": "********"})] if r.guest else [])
         elif self.path == "/api/ntwk/lan_server" and self.authed():
             self.send_json(r.lan)
+        elif self.path in ("/api/ntwk/lan_info", "/api/ntwk/wifi_info") and self.authed() and r.counts:
+            self.send_json(r.counters(self.path.rpartition("/")[2]))
         elif self.path == "/api/ntwk/sntp" and self.authed():
             self.send_json({"Enable": True, "CurrentLocalTime": f"{r.now():%Y-%m-%dT%H:%M:%S}",
                             "Status": r.clock_status, "TimeZone": "+02:00"})  # fmt: skip

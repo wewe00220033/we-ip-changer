@@ -39,7 +39,7 @@ def test_every_line_is_easy_to_read(devices):  # noqa: F811
             tag = devices.table.tag_configure(name + place)
             assert contrast(str(tag["foreground"]), str(tag["background"])) >= 4.5, name + place
             seen.add((str(tag["foreground"]), str(tag["background"])))
-    assert len(seen) == 11  # a card and what is in it stand out unless the state matters more
+    assert len(seen) == 14  # a card and what is in it stand out unless the state matters more
     assert contrast("#ffffff", gui.COLORS["line"]) >= 4.5  # the chosen line
 
 

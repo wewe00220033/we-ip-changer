@@ -43,12 +43,55 @@ def own_macs():
         return frozenset()
 
 
+def own_traffic():
+    """Bytes that each network card of this computer has received and sent, by its hardware
+    address. Empty when that is unknown."""
+    try:
+        return _windows_traffic() if sys.platform == "win32" else _linux_traffic()
+    except Exception:  # then this computer is only one of the devices
+        return {}
+
+
+def _linux_traffic():
+    found = {}
+    for card in Path("/sys/class/net").glob("*"):
+        mac = (card / "address").read_text().strip().upper()
+        if mac.strip("0:"):
+            found[mac] = tuple(int((card / "statistics" / f"{way}_bytes").read_text()) for way in ("rx", "tx"))
+    return found
+
+
+def _windows_traffic():
+    import ctypes
+
+    class Counts(ctypes.Structure):  # MIB_IF_ROW2
+        _fields_ = [
+            ("luid", ctypes.c_uint64), ("index", ctypes.c_uint32), ("id", ctypes.c_ubyte * 16),
+            ("names", ctypes.c_wchar * 514), ("mac_length", ctypes.c_uint32), ("macs", ctypes.c_ubyte * 64),
+            ("kinds", ctypes.c_uint32 * 7), ("flags", ctypes.c_uint32), ("states", ctypes.c_uint32 * 3),
+            ("network", ctypes.c_ubyte * 16), ("connection", ctypes.c_uint32), ("speeds", ctypes.c_uint64 * 2),
+            ("received", ctypes.c_uint64 * 9), ("sent", ctypes.c_uint64 * 9),
+        ]  # fmt: skip
+
+    ask, found = ctypes.WinDLL("iphlpapi").GetIfEntry2, {}
+    for mac, index in _windows_cards():
+        card = Counts(index=index)
+        if ask(ctypes.byref(card)) == 0:
+            found[":".join(f"{byte:02X}" for byte in mac)] = card.received[0], card.sent[0]
+    return found
+
+
 def _linux_macs():
     found = (p.read_text().strip() for p in Path("/sys/class/net").glob("*/address"))
     return frozenset(mac.replace(":", "").upper() for mac in found if mac.strip("0:"))
 
 
 def _windows_macs():
+    return frozenset(mac.hex().upper() for mac, _ in _windows_cards())
+
+
+def _windows_cards():
+    """The hardware address of each card, and its number in Windows."""
     import ctypes
 
     class Card(ctypes.Structure):
@@ -66,13 +109,13 @@ def _windows_macs():
     memory = ctypes.create_string_buffer(room.value + 4096)
     room.value = len(memory)
     if ask(0, 0, None, memory, ctypes.byref(room)) != 0:
-        return frozenset()
-    card, found = ctypes.cast(memory, ctypes.POINTER(Card)), set()
+        return []
+    card, found = ctypes.cast(memory, ctypes.POINTER(Card)), []
     while card:
         if card.contents.mac_length == 6:
-            found.add(bytes(card.contents.mac[:6]).hex().upper())
+            found.append((bytes(card.contents.mac[:6]), card.contents.index))
         card = card.contents.next
-    return frozenset(found)
+    return found
 
 
 def _system_gateway():

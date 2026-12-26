@@ -37,7 +37,8 @@ def is_rtl():
 
 
 def listed(items):
-    return ("، " if is_rtl() else ", ").join(items)
+    """The sign after the comma keeps names in Latin letters in the order of the other words."""
+    return ("،\u200f " if is_rtl() else ", ").join(items)
 
 
 def has(key):

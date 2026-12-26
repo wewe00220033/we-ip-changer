@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.0
+
+The new counters were read from a real HG630 V2, which was not changed. Everything else was tested against a fake router.
+
+- **Who uses the internet now:** the list says **busy now** or **online, quiet** about ten seconds after it opens. The router has no counter for a single device, only one for all of the Wi-Fi and one for each cable port. So a device is only called busy or quiet where that follows: everybody on a quiet connection is quiet, and on a busy one it must be the only device left after what this computer moved itself. Otherwise the program says how many devices share the connection, and does not guess.
+- **Usage:** what each connection carried now, in the last minutes and in the last hours. The numbers go back to the times that you opened the list during the last day, and are kept in `data/traffic.json` on this computer.
+- A chosen device shows the strength of its signal on the router's own Wi-Fi, and when it was last seen busy and online.
+- **Colours and pictures:** the card of a person is a clear blue, and small pictures show Wi-Fi, cable, a person with several devices and who is busy.
+- Update the Android app to 0.7.0 for the same there.
+
 ## 0.11.1
 
 - Protected devices are green in the list. They had the same light blue as your own device.

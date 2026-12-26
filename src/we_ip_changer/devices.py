@@ -56,6 +56,8 @@ class Device:
     lease: int  # seconds
     port: str = ""  # how it reaches the router: "SSID1", "LAN4"
     host: str = ""  # what the device calls itself
+    signal: int | None = None  # of its Wi-Fi in dBm, for one that is on the router's own
+    rate: str = ""  # the speed that it agreed on with the router, in Mbps
 
     @property
     def key(self):

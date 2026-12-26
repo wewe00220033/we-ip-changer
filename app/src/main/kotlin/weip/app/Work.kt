@@ -75,6 +75,9 @@ object Work {
     /** Seconds until the devices are counted again. Replaced by the tests. */
     var nextCount = NEXT_COUNT
 
+    var measuring = false
+        private set
+
     private var counting: Thread? = null
     private var counted: Clock? = null // the router's time in the list that was counted twice
 
@@ -159,19 +162,20 @@ object Work {
      * a problem the list only does not say who uses the network. */
     fun count(context: Context) {
         val seen = home ?: return
-        if (!uncounted || counting?.isAlive == true) return
+        if (!uncounted || measuring) return
         counted = seen.clock
+        measuring = true
         val app = context.applicationContext
         counting = thread {
             val found = try {
                 connect(app).use { control(app, it, Pace(), Limits()) {}.measure(seen) }
             } catch (e: Exception) {
                 null
-            } ?: return@thread
+            }
             main.post {
-                val now = home ?: return@post
-                if (now.clock !== seen.clock) return@post
-                home = now.copy(usage = found) // names may have changed since
+                measuring = false
+                // Names may have changed since, and a newer list has its own numbers.
+                if (found != null) home = home?.let { if (it.clock === seen.clock) it.copy(usage = found) else it }
                 onChange?.invoke()
             }
         }

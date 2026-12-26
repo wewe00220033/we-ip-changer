@@ -920,6 +920,9 @@ class AppTest {
             press(R.id.refresh)
             waitForWork()
             assertEquals(getString(R.string.device_online), state("tv").substringBefore(" · "))
+            assertEquals(getString(R.string.usage_soon), read(R.id.traffic))
+            fun place() = onScreen { IntArray(2).also(findViewById<View>(R.id.usage)::getLocationOnScreen)[1] }
+            val before = place()
             router.move("LAN4", down = 30_000_000, up = 900_000)
             waitFor(20) { onScreen { Work.home!!.usage!!.now != null && !Work.uncounted } }
             waitFor { router.session == null }
@@ -930,6 +933,7 @@ class AppTest {
             assertTrue(read(R.id.traffic), getString(R.string.usage_quiet) in read(R.id.traffic) && "LAN4" in read(R.id.traffic))
             checkPills()
             picture(name)
+            if (Settings(context).textSize == 100) assertEquals("nothing moves under a finger", before, place())
             val logins = router.count(FakeRouter.LOGIN)
             press(R.id.usage)
             val said = onScreen { dialog!!.findViewById<TextView>(R.id.note).text.toString() }

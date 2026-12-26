@@ -413,6 +413,7 @@
     <string name="age_minutes">%1$s min</string>
     <string name="age_hours">%1$s h %2$s min</string>
     <string name="usage_way">%1$s %2$s</string>
+    <string name="usage_soon">Checking who uses the internet now. The result comes here in about 10 seconds.</string>
     <string name="usage_quiet">quiet</string>
     <string name="usage_now">Traffic now: %1$s.</string>
     <string name="use_busy">Busy now: %1$s in the last %2$s seconds.</string>

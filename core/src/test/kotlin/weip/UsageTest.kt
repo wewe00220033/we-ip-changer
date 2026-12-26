@@ -63,6 +63,9 @@ class UsageTest {
         assertEquals(nobody, states(mapOf(AIR to 5 * MB), two))
         assertEquals(nobody, states(mapOf(AIR to 5 * MB), two, 5, before = 900))
         assertEquals(nobody, states(mapOf(AIR to 5 * MB), two, 90 * MB))
+        // The phone was restarted, and has sent more since than it had before.
+        val (old, new) = Count(0, mapOf(AIR to Moved(0, 0)), Moved(900, 0)) to Count(10, mapOf(AIR to Moved(5 * MB, 0)), Moved(5, 5000))
+        assertEquals(nobody, judge(old, new, two, setOf(PHONE)).mapValues { it.value.busy })
     }
 
     @Test fun `counters begin again and routers are restarted`() {

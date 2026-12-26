@@ -85,8 +85,9 @@ class DevicesActivity : Screen() {
             visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
         }
         label(R.id.traffic).run {
-            text = home?.let { trafficNow(it) }
-            visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+            // It has its place from the beginning, so the list does not move under a finger later.
+            text = home?.let(::trafficNow) ?: if (Work.uncounted || Work.measuring) getString(R.string.usage_soon) else null
+            visibility = if (home?.usage == null) View.GONE else View.VISIBLE
         }
         findViewById<View>(R.id.progress).visibility = if (Work.busy) View.VISIBLE else View.INVISIBLE
         findViewById<View>(R.id.know_them).visibility = if (home?.strangers.isNullOrEmpty()) View.GONE else View.VISIBLE

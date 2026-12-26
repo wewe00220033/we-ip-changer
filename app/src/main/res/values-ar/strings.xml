@@ -413,6 +413,7 @@
     <string name="age_minutes">%1$s دقيقة</string>
     <string name="age_hours">%1$s ساعة و%2$s دقيقة</string>
     <string name="usage_way">%1$s %2$s</string>
+    <string name="usage_soon">بنشوف مين بيستخدم النت دلوقتي. النتيجة هتظهر هنا بعد حوالي 10 ثواني.</string>
     <string name="usage_quiet">ساكت</string>
     <string name="usage_now">الحركة دلوقتي: %1$s.</string>
     <string name="use_busy">شغال دلوقتي: %1$s في آخر %2$s ثانية.</string>

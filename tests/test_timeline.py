@@ -109,6 +109,11 @@ def test_a_restart():
     assert spans(covered) == [(-60, -50), (-21.5, 0)] and spans(there[PHONE]) == [(-60, -50), (-21, 0)]
 
 
+def test_who_leaves_first_after_a_restart_was_not_there_all_the_time():
+    lines = [(at(-60), TV, True), (OLD, None, False), (OLD + timedelta(seconds=60), None, False), (at(-20), None, False), (at(-10), PHONE, False)]
+    assert PHONE not in read(lines, NOON, HERE)[1]
+
+
 def test_two_restarts_in_a_row():
     lines = [(at(-60), PHONE, True), (OLD, None, False), (OLD + timedelta(seconds=60), PHONE, True),
              (OLD, None, False), (OLD + timedelta(seconds=30), TV, True), (at(-20), None, False)]  # fmt: skip
@@ -226,6 +231,17 @@ def test_the_list_is_slower_than_the_log(control, fake, pace):  # noqa: F811
     pace.time += 280
     home = control.look()
     assert home.glance(home.row(PHONE)) == (("left", 300),)
+
+
+def test_one_that_left_the_wifi_and_was_there_by_cable_later(control, fake, pace):  # noqa: F811
+    fake.join(PHONE, at=fake.now() - timedelta(hours=1))
+    fake.join(PHONE, on=False)
+    pace.time += 3600
+    control.look()  # online, whatever the log says
+    fake.hosts[1]["Active46"] = False
+    pace.time += 600
+    home = control.look()
+    assert home.glance(home.row(PHONE)) == (("last", 600),)
 
 
 def test_a_device_on_a_cable_is_only_known_from_the_looks(control, fake, pace):  # noqa: F811

@@ -10,12 +10,15 @@ import kotlin.concurrent.thread
 import weip.AppError
 import weip.Cancelled
 import weip.Changer
+import weip.Clock
 import weip.Control
 import weip.Home
 import weip.Kind
 import weip.Limits
 import weip.Lookup
 import weip.Message
+import weip.Moved
+import weip.NEXT_COUNT
 import weip.Net
 import weip.Pace
 import weip.PublicLookup
@@ -36,6 +39,7 @@ class Line(
     val own: String? = null, // this phone's address at home
     val gateway: String? = null, // where the Wi-Fi says that the router is
     val dns: (String) -> Boolean = { answers(it, net::datagram) }, // does this DNS server answer?
+    val moved: () -> Moved? = { null }, // what this phone has moved over the Wi-Fi
     private val end: () -> Unit = {},
 ) : AutoCloseable {
     override fun close() = end()
@@ -68,6 +72,15 @@ object Work {
     var homeResult: Result? = null
         private set
 
+    /** Seconds until the devices are counted again. Replaced by the tests. */
+    var nextCount = NEXT_COUNT
+
+    private var counting: Thread? = null
+    private var counted: Clock? = null // the router's time in the list that was counted twice
+
+    /** Does the list wait for a second count? */
+    val uncounted get() = !busy && home?.usage != null && home?.clock !== counted
+
     /** What `ask` has found, until the screen has shown it. */
     var answer: Any? = null
 
@@ -77,7 +90,7 @@ object Work {
     /** Replaced by the tests. */
     var connect: (Context) -> Line = { context ->
         val wifi = WifiNet(context)
-        Line(wifi, PublicLookup(fetch = PublicLookup.fetcher(wifi)), wifi.address, wifi.gateway, end = wifi::close)
+        Line(wifi, PublicLookup(fetch = PublicLookup.fetcher(wifi)), wifi.address, wifi.gateway, moved = { wifi.moved }, end = wifi::close)
     }
 
     fun link(context: Context, host: String, user: String, password: String) = start(context, false) {
@@ -141,6 +154,31 @@ object Work {
                 Result(Message(Text.DEVICES_COUNT, found.rows.count { it.device.active }, found.rows.size), Tone.PLAIN)
             }
         }
+
+    /** Counts again what goes through the network. Nothing on the screen waits for this, and after
+     * a problem the list only does not say who uses the network. */
+    fun count(context: Context) {
+        val seen = home ?: return
+        if (!uncounted || counting?.isAlive == true) return
+        counted = seen.clock
+        val app = context.applicationContext
+        counting = thread {
+            val found = try {
+                connect(app).use { control(app, it, Pace(), Limits()) {}.measure(seen) }
+            } catch (e: Exception) {
+                null
+            } ?: return@thread
+            main.post {
+                val now = home ?: return@post
+                if (now.clock !== seen.clock) return@post
+                home = now.copy(usage = found) // names may have changed since
+                onChange?.invoke()
+            }
+        }
+    }
+
+    private fun control(app: Context, line: Line, pace: Pace, limits: Limits, say: (Message) -> Unit) =
+        Control(Sessions(Vault(app), line.net, limits, say = say), Shelf(app), line.own, pace, line.dns, line.moved)
 
     /** Reads a setting of the home, for a dialog that shows it. */
     fun ask(context: Context, question: Control.() -> Any) {
@@ -258,15 +296,16 @@ object Work {
         // The steps are for the main screen. The list of devices shows for itself what happened.
         val report: (Message) -> Unit = { if (!atHome) say(it) }
         onChange?.invoke()
+        val before = counting
         thread {
+            before?.join() // the router lets in one at a time
             val found = try {
                 val limits = Limits(attempts = Settings(app).attempts)
                 connect(app).use {
                     val changer = Changer(
                         Vault(app), it.net, it.lookup, limits, now, emit = report, record = History(app)::add, countdown = ::countDown,
                     )
-                    val control = Control(Sessions(Vault(app), it.net, limits, say = report), Shelf(app), it.own, now, it.dns)
-                    Job(app, it.net, changer, control).job()
+                    Job(app, it.net, changer, control(app, it, now, limits, report)).job()
                 }
             } catch (e: Cancelled) {
                 Result(e.problem, Tone.WARN)

@@ -111,6 +111,11 @@ interface Books {
     fun dnsBefore(): List<String>?
 
     fun noteDnsBefore(servers: List<String>)
+
+    /** The counts of the last day, as `Usage` writes them. */
+    fun traffic(): String?
+
+    fun noteTraffic(text: String)
 }
 
 /** Null for a damaged note, which counts as unknown. */

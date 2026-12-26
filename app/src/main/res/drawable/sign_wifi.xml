@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Wi-Fi of the router. Its colour is set where it is used. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M3,9.5a13,13 0,0 1,18 0M6.4,13.2a8,8 0,0 1,11.2 0" android:strokeColor="#ffffff" android:strokeWidth="2.4" android:strokeLineCap="round" />
+    <path android:pathData="M9.9,17.6a2.1,2.1 0,1 1,4.2 0a2.1,2.1 0,1 1,-4.2 0z" android:fillColor="#ffffff" />
+</vector>

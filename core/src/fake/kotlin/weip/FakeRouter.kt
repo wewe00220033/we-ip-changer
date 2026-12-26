@@ -46,12 +46,23 @@ class FakeRouter : AutoCloseable {
     val problems: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
 
     /** The fields of a real HG630 V2 that matter here. The addresses are reserved for examples. */
-    class Host(val mac: String, val name: String, val ip: String, @Volatile var active: Boolean = true, val port: String = "SSID1")
+    class Host(val mac: String, val name: String, val ip: String, @Volatile var active: Boolean = true, val port: String = "SSID1", val signal: Int? = null)
 
     val hosts = mutableListOf(
         Host(PHONE, "my-phone", PHONE_IP), Host(TV, "tv", "192.168.1.9"), Host(PC, "desktop", "192.168.1.7", port = "LAN1"),
         Host(KID, "Kid-Phone-Wireless", "192.168.1.10", active = false), Host(KID_CABLE, "Kid-Phone-Ethernet", "192.168.1.31", port = "LAN4"),
     )
+    /** What each way has carried: bytes to the devices and from them, and the packets of both. */
+    val traffic = listOf("LAN1", "LAN2", "LAN3", "LAN4", "WIFI").associateWith { LongArray(4) }
+    @Volatile var counts = true // does it have the page with the counters?
+
+    /** Real counters begin again after 32 bits. */
+    fun move(way: String, down: Long = 0, up: Long = 0) = synchronized(this) {
+        listOf(down, up, down / 1000, up / 1000).forEachIndexed { n, more -> traffic.getValue(way).let { it[n] = (it[n] + more) % (1L shl 32) } }
+    }
+
+    private fun counters(way: String) = listOf("sendbytes", "receivebytes", "sendpacket", "receivepacket").zip(traffic.getValue(way).toList()).toMap()
+
     val rules: MutableList<Map<String, Any>> = java.util.Collections.synchronizedList(mutableListOf())
     @Volatile var maxRules = 8
     @Volatile var clock: () -> LocalDateTime = { LocalDateTime.now() }
@@ -252,6 +263,8 @@ class FakeRouter : AutoCloseable {
             )
             path.startsWith(GUEST) -> list(listOfNotNull(guest?.let { if ("showpass=true" in path) it else it + ("WpaPreSharedKey" to "********") }))
             path == LAN -> list(listOf(lan))
+            path == PORTS && counts -> list(traffic.keys.filter { it != "WIFI" }.map { counters(it) + ("ID" to it) })
+            path == AIR_COUNTS && counts -> list(listOf(counters("WIFI") + ("name" to "example")))
             else -> Reply("", 404)
         }
     }
@@ -262,7 +275,7 @@ class FakeRouter : AutoCloseable {
         "ID" to "InternetGatewayDevice.LANDevice.1.Hosts.Host.${host.mac.last()}.", "ActualName" to "", "HostName" to host.name,
         "MACAddress" to host.mac, "IPAddress" to host.ip, "Active46" to host.active, "Active" to host.active,
         "AddressSource" to "DHCP", "LeaseTime" to "7260", "Layer2Interface" to host.port, "ParentControl" to false,
-    )
+    ) + listOfNotNull(host.signal?.let { "Rssi" to "$it" })
 
     private fun wifi(id: String, on: Boolean, macs: List<String>, policy: Int = 1) = mapOf(
         "ID" to id, "FrequencyBand" to "2.4GHz", "Name" to "x", "SSID" to "example", "MACAddressControlEnabled" to on,
@@ -361,6 +374,8 @@ class FakeRouter : AutoCloseable {
         const val WIFI = "/api/ntwk/wlanfilterone"
         const val GUEST = "/api/ntwk/wlan_ssids"
         const val LAN = "/api/ntwk/lan_server"
+        const val PORTS = "/api/ntwk/lan_info"
+        const val AIR_COUNTS = "/api/ntwk/wifi_info"
         const val WIFI_ID = "InternetGatewayDevice.LANDevice.1.WLANConfiguration.1."
         const val PHONE_IP = "192.168.1.8"
         const val PC = "00:00:5E:00:53:01"
@@ -412,6 +427,9 @@ class FakeBooks(var book: Book = Book()) : Books {
     var dns: List<String>? = null
     override fun dnsBefore() = dns
     override fun noteDnsBefore(servers: List<String>) { dns = servers }
+    var traffic: String? = null
+    override fun traffic() = traffic
+    override fun noteTraffic(text: String) { traffic = text }
     override fun noteWifiOpen(open: WifiOpen) { this.open = if (open.lists.isEmpty()) null else open.toText() }
 }
 

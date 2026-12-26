@@ -5,6 +5,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.TrafficStats
+import android.os.Build
 import java.io.IOException
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
@@ -13,6 +15,7 @@ import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import weip.AppError
+import weip.Moved
 import weip.Net
 import weip.Text
 
@@ -52,6 +55,15 @@ class WifiNet(context: Context) : Net, AutoCloseable {
     val gateway get() = network?.let(manager::getLinkProperties)?.routes.orEmpty()
         .filter { it.isDefaultRoute }.mapNotNull { it.gateway }.filterIsInstance<Inet4Address>()
         .firstOrNull { !it.isAnyLocalAddress }?.hostAddress
+
+    /** What this phone has moved over the Wi-Fi. Older versions of Android only tell it for all
+     * networks together, which would count the traffic of a VPN twice. */
+    val moved: Moved? get() {
+        if (Build.VERSION.SDK_INT < 31) return null
+        val card = network?.let(manager::getLinkProperties)?.interfaceName ?: return null
+        val (down, up) = TrafficStats.getRxBytes(card) to TrafficStats.getTxBytes(card)
+        return if (down < 0 || up < 0) null else Moved(down, up)
+    }
 
     override fun open(url: URL) =
         (network ?: throw IOException("no Wi-Fi")).openConnection(url) as HttpURLConnection

@@ -402,4 +402,34 @@
         <item>Sat</item>
         <item>Sun</item>
     </string-array>
+    <string name="usage">Usage</string>
+    <string name="device_busy">busy now</string>
+    <string name="device_quiet">online, quiet</string>
+    <string name="speed_k">%1$s kbit/s</string>
+    <string name="speed_m">%1$s Mbit/s</string>
+    <string name="size_small">less than 1 MB</string>
+    <string name="size_m">%1$s MB</string>
+    <string name="size_g">%1$s GB</string>
+    <string name="age_minutes">%1$s min</string>
+    <string name="age_hours">%1$s h %2$s min</string>
+    <string name="usage_way">%1$s %2$s</string>
+    <string name="usage_quiet">quiet</string>
+    <string name="usage_now">Traffic now: %1$s.</string>
+    <string name="use_busy">Busy now: %1$s in the last %2$s seconds.</string>
+    <string name="use_quiet">Online but quiet: next to nothing in the last %1$s seconds.</string>
+    <string name="use_among">Its connection is busy now (%1$s), but %2$s devices share it, and the router does not say which one it is.</string>
+    <string name="last_busy">Last seen busy: %1$s.</string>
+    <string name="last_online">Last seen online: %1$s.</string>
+    <string name="device_signal">Wi-Fi signal: %1$s (%2$s).</string>
+    <string name="signal_0">weak</string>
+    <string name="signal_1">fair</string>
+    <string name="signal_2">good</string>
+    <string name="signal_3">excellent</string>
+    <string name="usage_who">%1$s: %2$s</string>
+    <string name="usage_speed">Now: %1$s down, %2$s up.</string>
+    <string name="usage_since">In the last %1$s: %2$s down, %3$s up.</string>
+    <string name="usage_least">In the last %1$s: at least %2$s down and %3$s up.</string>
+    <string name="usage_wait">Still counting. Close this and open it again in 10 seconds.</string>
+    <string name="usage_none">The router did not show any numbers.</string>
+    <string name="usage_note">The router counts for each connection and not for each device, and this app does not guess. When a connection is quiet, everybody on it is. When one device is on it, the number is its own. The numbers go back to the last times that you opened the list of devices, and include what your devices send to each other.</string>
 </resources>

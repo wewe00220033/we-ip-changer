@@ -3,6 +3,7 @@ package weip
 import java.net.DatagramSocket
 import java.time.Duration
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 /** One device as the user sees it. */
@@ -31,6 +32,7 @@ data class Home(
     val wifiOff: List<WifiList> = emptyList(), // those that would, but are not in use: everybody may join
     val wifiUntil: LocalDateTime? = null, // when to use them again, on this phone's clock
     val wifiBlocks: Boolean = false, // the router keeps certain devices out instead
+    val usage: Usage? = null, // who uses the network now, where that is known
 ) {
     /** The rule for the home, while there is one. */
     val cut = rows.firstNotNullOfOrNull { row -> row.cut?.takeIf { it.use == Use.HOME } }
@@ -58,6 +60,9 @@ data class Home(
 
     /** The rows by person: a name that the user gave to several addresses is one person. */
     val people get() = rows.groupBy { it.mates }.values.toList()
+
+    /** What is known about its traffic now. A device that is cut only talks to the router. */
+    fun traffic(row: Row) = usage?.devices?.get(row.device.key).takeIf { row.device.active && row.cut == null && !row.resting }
 
     fun row(key: String) = rows.firstOrNull { it.device.key == key }
 
@@ -164,6 +169,7 @@ class Control(
     private val own: String?,
     private val pace: Pace = Pace(),
     private val dnsAnswers: (String) -> Boolean = { answers(it, ::DatagramSocket) },
+    private val ownTraffic: () -> Moved? = { null }, // what this phone has moved over the Wi-Fi
 ) {
     // --- reading -----------------------------------------------------------------------
 
@@ -207,7 +213,27 @@ class Control(
             )
         }
         val book = books.load()
-        return withWifi(session, Home(Home.named(Home.listed(rows, book), book), clock, Duration.between(clock.now, pace.clock())))
+        val home = Home(Home.named(Home.listed(rows, book), book), clock, Duration.between(clock.now, pace.clock()))
+        return withWifi(session, home).copy(usage = count(session, devices.values, mine))
+    }
+
+    /** Counts again a little later, which tells what goes on now. Nothing else is asked. */
+    fun measure(home: Home): Usage? = sessions.open { session ->
+        count(session, home.rows.map { it.device }, home.rows.filter { it.mine }.map { it.device.key }.toSet())
+    }
+
+    /** Only worth knowing, so the list never fails because of it. Once is enough for a cut, which
+     * reads the list before and after. */
+    private fun count(session: Session, devices: Collection<Device>, mine: Set<String>): Usage? {
+        if (session.usage != null) return session.usage
+        try {
+            val ways = session.askOnce(Router::traffic).ifEmpty { return null }
+            val count = Count(pace.clock().atZone(ZoneId.systemDefault()).toEpochSecond(), ways, ownTraffic())
+            session.usage = Usage.of(books.traffic(), session.id).plus(count, devices, mine).also { books.noteTraffic(it.toText(session.id)) }
+        } catch (e: AppError) {
+            // The list shows everything else.
+        }
+        return session.usage
     }
 
     /** Extra knowledge: a router that does not tell still shows its devices. */

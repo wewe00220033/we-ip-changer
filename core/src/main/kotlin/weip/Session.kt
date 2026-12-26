@@ -9,6 +9,12 @@ class Session internal constructor(
 ) {
     private var renewals = 2
 
+    /** What goes through the network, once it was counted in this session. */
+    internal var usage: Usage? = null
+
+    /** Tells two routers apart. */
+    internal val id get() = router.fingerprint ?: login.host
+
     internal fun signIn() = try {
         router.login(login.user, login.password)
     } catch (e: LoginRefused) {
@@ -20,6 +26,9 @@ class Session internal constructor(
     internal fun close() {
         if (!router.logout() && !router.logout()) say(Message(Text.LOGOUT_UNCONFIRMED))
     }
+
+    /** For what is not worth another login. */
+    internal fun <T> askOnce(action: (Router) -> T) = action(router)
 
     /** If the login had ended, log in and run the action again. */
     fun <T> ask(action: (Router) -> T): T {

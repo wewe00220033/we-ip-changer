@@ -52,6 +52,7 @@ data class Device(
     val source: String = "", // "DHCP" or "Static"
     val port: String = "", // how it reaches the router: "SSID1", "LAN4"
     val host: String = "", // what the device calls itself
+    val signal: Int? = null, // of its Wi-Fi in dBm, for one that is on the router's own
 ) {
     val key = macKey(mac)
 

@@ -6,6 +6,7 @@ import java.net.URL
 import java.time.DateTimeException
 import java.time.LocalDateTime
 import java.util.Base64
+import java.util.Locale
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONArray
@@ -216,7 +217,20 @@ class HuaweiHG630(
             source = it.text("AddressSource"),
             port = it.text("Layer2Interface"),
             host = it.text("HostName").trim(),
+            signal = it.text("Rssi").toIntOrNull()?.takeIf { dbm -> dbm < 0 },
         )
+    }
+
+    /** The router sends to the devices what they download. */
+    override fun traffic(): Map<String, Moved> {
+        fun moved(item: JSONObject): Moved {
+            val (down, up, packetsDown, packetsUp) = listOf("sendbytes", "receivebytes", "sendpacket", "receivepacket")
+                .map { item.text(it).toLongOrNull() ?: throw AppError(Text.REPLY_UNREADABLE) }
+            return Moved(down, up, packetsDown, packetsUp)
+        }
+        val ports = list(PORTS_API).associate { it.text("ID").uppercase(Locale.ROOT) to moved(it) }
+        val air = list(AIR_API).map(::moved).reduceOrNull(Moved::plus) ?: return ports
+        return ports + (AIR to air)
     }
 
     override fun clock(): Clock {
@@ -310,6 +324,8 @@ class HuaweiHG630(
         private const val WIFI_LISTS_API = "/api/ntwk/wlanfilterone" // "WLAN Access", one entry for each network
         private const val GUEST_WIFI_API = "/api/ntwk/wlan_ssids" // every network but the main one
         private const val LAN_API = "/api/ntwk/lan_server" // what devices are told when they join
+        private const val PORTS_API = "/api/ntwk/lan_info" // the page "Statistics"
+        private const val AIR_API = "/api/ntwk/wifi_info"
         private const val DAILY = "0" // values of "TimeMode"
         private const val WEEKLY = "1"
         private val DAYS = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")

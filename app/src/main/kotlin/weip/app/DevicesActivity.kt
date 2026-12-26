@@ -35,6 +35,9 @@ import weip.unmarked
 class DevicesActivity : Screen() {
     private val books by lazy { Shelf(this) }
 
+    /** Counts a second time, which tells who uses the network now. */
+    private val second = Runnable { Work.count(this) }
+
     /** Where a time is being chosen. */
     var clock: TimePickerDialog? = null
         private set
@@ -47,6 +50,7 @@ class DevicesActivity : Screen() {
         onClick(R.id.refresh) { Work.devices(this) { look() } }
         onClick(R.id.add) { openAdd() }
         onClick(R.id.filter) { openFilters() }
+        onClick(R.id.usage) { Work.home?.let(::openUsage) }
         onClick(R.id.know_them) { edit { it.greet() } }
         onClick(R.id.cut_others) { if (othersCut) restoreHome() else cutHome(all = false) }
         onClick(R.id.cut_all) { if (Work.home?.allCut == true) restoreHome() else cutHome(all = true) }
@@ -55,6 +59,11 @@ class DevicesActivity : Screen() {
         onClick(R.id.guest_wifi) { Work.ask(this) { guestWifi() } }
         onClick(R.id.home_dns) { Work.ask(this) { homeDns() } }
         if (state == null) Work.devices(this) { look() } // not again when the phone was only turned
+    }
+
+    override fun onStop() {
+        window.decorView.removeCallbacks(second)
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -75,10 +84,14 @@ class DevicesActivity : Screen() {
             text = home?.let(::notes)
             visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
         }
+        label(R.id.traffic).run {
+            text = home?.let { trafficNow(it) }
+            visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+        }
         findViewById<View>(R.id.progress).visibility = if (Work.busy) View.VISIBLE else View.INVISIBLE
         findViewById<View>(R.id.know_them).visibility = if (home?.strangers.isNullOrEmpty()) View.GONE else View.VISIBLE
         for (id in listOf(R.id.refresh, R.id.know_them)) enable(id, !Work.busy)
-        val whenListed = listOf(R.id.add, R.id.filter, R.id.cut_others, R.id.cut_all, R.id.wifi_mode, R.id.guest_wifi, R.id.home_dns)
+        val whenListed = listOf(R.id.add, R.id.filter, R.id.usage, R.id.cut_others, R.id.cut_all, R.id.wifi_mode, R.id.guest_wifi, R.id.home_dns)
         for (id in whenListed) enable(id, home != null && !Work.busy)
         enable(R.id.restore_all, home?.rows.orEmpty().any { it.cut != null } && !Work.busy)
         toggle(R.id.cut_others, othersCut, R.string.cut_others, R.string.restore_others)
@@ -93,6 +106,8 @@ class DevicesActivity : Screen() {
         for (rows in people) list.addView(card(home!!, rows))
         findViewById<View>(R.id.empty).visibility = if (home != null && people.isEmpty()) View.VISIBLE else View.GONE
         keepScreenOn()
+        window.decorView.removeCallbacks(second)
+        if (Work.uncounted) window.decorView.postDelayed(second, Work.nextCount * 1000L)
         if (!Work.busy) {
             val answer = Work.answer
             Work.answer = null
@@ -148,14 +163,16 @@ class DevicesActivity : Screen() {
             }
             // Only what is the same for all: the rest is on their own lines.
             val hours = rows.first().takeIf { one -> rows.all { it.daily == one.daily && !it.resting } }?.let { hours(home, it) }
-            val online = rows.filter { it.device.active }.mapNotNull(::link).distinctBy { it.words }
+            val links = rows.filter { it.device.active }.mapNotNull(::link).distinctBy { it.words }
                 .ifEmpty { listOf(if (rows.any { it.device.active }) online() else away()) }
+            val online = listOfNotNull(busy().takeIf { rows.any { home.traffic(it)?.busy == true } }) + links
             val name = getString(R.string.person_line, isolated(rows.first().name), "${rows.size}")
             card.setBackgroundResource(R.drawable.card_person)
             card.clipToOutline = true // the corners stay round
             card.setPaddingRelative((6 * resources.displayMetrics.density).toInt(), 0, 0, 0)
             val head = line(card, name, "", listOfNotNull(state) + online + listOfNotNull(hours), colour(rows)) { open(home, rows) }
             head.setBackgroundColor(getColor(R.color.person_head))
+            head.findViewById<TextView>(R.id.name).run { sign(R.drawable.sign_person, currentTextColor) }
             card.addView(head)
         }
         for (row in rows) {
@@ -187,12 +204,21 @@ class DevicesActivity : Screen() {
     private fun colour(rows: List<Row>) = if (rows.none { it.device.active }) R.color.dim else R.color.text
 
     private fun link(row: Row) = when {
-        row.device.wifi -> Pill(getString(R.string.via_wifi), Look.LINK)
-        row.device.port.isNotEmpty() -> Pill(getString(R.string.via_cable, isolated(row.device.port)), Look.LINK)
+        row.device.wifi -> Pill(getString(R.string.via_wifi), Look.WIFI, R.drawable.sign_wifi)
+        row.device.port.isNotEmpty() -> Pill(getString(R.string.via_cable, isolated(row.device.port)), Look.CABLE, R.drawable.sign_cable)
         else -> null
     }
 
-    private fun online() = Pill(getString(R.string.device_online), Look.ON)
+    private fun online(words: Int = R.string.device_online) = Pill(getString(words), Look.ON, R.drawable.sign_online)
+
+    private fun busy() = Pill(getString(R.string.device_busy), Look.BUSY, R.drawable.sign_busy)
+
+    /** That it is online, and more where that is known. */
+    private fun active(home: Home, row: Row) = when (home.traffic(row)?.busy) {
+        true -> busy()
+        false -> online(R.string.device_quiet)
+        null -> online()
+    }
 
     private fun away() = Pill(getString(R.string.device_away), Look.AWAY)
 
@@ -215,7 +241,7 @@ class DevicesActivity : Screen() {
             said(R.string.device_protected, Look.SAFE, row.guardedItself),
             said(R.string.device_new, Look.NOTICE, row.new),
             row.otherRule?.let { Pill(getString(R.string.device_rule, isolated(it)), Look.NOTICE) },
-            online().takeIf { row.device.active && !offline },
+            active(home, row).takeIf { row.device.active && !offline },
             away().takeIf { !row.device.active },
             link(row).takeIf { row.device.active },
             hours.takeIf { !row.resting },
@@ -224,6 +250,8 @@ class DevicesActivity : Screen() {
             said(R.string.device_not_listed, Look.NOTICE, row in home.shutOut),
         )
     }
+
+    private fun openUsage(home: Home) = menu(getString(R.string.usage), coloured(*usageFacts(home).toTypedArray()), listOf(Choice(getString(R.string.close))))
 
     private fun openFilters() = menu(
         getString(R.string.show_which), "",
@@ -283,6 +311,7 @@ class DevicesActivity : Screen() {
         return listOfNotNull(
             listOf(isolated(device.ip), isolated(device.key)).filter { it != isolated("") }.joinToString("\n"),
             states(home, row).joinToString(" · ") { it.words },
+            activity(home, row).joinToString("\n").ifEmpty { null },
             home.hours(row)?.let { hours(it) + " " + getString(if (row.cut != null) R.string.daily_back else R.string.daily_facts) },
             getString(R.string.device_wired, isolated(device.port)).takeIf { device.wired },
             getString(R.string.device_unseen).takeIf { device.source.isEmpty() && device.port.isEmpty() },

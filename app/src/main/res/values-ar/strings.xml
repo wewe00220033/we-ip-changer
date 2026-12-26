@@ -402,4 +402,34 @@
         <item>السبت</item>
         <item>الأحد</item>
     </string-array>
+    <string name="usage">استهلاك النت</string>
+    <string name="device_busy">شغال دلوقتي</string>
+    <string name="device_quiet">متصل وساكت</string>
+    <string name="speed_k">%1$s كيلوبت/ث</string>
+    <string name="speed_m">%1$s ميجابت/ث</string>
+    <string name="size_small">أقل من ميجا</string>
+    <string name="size_m">%1$s ميجا</string>
+    <string name="size_g">%1$s جيجا</string>
+    <string name="age_minutes">%1$s دقيقة</string>
+    <string name="age_hours">%1$s ساعة و%2$s دقيقة</string>
+    <string name="usage_way">%1$s %2$s</string>
+    <string name="usage_quiet">ساكت</string>
+    <string name="usage_now">الحركة دلوقتي: %1$s.</string>
+    <string name="use_busy">شغال دلوقتي: %1$s في آخر %2$s ثانية.</string>
+    <string name="use_quiet">متصل بس ساكت: مفيش سحب يُذكر في آخر %1$s ثانية.</string>
+    <string name="use_among">وصلته شغالة دلوقتي (%1$s)، بس عليها %2$s أجهزة، والراوتر مابيقولش مين فيهم.</string>
+    <string name="last_busy">آخر مرة شفناه شغال: %1$s.</string>
+    <string name="last_online">آخر مرة شفناه متصل: %1$s.</string>
+    <string name="device_signal">إشارة الواي فاي %1$s (%2$s).</string>
+    <string name="signal_0">ضعيفة</string>
+    <string name="signal_1">متوسطة</string>
+    <string name="signal_2">كويسة</string>
+    <string name="signal_3">ممتازة</string>
+    <string name="usage_who">%1$s: %2$s</string>
+    <string name="usage_speed">دلوقتي: نازل %1$s، وطالع %2$s.</string>
+    <string name="usage_since">من %1$s: نزل %2$s، واترفع %3$s.</string>
+    <string name="usage_least">من %1$s: نزل %2$s على الأقل، واترفع %3$s على الأقل.</string>
+    <string name="usage_wait">لسه بنقيس. اقفل دي وافتحها تاني بعد 10 ثواني.</string>
+    <string name="usage_none">الراوتر ما عرضش أرقام الحركة.</string>
+    <string name="usage_note">الراوتر بيعدّ لكل وصلة، مش لكل جهاز، فمابنخمّنش. لو الوصلة كلها ساكتة يبقى كل اللي عليها ساكتين، ولو عليها جهاز واحد يبقى الرقم بتاعه. الأرقام بتتحسب من آخر مرات فتحت فيها قايمة الأجهزة، وفيها كمان النقل بين أجهزة البيت.</string>
 </resources>

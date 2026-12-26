@@ -22,6 +22,8 @@
             <TextView android:id="@+id/headline" style="@style/Words" android:accessibilityLiveRegion="polite" />
             <TextView android:id="@+id/notes" style="@style/Words" android:layout_marginTop="6dp"
                 android:textColor="@color/warn" android:textSize="17sp" android:visibility="gone" />
+            <TextView android:id="@+id/traffic" style="@style/Words" android:layout_marginTop="6dp"
+                android:textColor="@color/dim" android:textSize="17sp" android:visibility="gone" />
             <ProgressBar android:id="@+id/progress" style="@android:style/Widget.Material.ProgressBar.Horizontal"
                 android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:indeterminate="true" android:visibility="invisible" />
@@ -33,7 +35,11 @@
             <Space android:layout_width="12dp" android:layout_height="match_parent" />
             <Button android:id="@+id/add" style="@style/Action.Half" android:text="@string/add_device" />
         </LinearLayout>
-        <Button android:id="@+id/filter" style="@style/Action" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:baselineAligned="false">
+            <Button android:id="@+id/filter" style="@style/Action.Half" />
+            <Space android:layout_width="12dp" android:layout_height="match_parent" />
+            <Button android:id="@+id/usage" style="@style/Action.Half" android:text="@string/usage" />
+        </LinearLayout>
 
         <LinearLayout android:id="@+id/list" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" />

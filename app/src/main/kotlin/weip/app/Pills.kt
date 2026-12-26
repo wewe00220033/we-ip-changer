@@ -1,6 +1,7 @@
 package weip.app
 
 import android.content.Context
+import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
 import android.view.LayoutInflater
@@ -19,12 +20,25 @@ enum class Look(val text: Int, val back: Int, val quiet: Boolean = false) {
     SAFE(R.color.safe_text, R.color.safe_back),
     NOTICE(R.color.notice_text, R.color.notice_back), // a guest, or a new one
     HINT(R.color.hint_text, R.color.card, quiet = true), // an address that may change
+    BUSY(R.color.busy_text, R.color.busy_back), // uses the network now
     ON(R.color.on_text, R.color.on_back),
     AWAY(R.color.dim, R.color.card, quiet = true),
-    LINK(R.color.link_text, R.color.card, quiet = true),
+    WIFI(R.color.wifi_text, R.color.wifi_back, quiet = true),
+    CABLE(R.color.cable_text, R.color.cable_back, quiet = true),
 }
 
-class Pill(val words: String, val look: Look)
+/** `sign` is a small picture in front of the words. */
+class Pill(val words: String, val look: Look, val sign: Int? = null)
+
+/** Puts a picture where the words begin, as high as they are. */
+fun TextView.sign(picture: Int, colour: Int) {
+    val size = (textSize * 1.15f).toInt()
+    val image = context.getDrawable(picture)!!.mutate()
+    image.setTint(colour)
+    image.setBounds(0, 0, size, size)
+    setCompoundDrawablesRelative(image, null, null, null)
+    compoundDrawablePadding = size / 3
+}
 
 /** Short words in coloured frames, as many in a line as fit. */
 class Pills(context: Context, attributes: AttributeSet?) : ViewGroup(context, attributes) {
@@ -41,10 +55,12 @@ class Pills(context: Context, attributes: AttributeSet?) : ViewGroup(context, at
             val colour = context.getColor(pill.look.text)
             view.setTextColor(colour)
             view.background = GradientDrawable().apply {
-                setColor(context.getColor(pill.look.back))
+                // Without a colour of its own it shows the card, which is blue for a person.
+                setColor(if (pill.look.back == R.color.card) Color.TRANSPARENT else context.getColor(pill.look.back))
                 if (pill.look.quiet) setStroke(resources.displayMetrics.density.toInt().coerceAtLeast(1), colour and 0xFFFFFF or EDGE)
                 cornerRadius = 14 * resources.displayMetrics.density
             }
+            pill.sign?.let { view.sign(it, colour) }
             addView(view)
         }
         visibility = if (pills.isEmpty()) View.GONE else View.VISIBLE

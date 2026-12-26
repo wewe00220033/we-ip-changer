@@ -45,11 +45,14 @@ import org.junit.Test
 import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import java.time.LocalDateTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import weip.AppError
 import weip.Book
 import weip.FakeRouter
 import weip.FakeWeb
 import weip.Login
+import weip.NEXT_COUNT
 import weip.Net
 import weip.Outcome
 import weip.PublicIp
@@ -74,6 +77,7 @@ class AppTest {
     private val realConnect = Work.connect
 
     @Before fun prepare() {
+        Work.nextCount = 3600 // no test should wait for it by accident
         vault.forget()
         router.ip = "203.0.113.10" // an address reserved for examples
         router.nextIps += "203.0.113.77"
@@ -91,6 +95,8 @@ class AppTest {
         if (onScreen { Work.busy }) onScreen { Work.stop() }
         waitForWork()
         Work.connect = realConnect
+        Work.nextCount = NEXT_COUNT
+        File(context.filesDir, "traffic.json").delete()
         vault.forget()
         router.close()
     }
@@ -655,7 +661,7 @@ class AppTest {
         return (tests.waitForMonitorWithTimeout(screen, 20_000) as MainActivity).also { tests.waitForIdleSync() }
     }
 
-    private fun MainActivity.asked() = onScreen { dialog!!.findViewById<TextView>(R.id.note).text.toString() }
+    private fun Screen.asked() = onScreen { dialog!!.findViewById<TextView>(R.id.note).text.toString() }
 
     @Test fun namesComeFromTheComputerAfterAYes() {
         val shelf = Shelf(context)
@@ -876,7 +882,9 @@ class AppTest {
         for (words in listOf(R.color.text, R.color.dim, R.color.title, R.color.good, R.color.warn, R.color.bad)) {
             for (back in listOf(R.color.back, R.color.card)) assertTrue(contrast(words, back) >= 4.5)
         }
-        for (words in listOf(R.color.text, R.color.dim)) assertTrue(contrast(words, R.color.person_head) >= 4.5)
+        for (back in listOf(R.color.person_head, R.color.person_inside)) {
+            for (words in listOf(R.color.text, R.color.dim, R.color.hours_text, R.color.hint_text)) assertTrue(contrast(words, back) >= 4.5)
+        }
         assertTrue(contrast(R.color.text, R.color.plain) >= 4.5)
         assertEquals("no two states look the same", Look.entries.size, Look.entries.map { context.getColor(it.text) to context.getColor(it.back) }.toSet().size)
     }
@@ -891,14 +899,87 @@ class AppTest {
         press(R.id.refresh)
         waitForWork()
         picture("$language-d42-colours")
-        fun back(words: Int) = onScreen {
+        fun back(words: String) = onScreen {
             val pills = inside(findViewById(R.id.list)).filterIsInstance<Pills>().flatMap { all -> (0 until all.childCount).map { all.getChildAt(it) as TextView } }
-            (pills.first { it.text.toString() == getString(words) }.background as android.graphics.drawable.GradientDrawable).color!!.defaultColor
+            (pills.first { it.text.toString() == words }.background as android.graphics.drawable.GradientDrawable).color!!.defaultColor
         }
+        fun back(words: Int) = back(getString(words))
         assertEquals(getColor(R.color.safe_back), back(R.string.device_protected))
         assertEquals(getColor(R.color.own_back), back(R.string.device_mine))
         assertEquals(getColor(R.color.cut_back), back(R.string.device_cut_open))
         assertEquals(getColor(R.color.on_back), back(R.string.device_online))
+        assertEquals(listOf(R.color.wifi_back, R.color.cable_back).map(::getColor), listOf(back(R.string.via_wifi), back(getString(R.string.via_cable, isolated("LAN4")))))
+    }
+
+    /** The second count comes by itself, while nobody touches the screen. */
+    private fun whoIsBusy(language: String, name: String = "$language-d43-busy") {
+        Work.nextCount = 6 // less says nothing about now
+        router.hosts[0] = FakeRouter.Host(FakeRouter.PHONE, "my-phone", FakeRouter.PHONE_IP, signal = -41)
+        atHome(language) {
+            onScreen { Shelf(context).save(Book(mapOf(FakeRouter.KID to "Sam", FakeRouter.KID_CABLE to "Sam"))) }
+            press(R.id.refresh)
+            waitForWork()
+            assertEquals(getString(R.string.device_online), state("tv").substringBefore(" · "))
+            router.move("LAN4", down = 30_000_000, up = 900_000)
+            waitFor(20) { onScreen { Work.home!!.usage!!.now != null && !Work.uncounted } }
+            waitFor { router.session == null }
+            assertFalse("nothing shows that it counted", onScreen { Work.busy })
+            assertEquals(listOf("tv", "desktop").map { getString(R.string.device_quiet) }, listOf("tv", "desktop").map { state(it).substringBefore(" · ") })
+            assertTrue(state("Sam"), state("Sam").startsWith(getString(R.string.device_busy)))
+            assertTrue(state("Kid-Phone-Ethernet"), state("Kid-Phone-Ethernet").startsWith(getString(R.string.device_busy)))
+            assertTrue(read(R.id.traffic), getString(R.string.usage_quiet) in read(R.id.traffic) && "LAN4" in read(R.id.traffic))
+            checkPills()
+            picture(name)
+            val logins = router.count(FakeRouter.LOGIN)
+            press(R.id.usage)
+            val said = onScreen { dialog!!.findViewById<TextView>(R.id.note).text.toString() }
+            assertTrue(said, "Sam" in said && "LAN4" in said && getString(R.string.usage_note) in said && getString(R.string.usage_wait) !in said)
+            picture("$name-usage")
+            choose(R.string.close)
+            tap("my-phone")
+            assertTrue(asked(), getString(R.string.device_signal, getString(R.string.signal_3), isolated("-41")) in asked())
+            picture("$name-menu")
+            choose(R.string.close)
+            Thread.sleep(8000)
+            assertEquals("it counts once and not for ever", logins, router.count(FakeRouter.LOGIN))
+            tap("Kid-Phone-Ethernet")
+            choose(R.string.cut)
+            choose(getString(R.string.which_all, "2"))
+            choose(R.string.until_i_restore)
+            agree(R.color.stop)
+            assertFalse(state("Sam"), getString(R.string.device_busy) in state("Sam"))
+        }
+    }
+
+    @Test fun whoIsBusyInArabic() = whoIsBusy("ar")
+
+    @Test fun whoIsBusyInEnglish() = whoIsBusy("en")
+
+    @Test fun whoIsBusyWithTheBiggestText() {
+        Settings(context).textSize = Settings.TEXT_SIZES.last()
+        try {
+            whoIsBusy("ar", "ar-d44-biggest-busy")
+        } finally {
+            Settings(context).textSize = 100
+        }
+    }
+
+    @Test fun aButtonWaitsForTheSecondCount() {
+        val real = Work.connect
+        atHome {
+            val counting = CountDownLatch(1)
+            val logins = router.count(FakeRouter.LOGIN)
+            onScreen {
+                Work.connect = { context -> counting.countDown(); Thread.sleep(3000); real(context) }
+                Work.count(this)
+            }
+            assertTrue(counting.await(5, TimeUnit.SECONDS))
+            Work.connect = real
+            press(R.id.refresh) // the router lets in one at a time
+            waitForWork()
+            assertEquals(getString(R.string.devices_count, isolated("4"), isolated("5")), read(R.id.headline))
+            assertEquals(logins + 2, router.count(FakeRouter.LOGIN))
+        }
     }
 
     @Test fun coloursInArabic() = colours("ar")

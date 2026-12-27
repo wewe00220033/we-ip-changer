@@ -41,22 +41,23 @@ data class Book(
         return guarded + names.filterValues { it.lowercase() in people }.keys
     }
 
-    /** Takes over the names that were given on the computer. `found` has the label of each device
-     * that the router knows. A name that changed here and is still `unsent` stays. No name from the
+    /** Takes over the names that were given on the computer. `found` has the devices that
+     * the router knows, by their addresses. A name that changed here and is still `unsent` stays. No name from the
      * router ever ends a protection: who was protected only as part of a person is then protected
      * itself. */
-    fun hear(found: Map<String, String>, own: Set<String> = emptySet()): Book {
+    fun hear(found: Map<String, Device>, own: Set<String> = emptySet()): Book {
         val names = names.toMutableMap()
         val heard = heard.toMutableMap()
         val unsent = unsent.toMutableSet()
-        for ((key, label) in found) {
+        for ((key, device) in found) {
+            val label = device.label
             if (key in unsent || heard[key] == label) continue
             val name = Labels.read(label)
             when {
                 name == "" -> names -= key
                 name != null -> names[key] = name
                 key !in names -> {}
-                label.isEmpty() || key !in heard -> { // the router forgot it, or never knew
+                label.isEmpty() || label == device.host || key !in heard -> { // the router forgot it, or never knew
                     unsent += key
                     continue
                 }
@@ -65,7 +66,7 @@ data class Book(
             heard[key] = label
         }
         val now = names.keys.filter { names[it] != this.names[it] }.toSet()
-        val next = copy(names = names, heard = heard, unsent = unsent, hidden = hidden - now, fresh = fresh - now)
+        val next = copy(names = names, heard = heard, unsent = unsent, hidden = hidden - now)
         return next.copy(guarded = guarded + (whole(guarded + own) - next.whole(guarded + own)))
     }
 

@@ -224,12 +224,11 @@ class Control(
         books.load() // damage is noticed before anything is done
         val clock = session.ask(Router::clock)
         val rules = tidy(session, clock)
-        var found = session.ask(Router::devices).associateBy { it.key }
-        val online = found.values.filter { it.active }
+        val listed = session.ask(Router::devices).associateBy { it.key }
+        val online = listed.values.filter { it.active }
         val mine = online.filter { !own.isNullOrEmpty() && it.ip == own }.map { it.key }.toSet()
-        books.edit { it.hear(found.mapValues { (_, device) -> device.label }, mine) }
-        if (send) found = sendNames(session, found, rules.flatMap { it.keys }.toSet())
-        val devices = found.toMutableMap()
+        books.edit { it.hear(listed, mine) }
+        val devices = (if (send) sendNames(session, listed, rules.flatMap { it.keys }.toSet()) else listed).toMutableMap()
         books.edit { it.meet(devices.keys.toSet(), online.map { one -> one.key }.toSet(), mine) }
         // A device that the router has forgotten can still be in a rule, and must stay visible.
         for (mac in rules.filter { it.use != null }.flatMap { it.macs }) {
@@ -273,16 +272,16 @@ class Control(
             val label = if (name != null) Labels.write(name, taken) else Labels.writeNone(device.host, taken)
             try {
                 if (label != null) session.ask { it.saveLabel(device, label) }
-            } catch (e: AppError) { // worth another try with the next list, unless it was refused
+            } catch (e: AppError) { // the next list shows whether it arrived
                 if (e.problem.text != Text.ROUTER_REFUSED) unsure += key
             }
             sent[key] = label.orEmpty()
         }
         val now = if (sent.values.any { it.isNotEmpty() }) session.ask(Router::devices).associateBy { it.key } else devices
-        for ((key, label) in sent) {
+        for (key in sent.keys) {
             // A name that the router does not take stays on this phone, and is not tried again.
             val there = now[key]?.label ?: continue
-            if (key !in unsure || there == label) books.edit { it.told(key, book.names[key], there) }
+            if (key !in unsure) books.edit { it.told(key, book.names[key], there) }
         }
         return now
     }

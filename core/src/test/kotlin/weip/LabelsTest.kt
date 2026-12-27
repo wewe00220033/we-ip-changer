@@ -70,7 +70,7 @@ class LabelsTest {
         assertEquals("Sam-weip3", Labels.write("Sam", setOf("sam-weip1", "sam-weip2")))
         assertEquals("android-12-x-weipn1", Labels.writeNone("android_12 (x)"))
         assertEquals("", Labels.read(Labels.writeNone("")!!))
-        val foreign = listOf("", "Sam", "Laptop-w10", "Sam-weip", "Sam-weip0", "Sam-weips1", "Sam-weipa1", "a b-weip1", "-weip1", "Sam-weip١", "a8-weipa1")
+        val foreign = listOf("", "Sam", "Laptop-w10", "Sam-weip", "Sam-weip0", "Sam-weips1", "Sam-weipa1", "a b-weip1", "-weip1", "Sam-weip١", "a8-weipa1", "YPG6HTY-weipa1")
         for (one in foreign) assertNull(one, Labels.read(one))
     }
 
@@ -144,6 +144,9 @@ class LabelsTest {
         type(TV, "")
         assertEquals("By-Hand", control.look().row(TV)!!.name)
         assertEquals("By-Hand-weip1", label(TV))
+        type(TV, "tv") // what it calls itself, which is no choice of the user
+        assertEquals("By-Hand", control.look().row(TV)!!.name)
+        assertEquals("By-Hand-weip1", label(TV))
     }
 
     @Test fun `a change here wins until it is sent`() {
@@ -190,6 +193,8 @@ class LabelsTest {
         router.namesFault = "no answer"
         name(TV, "Sam")
         assertEquals("it had arrived", NameAt.SHARED, control.look().row(TV)!!.nameAt)
+        control.look()
+        assertEquals(1 to emptySet<String>(), writes() to books.book.unsent)
         router.namesFault = "lost"
         name(TV, "Kim")
         assertEquals(NameAt.SOON, control.look().row(TV)!!.nameAt)

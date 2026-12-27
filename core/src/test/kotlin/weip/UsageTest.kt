@@ -73,6 +73,10 @@ class UsageTest {
     @Test fun `light use counts, and more devices together say more`() {
         assertEquals(listOf(false, true), listOf(busyFrom(1) - 1, busyFrom(1)).map(::one))
         assertEquals("it took 8000 bytes in a second before", true, one(5000.0))
+        val four = listOf(PC, TV, KID, KID_CABLE).map { device(it, "LAN4") }
+        for ((speed, busy) in listOf(4900L to false, 5100L to null)) {
+            assertEquals("$speed", setOf(busy), states(mapOf("LAN4" to speed * 10), four).values.toSet())
+        }
         assertEquals(mapOf(PC to null, TV to null), states(mapOf(AIR to 60_000L), listOf(device(PC), device(TV))))
     }
 

@@ -1222,6 +1222,7 @@ class AppTest {
             before = logins()
             press(R.id.live)
             waitFor(5) { logins() > before } // at once
+            waitFor { onScreen { !Work.measuring } } // so the next one is only planned
             onScreen { finish() }
             Thread.sleep(1000)
             quiet("nobody sees it")
@@ -1269,6 +1270,34 @@ class AppTest {
             assertEquals("only what the button asked for", logins + 1, router.count(FakeRouter.LOGIN))
             assertTrue(getString(R.string.live_waits) != read(R.id.fresh))
         }
+    }
+
+    /** The router is in the middle of an answer to the list. */
+    private fun DevicesActivity.whileItAsks(action: () -> Unit) {
+        val real = router.clock
+        val asked = CountDownLatch(1)
+        router.clock = { asked.countDown(); Thread.sleep(2000); real() }
+        onScreen { Work.follow(this) }
+        assertTrue(asked.await(10, TimeUnit.SECONDS))
+        router.clock = real
+        action()
+    }
+
+    @Test fun theRouterIsNeverAskedByTwo() = atHome {
+        whileItAsks {
+            press(R.id.refresh)
+            waitForWork()
+        }
+        assertEquals(getString(R.string.devices_count, isolated("4"), isolated("5")), read(R.id.headline))
+        assertNull(router.session)
+    }
+
+    @Test fun leavingEndsWhatIsAsked() = atHome {
+        fun lists() = router.calls.toList().count { it.path == FakeRouter.DEVICES }
+        val before = lists()
+        whileItAsks { onScreen { finish() } }
+        waitFor(20) { onScreen { !Work.measuring } }
+        assertEquals("nobody sees the answer", before, lists())
     }
 
     @Test fun aLineStaysUnderAFinger() = atHome {

@@ -340,6 +340,18 @@ class ControlTest {
         assertNull("hours of every day", Rule("1", "weip-daily-2200-0600-1111111", listOf(TV), List(7) { NEVER }).far)
     }
 
+    @Test fun `the hours of a long cut are known when the router's clock is right`() {
+        val end = LocalDateTime.of(2027, 3, 20, 18, 0)
+        val rule = cutRule(Use.DEVICE, listOf(PC), end.minusDays(20), end, Daily(22 * 60, 6 * 60)).copy(id = "7")
+        val near = end.minusDays(2)
+        assertNull(rule.closer(Clock(near, "Unsynchronized")))
+        assertNull(rule.closer(Clock(end.minusDays(9), "Synchronized")))
+        val closer = rule.closer(Clock(near, "Synchronized"))!!
+        assertEquals(listOf("7", rule.name, rule.daily, null), listOf(closer.id, closer.name, closer.daily, closer.far))
+        assertNotNull(closer.daily)
+        assertNull("once is enough", closer.closer(Clock(near, "Synchronized")))
+    }
+
     // --- the list that stays open ------------------------------------------------------------
 
     private fun read(action: () -> Unit): List<String> {
@@ -366,6 +378,16 @@ class ControlTest {
         later(Duration.ofSeconds(61))
         assertTrue("not read for a minute", FakeRouter.LOG in read { control.follow(home) })
         assertEquals("only reads", 0, changes())
+    }
+
+    @Test fun `a new name waits for a button`() {
+        val home = control.look()
+        books.edit { it.rename(listOf(TV), "Salon") }
+        val before = router.count(FakeRouter.DEVICES, "update")
+        control.follow(home)
+        assertEquals("only reads", before, router.count(FakeRouter.DEVICES, "update"))
+        control.look()
+        assertEquals("sent", before + 1, router.count(FakeRouter.DEVICES, "update"))
     }
 
     @Test fun `an open list ends cuts that are over`() {

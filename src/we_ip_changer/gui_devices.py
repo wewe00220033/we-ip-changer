@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from tkinter import ttk
 
-from we_ip_changer import __version__, config, gui_home, household, icons, measures, usage
+from we_ip_changer import __version__, config, gui_home, household, icons, measures, network, usage
 from we_ip_changer.control import Control
 from we_ip_changer.daily import clock_text
 from we_ip_changer.errors import AppError
@@ -29,10 +29,13 @@ PRESETS = (
 UNITS = "days", "hours", "minutes"
 # (text, background) of a line. Every pair is easy to read (WCAG AA), and each line also says in
 # words what its colour means.
+OWN_BACK, OWN_INSIDE = "#7a1680", "#3d0f45"  # this computer, and all that belongs to the same person
 LOOKS = {
     "cut": ("#fca5a5", "#3a141b"),
     "rest": ("#d0c2fd", "#271d49"),  # offline now because of its daily hours
-    "own": ("#7dd3fc", "#0c2b40"),
+    "own": ("#ffffff", OWN_BACK),  # with its own background whatever happens to it
+    "own_cut": ("#fca5a5", OWN_BACK),
+    "own_rest": ("#d0c2fd", OWN_BACK),
     "safe": ("#6ee7b7", "#0b4030"),  # protected. Nothing else in the list is green
     "notice": ("#fcd34d", "#33270b"),  # a guest, a new one, or one whose address may change
     "busy": ("#d9f99d", "#2a360c"),  # uses the network now
@@ -89,6 +92,7 @@ class DevicesDialog:
         self.buttons["ui_usage"].pack(side=w.end)
         self.buttons["ui_timeline"] = self._button(self.filters, text("ui_timeline"), "plain", self.timeline)
         self.buttons["ui_timeline"].pack(side=w.end, padx=w._after(8))
+        self._own_strip(box)
         middle = tk.Frame(box, bg=card)
         middle.pack(fill="both", expand=True, pady=(w.px(8), 0))
         self._table(middle)
@@ -125,6 +129,56 @@ class DevicesDialog:
         self.copied = w._label(last, "", 12, "good")
         self.copied.pack(side=w.start)
 
+    def _own_strip(self, box):
+        """This computer, above the list: what it is called and its addresses, ready to copy."""
+        w = self.window
+        self.strip = tk.Frame(box, bg=OWN_BACK, padx=w.px(10), pady=w.px(4))
+        self.strip.pack(fill="x", pady=(w.px(8), 0))
+        self.who, self.where = tk.Frame(self.strip, bg=OWN_BACK), tk.Frame(self.strip, bg=OWN_BACK)
+        self.me = icons.picture(box, ("me",), round(tkfont.Font(box, w.font(14)).metrics("linespace") * 1.1), 0)
+        tk.Label(self.who, image=self.me, bg=OWN_BACK).pack(side=w.start, padx=w._after(8))
+        title = w._label(self.who, self.directed(text("here_title")), 13, "text", bold=True)
+        title.configure(fg=icons.SHAPES["me"][1])
+        title.pack(side=w.start, padx=w._after(10))
+        self.own_name = w._paragraph(self.who, 480, "text")
+        self.own_name.pack(side=w.start, padx=w._after(10))
+        self.own_values = {}
+        for name in ("ip", "mac"):
+            value = self.own_values[name] = w._label(self.where, "—", 13, "text", bold=True)
+            value.pack(side=w.start, padx=w._after(6))
+            label, key = self.directed(text(f"ui_copy_{name}")), f"own_{name}"
+            button = self.buttons[key] = self._button(self.where, label, "plain", lambda n=name: self._copy_own(n))
+            wide = tkfont.Font(box, w.font(12, "bold")).measure
+            button.configure(pady=w.px(3), width=-(-wide(label) // wide("0")))  # so that "copied" moves nothing
+            button.pack(side=w.start, padx=w._after(12 if name == "ip" else 0))
+        self._show_own()
+
+    def _show_own(self):
+        """What is certain and no more: the MAC address only as the router lists it for this address."""
+        home = self.home
+        here = home.here if home else network.own_address()
+        row = home.own if home else None
+        self.own = {"ip": here or (row.device.ip if row else ""), "mac": row.device.key if row else ""}
+        for name, value in self.own.items():
+            self.own_values[name].configure(text=value or "—")
+            self._set(f"own_{name}", value)
+        if row:
+            return self.own_name.say(f"{row.name} · {self._via(row.device)}")
+        missing = text("here_unlisted" if self.own["ip"] else "here_unknown")
+        return self.own_name.say(missing if home else "")
+
+    def _copy_own(self, name):
+        self.window._copy(self.own[name], self.buttons[f"own_{name}"], self.directed(text(f"ui_copy_{name}")))
+
+    def _place_own(self):
+        """In one line, or in two when the screen is too narrow for that."""
+        w = self.window
+        self.strip.update_idletasks()
+        needed = self.who.winfo_reqwidth() + self.where.winfo_reqwidth() + w.px(20)
+        beside = needed + 2 * w.px(20) <= w.space[0]
+        self.who.pack(side=w.start if beside else "top", anchor=w.anchor)
+        self.where.pack(side=w.end if beside else "top", anchor=w.anchor, pady=(0 if beside else w.px(4), 0))
+
     def _fit(self):
         """Room for every device and its whole name, as far as the screen allows. Too many rows
         would push the buttons at the bottom off a small screen."""
@@ -136,22 +190,25 @@ class DevicesDialog:
         links = [self._links(rows) for rows in people] + [self._via(row.device) for row in rows]
         ages = [self._last(rows)[0] for rows in people] + [self._last((row,))[0] for row in rows]
         states = [self.directed(" · ".join(self._state(row))) for row in rows]
-        fitting = names, links, states, ages, self.status["text"].count("\n")
+        cards = [self._person_state(rows) for rows in people if len(rows) > 1]
+        fitting = names, links, states, cards, ages, self.status["text"].count("\n"), self.own_name["text"], *self.own.values()
         if self.fitted == fitting:
             return  # the user may have moved the dialog or changed its size
         self.fitted = fitting
+        self._place_own()
         wanted = self.widths | {"name": max(map(self.measure, [*names, "M" * 14])) + w.px(24)}
         wanted["via"] = max(wanted["via"], *(self.measure(link) + w.px(24) for link in links), 0)
-        wanted["state"] = max(wanted["state"], *(self.measure(state) + w.px(24) for state in states), 0)
+        said = {"state": [*map(self.measure, states), *map(self.measure_title, cards)], "last": [*map(self.measure, ages)]}
+        wanted["state"] = max(wanted["state"], *(size + w.px(24) for size in said["state"]), 0)
         wanted["last"] = max(wanted["last"], *(self.measure(age) + w.px(24) for age in ages), 0)
         edges = self.bar.winfo_reqwidth() + 2 * w.px(20) + w.px(8) + self.signs
         for spare in ("mac", "via", "ip"):  # the explanation and the copy buttons still have these
             if sum(wanted.values()) + edges > w.space[0]:
                 del wanted[spare]
-        for name, said in ("state", states), ("last", ages):  # no more than they need now
+        for name, sizes in said.items():  # no more than they need now
             over = max(sum(wanted.values()) + edges - w.space[0], 0)
             title = self.measure_title(self.directed(text("column_" + name)))
-            wanted[name] -= min(over, wanted[name] - max([title, *map(self.measure, said)]) - w.px(24))
+            wanted[name] -= min(over, wanted[name] - max([title, *sizes]) - w.px(24))
         wanted["name"] -= max(sum(wanted.values()) + edges - w.space[0], 0)
         self.wanted = wanted
         self.table.configure(displaycolumns=_in_order(wanted))
@@ -220,7 +277,7 @@ class DevicesDialog:
         size = font.metrics("linespace") * 9 // 10
         self.pictures = {
             names: icons.picture(parent, names, size, w.px(8))
-            for names in itertools.product(("wifi", "cable", "people", ""), ("busy", ""), ("s", "m", "h", "d", "mo", ""))
+            for names in itertools.product(("wifi", "cable", "people", "me", ""), ("busy", ""), ("s", "m", "h", "d", "mo", ""))
         }
         self.signs = self.pictures["", "", ""].width() + w.px(8)
         self.table.column("#0", width=self.signs, minwidth=self.signs, stretch=False)
@@ -231,9 +288,13 @@ class DevicesDialog:
                               stretch=name in ("name", "state"))  # fmt: skip
         for name, (fore, back) in LOOKS.items():
             plain = back == colors["back"] or name == "busy"  # nothing to worry about
-            for place, other in (("", back), ("_inside", INSIDE_BACK), ("_card", CARD_BACK)):
+            if back == OWN_BACK:
+                places = ("", back), ("_inside", OWN_INSIDE), ("_card", back)
+            else:
+                places = ("", back), ("_inside", INSIDE_BACK if plain else back), ("_card", CARD_BACK if plain else back)
+            for place, other in places:
                 shade = AWAY_CARD if name + place == "away_card" else fore
-                self.table.tag_configure(name + place, foreground=shade, background=other if plain else back)
+                self.table.tag_configure(name + place, foreground=shade, background=other)
             self.table.tag_configure(name + "_card", font=w.font(12, "bold"))
         self.room = tk.Frame(parent, bg=colors["card"], height=0)
         self.room.pack()
@@ -263,9 +324,11 @@ class DevicesDialog:
         return tuple(self.home.row(key) for key in row.mates)
 
     def _picture(self, rows):
-        """A person with several devices has the sign for that, and each device its way."""
+        """This computer and its person have a sign of their own, a person with several devices has
+        the sign for that, and each other device its way."""
         active = [row for row in rows if row.device.active]
-        way = "people" if len(rows) > 1 else "" if not active else "cable" if rows[0].device.wired else "wifi"
+        way = "" if not active else "cable" if rows[0].device.wired else "wifi"
+        way = "me" if any(row.mine for row in rows) else "people" if len(rows) > 1 else way
         return self.pictures[way, "busy" if any(map(self._busy, active)) else "", self._last(rows)[1]]
 
     def _busy(self, row):
@@ -339,18 +402,20 @@ class DevicesDialog:
         else:
             self.known.pack_forget()
         self.status.say(" ".join(self._summary()))
+        self._show_own()
         shown = self.status["text"]
         self.status.configure(text=shown + "\n" * (breaks - shown.count("\n")))
         self._fit()  # new devices make the lines above the table longer
         self._selected()
 
     def _color(self, rows):
+        own = any(row.mine for row in self._mates(rows[0]))
         if all(row.cut for row in rows):
-            return "cut"
+            return "own_cut" if own else "cut"
         if all(row.cut or row.resting for row in rows):
-            return "rest"
+            return "own_rest" if own else "rest"
         if rows[0].guarded:
-            return "own" if any(row.mine for row in self._mates(rows[0])) else "safe"
+            return "own" if own else "safe"
         active = [row for row in rows if row.device.active]
         if any(row.guest or row.new and not row.named for row in rows) or any(r.device.made_up_mac for r in active):
             return "notice"

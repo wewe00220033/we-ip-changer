@@ -30,6 +30,12 @@ def _people(x, y):
     return screen or _box(x, y, 16.5, 7.5, 23, 20)
 
 
+def _me(x, y):
+    """A person cut out of a full disc: you. Nothing else in the list is a disc with a head."""
+    head, body = math.hypot(x - 12, y - 8.7) <= 3.9, math.hypot((x - 12) / 6.6, (y - 19.4) / 5.4) <= 1 and y <= 19.4
+    return _round(x, y, 11.6) and not (head or body)
+
+
 def _busy(x, y):
     return _box(x, y, 3, 12, 7, 20) or _box(x, y, 10, 4, 14, 20) or _box(x, y, 17, 8, 21, 20)
 
@@ -67,7 +73,7 @@ def _months(x, y):
 
 
 SHAPES = {"wifi": (_wifi, "#ffa8dc"), "cable": (_cable, "#ffb37d"), "people": (_people, "#ffffff"),
-          "busy": (_busy, "#c8f542"),
+          "me": (_me, "#ffe45c"), "busy": (_busy, "#c8f542"),
           # How long ago, from fresh to old.
           "s": (_seconds, "#3fe0f0"), "m": (_minutes, "#8fb4ff"), "h": (_hours, "#d9b25f"),
           "d": (_days, "#e58f6c"), "mo": (_months, "#c0aeb4")}  # fmt: skip

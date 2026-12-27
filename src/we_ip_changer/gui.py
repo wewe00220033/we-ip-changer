@@ -803,15 +803,15 @@ class Window:
         for event in ("<ButtonRelease-1>", "<KeyRelease-space>", "<KeyRelease-Return>", "<FocusOut>"):
             button.bind(event, release, add=True)
 
-    def _copy(self, value, notice):
-        """Copy, and say so for a moment in the label `notice`."""
+    def _copy(self, value, notice, then=""):
+        """Copy, and say so for a moment in `notice`, which says `then` after that."""
         self.root.clipboard_clear()
         self.root.clipboard_append(value)
         notice.configure(text=text("ui_copied"))
 
         def fade():
             if self.is_open(notice):
-                notice.configure(text="")
+                notice.configure(text=then)
 
         self.root.after(NOTICE_MS, fade)
 

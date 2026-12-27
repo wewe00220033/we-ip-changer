@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.15.0
+
+Tested against a fake router only.
+
+- **This computer (you):** a strip above the list of devices shows the name, the connection, and the IP and MAC address of the computer that you sit at, each with a button to copy it. Nothing has to be chosen first.
+- The MAC address is the one that the router lists for the address in use. While the router does not list it, the strip shows the IP address alone and says so. It never shows the MAC of another network card.
+- **Your own card is easy to find:** this computer, and everything that belongs to the same person, is magenta with a yellow sign that nothing else has. Before, a person with this computer was almost as blue as any other person. It keeps this colour when it is cut, and is the first in the list as before.
+- With large text, the state of a person with several devices is no longer cut off while other columns have room.
+- Update the Android app to 0.10.0 for the same there.
+
 ## 0.14.0
 
 What the router accepts as a name was tried on one device of a real HG630 V2, which got its old name back. The new version itself was tested against a fake router. After the release its owner tried it with a real phone on that router, and names travelled in both directions.

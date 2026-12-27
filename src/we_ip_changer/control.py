@@ -72,11 +72,19 @@ class Home:
     wifi_blocks: bool = False  # the router keeps certain devices out instead
     usage: Usage | None = None  # who uses the network now, where that is known
     presence: Presence | None = None  # who was here when
+    here: str | None = None  # the address that this computer has now, whether it is listed or not
 
     @property
     def cut(self):
         """The rule for the home, while there is one."""
         return next((r.cut for r in self.rows if r.cut and r.cut.kind == HOME), None)
+
+    @property
+    def own(self):
+        """The row of this computer as it is connected now, or None while the router does not list
+        that address. Another network card of it is not an answer: its MAC would be the wrong one."""
+        there = [r for r in self.rows if r.mine and (r.device.ip == self.here if self.here else r.device.active)]
+        return next(iter(there), None)
 
     @property
     def zone(self):
@@ -325,7 +333,8 @@ class Control:
             ))  # fmt: skip
         self._note_own(any(row.mine and (row.cut or row.resting) for row in rows))
         rows = _named(_listed(rows, household.book()), book)
-        home = Home(rows, clock, offset, tuple(left_out), usage=self._count(session, devices.values(), own), **wifi)
+        home = Home(rows, clock, offset, tuple(left_out), usage=self._count(session, devices.values(), own),
+                    here=network.own_address(), **wifi)
         home = replace(home, presence=self._watch(session, home, read=True))
         if arrived := [row.name for row in rows if row.new and row.device.key in new]:
             self.emit("devices_arrived", names=listed(arrived))

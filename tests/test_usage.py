@@ -248,7 +248,7 @@ def test_busy_and_quiet_look_different(devices, counted, fake):  # noqa: F811
     assert look(devices, PHONE) == "on" and badge(devices, PHONE, "device_quiet")
     picture = {key: str(devices.table.item(key, "image")[0]) for key in (PC, PHONE, TV)}
     names = {str(image): name for name, image in devices.pictures.items()}
-    assert [names[picture[key]] for key in (PC, PHONE, TV)] == [("wifi", "", "s"), ("wifi", "", "s"), ("cable", "busy", "s")]
+    assert [names[picture[key]] for key in (PC, PHONE, TV)] == [("me", "", "s"), ("wifi", "", "s"), ("cable", "busy", "s")]
     speed = measures.speed(300_000)
     assert plain(speed) in _status(devices) and i18n.text("usage_quiet") in _status(devices)
     devices.choose(TV)
@@ -352,5 +352,5 @@ def test_the_pictures():
     pixels = zlib.decompress(data[data.index(b"IDAT") + 4 : data.index(b"IEND") - 8])
     assert (width, height) == (36, 16) and len(pixels) == 16 * (1 + 4 * 36)
     drawn = {name: icons.png((name,), 24) for name in icons.SHAPES}
-    assert len(set(drawn.values())) == 9
+    assert len(set(drawn.values())) == 10
     assert PC_IP not in str(data)

@@ -38,7 +38,7 @@ class PiecesTest {
 
     @Test fun `JSON is written so that a simple reader understands it`() {
         val text = toJson(mapOf("a/b" to "x\"\\\nش/", "n" to 2, "d" to mapOf("ID" to "I.1.")))
-        assertEquals("{\"a/b\":\"x\\\"\\\\\\u000a\\u0634/\",\"n\":2,\"d\":{\"ID\":\"I.1.\"}}", text)
+        assertEquals("{\"a/b\":\"x\\\"\\\\\\u000a\u0634/\",\"n\":2,\"d\":{\"ID\":\"I.1.\"}}", text)
         assertEquals("x\"\\\nش/", JSONObject(text).getString("a/b"))
     }
 

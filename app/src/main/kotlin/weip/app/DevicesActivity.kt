@@ -22,6 +22,7 @@ import weip.Home
 import weip.HomeDns
 import weip.MAX_CUT
 import weip.Message
+import weip.NameAt
 import weip.Protective
 import weip.Row
 import weip.Text
@@ -290,7 +291,7 @@ class DevicesActivity : Screen() {
         choices += Choice(getString(R.string.daily), half = true) { daily(target) }
         choices += Choice(getString(R.string.rename), half = true) { openRename(home, row) }
         choices += Choice(getString(R.string.same_person), half = true) { openLink(home, row) }
-        if (!whole) choices += Choice(getString(R.string.unlink), half = true) { edit { it.rename(listOf(row.device.key), "") } }
+        if (!whole) choices += Choice(getString(R.string.unlink), half = true) { edit(send = true) { it.rename(listOf(row.device.key), "") } }
         val on = rows.none { it.guardedItself }
         choices += Choice(getString(if (on) R.string.protect else R.string.unprotect), half = true) {
             edit { it.protect(rows.map { one -> one.device.key }, on) }
@@ -318,7 +319,18 @@ class DevicesActivity : Screen() {
     private class Target(val home: Home, val rows: List<Row>, val title: String)
 
     private fun about(home: Home, rows: List<Row>): String {
-        if (rows.size > 1) return getString(R.string.person_note, "${rows.size}")
+        val nameAt = rows.mapNotNull { it.nameAt }.minOrNull()?.let {
+            getString(
+                when (it) {
+                    NameAt.REFUSED -> R.string.name_refused
+                    NameAt.RULE -> R.string.name_rule
+                    NameAt.UNSEEN -> R.string.name_unseen
+                    NameAt.SOON -> R.string.name_soon
+                    NameAt.SHARED -> R.string.name_shared
+                },
+            )
+        }
+        if (rows.size > 1) return listOfNotNull(getString(R.string.person_note, "${rows.size}"), nameAt).joinToString("\n\n")
         val row = rows.first()
         val device = row.device
         return listOfNotNull(
@@ -338,6 +350,7 @@ class DevicesActivity : Screen() {
                 false -> getString(if (home.wifiOff.isEmpty()) R.string.device_wifi_out_note else R.string.device_wifi_out_later)
                 null -> null
             },
+            nameAt,
         ).joinToString("\n\n")
     }
 
@@ -617,8 +630,8 @@ class DevicesActivity : Screen() {
 
     // --- names, persons and the list itself ------------------------------------------------------
 
-    /** Changes only what this phone remembers. */
-    private fun edit(change: (Book) -> Book) {
+    /** Changes what this phone remembers and shows it at once. A name goes to the router as well. */
+    private fun edit(send: Boolean = false, change: (Book) -> Book) {
         try {
             books.edit(change)
             Work.home = Work.home?.with(books.load())
@@ -626,13 +639,14 @@ class DevicesActivity : Screen() {
             Work.tell(e.problem, Tone.BAD)
         }
         draw()
+        if (send) Work.devices(this) { look() }
     }
 
     private fun openRename(home: Home, row: Row) {
         lateinit var form: View
         val save = Choice(getString(R.string.save), R.color.main, half = true) {
             val name = form.findViewById<EditText>(R.id.first).text.toString()
-            edit { it.rename(home.row(row.device.key)?.mates ?: listOf(row.device.key), name) }
+            edit(send = true) { it.rename(home.row(row.device.key)?.mates ?: listOf(row.device.key), name) }
         }
         form = menu(getString(R.string.rename), getString(R.string.rename_note), listOf(save, Choice(getString(R.string.cancel), half = true)))
         form.field(R.id.first_label, R.id.first, R.string.device_name).run {
@@ -647,10 +661,10 @@ class DevicesActivity : Screen() {
         val key = row.device.key
         val others = home.people.filter { it.first().device.key !in row.mates }.sortedBy { it.first().name != row.looksLike }
         val choices = others.map { rows ->
-            Choice(isolated(rows.first().name)) { edit { home.link(it, key, rows.first().device.key) } }
+            Choice(isolated(rows.first().name)) { edit(send = true) { home.link(it, key, rows.first().device.key) } }
         }
         val typed = Choice(getString(R.string.link_typed)) {
-            openAddress(R.string.same_person, R.string.device_link_note) { other -> edit { home.link(it, key, other) } }
+            openAddress(R.string.same_person, R.string.device_link_note) { other -> edit(send = true) { home.link(it, key, other) } }
         }
         menu(getString(R.string.same_person), getString(R.string.device_link_note), listOf(typed) + choices + Choice(getString(R.string.cancel)))
     }
@@ -689,9 +703,13 @@ class DevicesActivity : Screen() {
             } else {
                 address(form)?.let { key ->
                     dialog?.dismiss()
-                    edit { it.rename(listOf(key), name) }
-                    if (form.findViewById<CheckBox>(R.id.check_wifi).isChecked) {
-                        Work.devices(this, Text.DONE_WIFI_ON, name) { allow(listOf(key), true) }
+                    val wifi = form.findViewById<CheckBox>(R.id.check_wifi).isChecked
+                    edit(send = !wifi) { it.rename(listOf(key), name) }
+                    if (wifi) {
+                        Work.devices(this, Text.DONE_WIFI_ON, name) {
+                            allow(listOf(key), true)
+                            look()
+                        }
                     }
                 }
             }
@@ -708,8 +726,9 @@ class DevicesActivity : Screen() {
         }
         val name = getString(R.string.forget_device)
         ask(name, getString(R.string.ask_forget_device, isolated(title)), name, R.color.stop) {
-            edit { it.forget(keys(rows)) }
-            if (rows.any { home.letsIn(it.device.key) == true }) wifi(rows, title, false)
+            val listed = rows.any { home.letsIn(it.device.key) == true }
+            edit(send = !listed) { it.forget(keys(rows)) }
+            if (listed) wifi(rows, title, false)
         }
     }
 

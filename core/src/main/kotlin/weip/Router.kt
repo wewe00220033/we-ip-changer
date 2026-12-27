@@ -28,6 +28,9 @@ interface Router {
 
     fun devices(): List<Device>
 
+    /** Writes this in `Device.label` and leaves everything else about the device as it is. */
+    fun saveLabel(device: Device, label: String)
+
     fun clock(): Clock
 
     /** The time rules, also those that the user made on the router's own page. */

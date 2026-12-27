@@ -46,8 +46,12 @@ class FakeRouter : AutoCloseable {
     val problems: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
 
     /** The fields of a real HG630 V2 that matter here. The addresses are reserved for examples. */
-    class Host(val mac: String, val name: String, val ip: String, @Volatile var active: Boolean = true, val port: String = "SSID1", val signal: Int? = null)
+    class Host(val mac: String, val name: String, val ip: String, @Volatile var active: Boolean = true, val port: String = "SSID1", val signal: Int? = null) {
+        @Volatile var label = "" // its name on the router's own page
+        @Volatile var ruled = false
+    }
 
+    @Volatile var namesFault = "" // what goes wrong when the name of a device is saved
     val hosts = mutableListOf(
         Host(PHONE, "my-phone", PHONE_IP), Host(TV, "tv", "192.168.1.9"), Host(PC, "desktop", "192.168.1.7", port = "LAN1"),
         Host(KID, "Kid-Phone-Wireless", "192.168.1.10", active = false), Host(KID_CABLE, "Kid-Phone-Ethernet", "192.168.1.31", port = "LAN4"),
@@ -222,7 +226,7 @@ class FakeRouter : AutoCloseable {
         while (size < body.size) size += input.read(body, size, body.size - size).also { check(it > 0) }
         val authed = session != null && "SessionID=$session" in headers["cookie"].orEmpty()
         val reply = synchronized(this) {
-            if (method == "GET") get(path, authed) else post(path, JSONObject(String(body)), authed)
+            if (method == "GET") get(path, authed) else post(path, JSONObject(String(body).let { if (path == DEVICES) it.replace("\\u", "u") else it }), authed)
         } ?: return
         val data = reply.body.toByteArray()
         val cookie = reply.cookie?.let { "Set-Cookie: SessionID=$it; path=/\r\n" }.orEmpty()
@@ -284,9 +288,10 @@ class FakeRouter : AutoCloseable {
     private fun list(items: List<Map<String, Any>>) = Reply("while(1); /*${toJson(items)}*/")
 
     private fun fields(host: Host) = mapOf(
-        "ID" to "InternetGatewayDevice.LANDevice.1.Hosts.Host.${host.mac.last()}.", "ActualName" to "", "HostName" to host.name,
+        "ID" to "InternetGatewayDevice.LANDevice.1.Hosts.Host.${host.mac.takeLast(2).toInt(16)}.", "ActualName" to host.label, "HostName" to host.name,
         "MACAddress" to host.mac, "IPAddress" to host.ip, "Active46" to host.active, "Active" to host.active,
         "AddressSource" to "DHCP", "LeaseTime" to "7260", "Layer2Interface" to host.port, "ParentControl" to false,
+        "MacFilterID" to if (host.ruled) "InternetGatewayDevice.X" else "",
     ) + listOfNotNull(host.signal?.let { "Rssi" to "$it" })
 
     private fun wifi(id: String, on: Boolean, macs: List<String>, policy: Int = 1) = mapOf(
@@ -332,6 +337,10 @@ class FakeRouter : AutoCloseable {
                 val code = changeRule(action, data!!)
                 return if (lostReplies.remove(action)) null else json("errcode" to code)
             }
+            path == DEVICES && action == "update" -> {
+                val code = changeHost(data!!.plain())
+                return if (namesFault == "no answer" || namesFault == "lost") null else json("errcode" to code)
+            }
             path == WIFI -> {
                 val lost = wifiFault == "no answer"
                 val code = changeWifi(data!!)
@@ -355,6 +364,17 @@ class FakeRouter : AutoCloseable {
             else -> return Reply("", 404)
         }
         return json("errcode" to 0)
+    }
+
+    /** As the real one answered: letters, digits and hyphens, and no name twice. */
+    private fun changeHost(data: Map<String, Any>): Int {
+        val host = hosts.firstOrNull { fields(it)["ID"] == data["ID"] } ?: return 9003
+        val label = data["ActualName"] as String
+        if (data + ("ActualName" to host.label) != fields(host).toMap()) return 9003
+        if (namesFault == "refused" || !Regex("[A-Za-z0-9-]{1,64}").matches(label)) return 9003
+        if (hosts.any { it !== host && it.label.equals(label, ignoreCase = true) }) return 9003
+        if (namesFault != "ignored" && namesFault != "lost") host.label = if (namesFault == "mangled") label.lowercase() else label
+        return 0
     }
 
     private fun login(data: JSONObject, sent: Csrf): Reply {

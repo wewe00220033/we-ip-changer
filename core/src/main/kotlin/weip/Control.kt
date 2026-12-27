@@ -22,7 +22,21 @@ data class Row(
     val looksLike: String? = null, // the name of another row that may be the same device
     val daily: Daily? = null, // hours without internet every week, on the router's clock
     val resting: Boolean = false, // these hours are now
-)
+    val unsent: Boolean = false, // the name changed here, and the router does not know yet
+) {
+    /** Where the user's name for it is. Null without such a name. */
+    val nameAt get() = when {
+        !named -> null
+        Labels.read(device.label) == name -> NameAt.SHARED
+        !unsent -> NameAt.REFUSED
+        device.ruled || cut != null || guest != null || daily != null || otherRule != null -> NameAt.RULE
+        device.raw.isEmpty() -> NameAt.UNSEEN
+        else -> NameAt.SOON
+    }
+}
+
+/** On the router, so that the computer shows it too, or why not, the most important first. */
+enum class NameAt { REFUSED, RULE, UNSEEN, SOON, SHARED }
 
 data class Home(
     val rows: List<Row>,
@@ -162,7 +176,7 @@ data class Home(
             val named = rows.map {
                 val key = it.device.key
                 val name = book.names[key] ?: it.device.name.ifEmpty { key }
-                it.copy(name = name, named = key in book.names, guardedItself = key in book.guarded, new = key in book.fresh)
+                it.copy(name = name, named = key in book.names, guardedItself = key in book.guarded, new = key in book.fresh, unsent = key in book.unsent)
             }
             val groups = named.groupBy { book.names[it.device.key]?.lowercase() ?: it.device.key }
             return groups.values.flatMap { group ->
@@ -192,8 +206,9 @@ class Control(
 ) {
     // --- reading -----------------------------------------------------------------------
 
-    /** Everyone at home. Rules that have ended are deleted on the way. */
-    fun look(): Home = sessions.open { look(it) }
+    /** Everyone at home. Rules that have ended are deleted on the way, and names that changed here
+     * are written to the router. */
+    fun look(): Home = sessions.open { look(it, send = true) }
 
     /** Is this phone offline on purpose? Only reads. */
     fun isCut(): Boolean = sessions.open { session ->
@@ -205,13 +220,16 @@ class Control(
         }
     }
 
-    private fun look(session: Session): Home {
+    private fun look(session: Session, send: Boolean = false): Home {
         books.load() // damage is noticed before anything is done
         val clock = session.ask(Router::clock)
         val rules = tidy(session, clock)
-        val devices = session.ask(Router::devices).associateBy { it.key }.toMutableMap()
-        val online = devices.values.filter { it.active }
+        var found = session.ask(Router::devices).associateBy { it.key }
+        val online = found.values.filter { it.active }
         val mine = online.filter { !own.isNullOrEmpty() && it.ip == own }.map { it.key }.toSet()
+        books.edit { it.hear(found.mapValues { (_, device) -> device.label }, mine) }
+        if (send) found = sendNames(session, found, rules.flatMap { it.keys }.toSet())
+        val devices = found.toMutableMap()
         books.edit { it.meet(devices.keys.toSet(), online.map { one -> one.key }.toSet(), mine) }
         // A device that the router has forgotten can still be in a rule, and must stay visible.
         for (mac in rules.filter { it.use != null }.flatMap { it.macs }) {
@@ -235,6 +253,38 @@ class Control(
         val home = Home(Home.named(Home.listed(rows, book), book), clock, Duration.between(clock.now, pace.clock()))
         val counted = withWifi(session, home).copy(usage = count(session, devices.values, mine))
         return counted.copy(presence = watch(session, counted, read = true))
+    }
+
+    /** Gives the router the names that changed here. The router keeps the rule of a device next to
+     * its name, so while one is in a rule its name waits. Returns the devices as they are then. */
+    private fun sendNames(session: Session, devices: Map<String, Device>, ruled: Set<String>): Map<String, Device> {
+        val book = books.load()
+        val sent = mutableMapOf<String, String>()
+        val unsure = mutableSetOf<String>()
+        for (key in book.unsent) {
+            val device = devices[key]?.takeIf { key !in ruled && !it.ruled } ?: continue
+            val name = book.names[key]
+            val old = Labels.read(device.label)
+            if (old == name || name == null && old.isNullOrEmpty()) {
+                books.edit { it.told(key, name, device.label) }
+                continue
+            }
+            val taken = devices.values.filter { it.key != key }.flatMap { listOf(it.label, sent[it.key].orEmpty()) }.map { it.lowercase() }.toSet()
+            val label = if (name != null) Labels.write(name, taken) else Labels.writeNone(device.host, taken)
+            try {
+                if (label != null) session.ask { it.saveLabel(device, label) }
+            } catch (e: AppError) { // worth another try with the next list, unless it was refused
+                if (e.problem.text != Text.ROUTER_REFUSED) unsure += key
+            }
+            sent[key] = label.orEmpty()
+        }
+        val now = if (sent.values.any { it.isNotEmpty() }) session.ask(Router::devices).associateBy { it.key } else devices
+        for ((key, label) in sent) {
+            // A name that the router does not take stays on this phone, and is not tried again.
+            val there = now[key]?.label ?: continue
+            if (key !in unsure || there == label) books.edit { it.told(key, book.names[key], there) }
+        }
+        return now
     }
 
     /** The same home, counted again a little later, which tells what goes on now. Nothing else is asked. */

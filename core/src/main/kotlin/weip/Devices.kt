@@ -53,6 +53,9 @@ data class Device(
     val port: String = "", // how it reaches the router: "SSID1", "LAN4"
     val host: String = "", // what the device calls itself
     val signal: Int? = null, // of its Wi-Fi in dBm, for one that is on the router's own
+    val label: String = "", // the name that somebody gave it on the router, see `Labels.kt`
+    val ruled: Boolean = false, // the router keeps the rule of this device together with that name
+    val raw: Map<String, Any> = emptyMap(), // as the router sent it
 ) {
     val key = macKey(mac)
 

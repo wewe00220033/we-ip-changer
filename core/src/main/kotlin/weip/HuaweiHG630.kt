@@ -211,15 +211,23 @@ class HuaweiHG630(
     override fun devices() = list(DEVICES_API).filter { macKey(it.text("MACAddress")).isNotEmpty() }.map {
         Device(
             mac = it.text("MACAddress"),
-            name = it.text("ActualName").ifEmpty { it.text("HostName") }.trim(),
+            // A name from these programs is for the book. The rest shows what the router knows.
+            name = it.text("ActualName").trim().takeIf { own -> own.isNotEmpty() && Labels.read(own) == null } ?: it.text("HostName").trim(),
             ip = cleanIpv4(it.text("IPAddress")),
             active = yes(it.text("Active46").ifEmpty { it.text("Active") }),
             source = it.text("AddressSource"),
             port = it.text("Layer2Interface"),
             host = it.text("HostName").trim(),
             signal = it.text("Rssi").toIntOrNull()?.takeIf { dbm -> dbm < 0 },
+            label = it.text("ActualName").trim(),
+            ruled = it.text("MacFilterID").isNotEmpty() || yes(it.text("ParentControlEnable")),
+            raw = it.plain(),
         )
     }
+
+    /** What the page of a device sends: all that the router said about it. */
+    override fun saveLabel(device: Device, label: String) =
+        command(DEVICES_API, mapOf("action" to "update", "data" to device.raw + ("ActualName" to label)))
 
     /** The router sends to the devices what they download. */
     override fun traffic(): Map<String, Moved> {

@@ -228,11 +228,16 @@
     <string name="ask_cut_all_until">The Wi-Fi stays connected. The router ends the cut by itself, even when this phone is off. To end it earlier, use the same button while you are on your home Wi-Fi. Open Devices in the app within a week, so that it can delete the rule.</string>
     <string name="ask_cut_all_open">The Wi-Fi stays connected, but the internet will not come back by itself. To restore it, use the same button while you are on your home Wi-Fi.</string>
     <string name="ask_cut_guests">%1$s of them are guests, and this ends their guest time: after the cut their internet comes back without an end.</string>
-    <string name="rename_note">Kept on this phone. Leave it empty to use the router’s name. With the name of another person, both share one card.</string>
+    <string name="rename_note">The router keeps it, so the computer shows it too. Leave it empty to use the router’s name. With the name of another person, both share one card.</string>
     <string name="device_name">Name</string>
     <string name="device_link_note">Choose another device of the same person, or type its address. Both get one name and one card.</string>
     <string name="link_typed">Type the MAC myself</string>
     <string name="add_address">MAC or IP address</string>
+    <string name="name_shared">The router keeps this name, so the computer shows it too.</string>
+    <string name="name_soon">The router does not have this name yet. It gets it when the list is refreshed.</string>
+    <string name="name_rule">The router gets the new name when its cut or its daily hours are over.</string>
+    <string name="name_unseen">The router gets the name when the device joins the network.</string>
+    <string name="name_refused">This name is only on this phone, because the router did not take it. Try a shorter one.</string>
     <string name="add_note">An IP address works for a device that is on the list. With the name of a person who is already here, the device joins that card.</string>
     <string name="add_wifi">Also allow it on the router’s Wi-Fi</string>
     <string name="ask_forget_device">Remove %1$s from the list, with its name? If it comes back, it shows as a new device.</string>
@@ -331,7 +336,7 @@
     <string name="handover_one">%1$s becomes %2$s</string>
     <string name="handover_guarded">Devices to protect from cuts: %1$s</string>
     <string name="handover_unnamed">a device without a name (%1$s)</string>
-    <string name="handover_note">All other names and protection on this phone stay. This is only the app’s own list, and nothing changes on the router. If you did not send this from the computer’s page, cancel.</string>
+    <string name="handover_note">All other names and protection on this phone stay. The router only gets the new names, and no device is cut. If you did not send this from the computer’s page, cancel.</string>
     <string name="handover_same">Every name and protected device of the computer is already here.</string>
     <string name="handover_done">The names and protection are here now. See Devices.</string>
     <string name="handover_damaged">The list from the computer cannot be read, so nothing was saved. Update the program and the app, and try again.</string>

@@ -6,7 +6,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 
 /** Written here because Android's own writer turns "/" into "\/", which the router's simple
- * reader may not understand. */
+ * reader may not understand. Letters stay letters: it would keep an escaped one as "u0627". */
 fun toJson(value: Any): String = when (value) {
     is Map<*, *> -> value.entries.joinToString(",", "{", "}") { "${toJson(it.key!!)}:${toJson(it.value!!)}" }
     is Iterable<*> -> value.joinToString(",", "[", "]") { toJson(it!!) }
@@ -14,7 +14,7 @@ fun toJson(value: Any): String = when (value) {
     else -> value.toString().map { c ->
         when {
             c == '"' || c == '\\' -> "\\$c"
-            c < ' ' || c > '~' -> "\\u" + hex(c.code, 4)
+            c < ' ' || c == '\u007F' -> "\\u" + hex(c.code, 4)
             else -> c.toString()
         }
     }.joinToString("", "\"", "\"")

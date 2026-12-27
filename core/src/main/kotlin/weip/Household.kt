@@ -15,11 +15,14 @@ data class Book(
     val known: Set<String> = emptySet(), // every address ever seen
     val hidden: Set<String> = emptySet(), // taken off the list, until the device comes back
     val fresh: Set<String> = emptySet(), // seen for the first time, and the user has not said "I know them" yet
+    val heard: Map<String, String> = emptyMap(), // address: its label on the router, last time
+    val unsent: Set<String> = emptySet(), // the name changed here, and the router does not know yet
 ) {
     /** An empty name brings back the one from the router. */
     fun rename(keys: Collection<String>, name: String): Book {
         val clean = tidyName(name)
-        val left = copy(fresh = fresh - keys.toSet())
+        val changed = keys.filter { names[it].orEmpty() != clean }
+        val left = copy(fresh = fresh - keys.toSet(), unsent = unsent + changed)
         if (clean.isEmpty()) return left.copy(names = names - keys.toSet())
         return left.copy(names = names + keys.associateWith { clean }, hidden = hidden - keys.toSet())
     }
@@ -29,8 +32,46 @@ data class Book(
 
     /** Takes devices off the list, with their names and protection. */
     fun forget(keys: Collection<String>) = keys.toSet().let {
-        copy(names = names - it, guarded = guarded - it, known = known - it, hidden = hidden + it, fresh = fresh - it)
+        copy(names = names - it, guarded = guarded - it, known = known - it, hidden = hidden + it, fresh = fresh - it, unsent = unsent + (names.keys intersect it))
     }
+
+    /** With everyone who has the same name as one of these: they are one person. */
+    private fun whole(guarded: Set<String>): Set<String> {
+        val people = guarded.mapNotNull { names[it]?.lowercase() }.toSet()
+        return guarded + names.filterValues { it.lowercase() in people }.keys
+    }
+
+    /** Takes over the names that were given on the computer. `found` has the label of each device
+     * that the router knows. A name that changed here and is still `unsent` stays. No name from the
+     * router ever ends a protection: who was protected only as part of a person is then protected
+     * itself. */
+    fun hear(found: Map<String, String>, own: Set<String> = emptySet()): Book {
+        val names = names.toMutableMap()
+        val heard = heard.toMutableMap()
+        val unsent = unsent.toMutableSet()
+        for ((key, label) in found) {
+            if (key in unsent || heard[key] == label) continue
+            val name = Labels.read(label)
+            when {
+                name == "" -> names -= key
+                name != null -> names[key] = name
+                key !in names -> {}
+                label.isEmpty() || key !in heard -> { // the router forgot it, or never knew
+                    unsent += key
+                    continue
+                }
+                else -> names[key] = label // typed on the router's own page
+            }
+            heard[key] = label
+        }
+        val now = names.keys.filter { names[it] != this.names[it] }.toSet()
+        val next = copy(names = names, heard = heard, unsent = unsent, hidden = hidden - now, fresh = fresh - now)
+        return next.copy(guarded = guarded + (whole(guarded + own) - next.whole(guarded + own)))
+    }
+
+    /** The router has this label now, and nothing is left to send, unless the name changed again. */
+    fun told(key: String, name: String?, label: String) =
+        if (names[key] == name) copy(heard = heard + (key to label), unsent = unsent - key) else this
 
     /** The user has seen the new devices. */
     fun greet() = copy(fresh = emptySet())
@@ -47,16 +88,23 @@ data class Book(
         return copy(known = known - (fresh - keys) + new, hidden = still, fresh = strange.toSet())
     }
 
-    fun toText() = toJson(mapOf("names" to names, "protected" to guarded, "known" to known, "hidden" to hidden, "fresh" to fresh))
+    fun toText() = toJson(
+        mapOf(
+            "names" to names, "protected" to guarded, "known" to known, "hidden" to hidden, "fresh" to fresh,
+            "heard" to heard, "unsent" to unsent,
+        ),
+    )
 
     companion object {
         /** Damage is reported and never read as an empty list: that would drop the protection. */
         fun of(text: String): Book = try {
             val saved = JSONObject(text)
             fun set(name: String) = saved.getJSONArray(name).let { list -> (0 until list.length()).map(list::getString).toSet() }
-            val names = saved.getJSONObject("names")
+            fun words(name: String) = saved.getJSONObject(name).let { it.keys().asSequence().associateWith(it::getString) }
             val fresh = if (saved.has("fresh")) set("fresh") else emptySet() // since 0.4.0
-            Book(names.keys().asSequence().associateWith(names::getString), set("protected"), set("known"), set("hidden"), fresh)
+            val heard = if (saved.has("heard")) words("heard") else emptyMap() // since 0.9.0
+            val unsent = if (saved.has("unsent")) set("unsent") else emptySet()
+            Book(words("names"), set("protected"), set("known"), set("hidden"), fresh, heard, unsent)
         } catch (e: JSONException) {
             throw AppError(Text.BOOK_DAMAGED)
         }

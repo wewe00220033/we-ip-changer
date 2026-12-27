@@ -7,9 +7,9 @@ under way, so that the watcher and the next start of the program know what is le
 """
 
 import json
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 
-from we_ip_changer import paths
+from we_ip_changer import labels, paths
 from we_ip_changer.devices import WifiList, unmarked
 from we_ip_changer.errors import AppError
 
@@ -86,6 +86,8 @@ class Book:
     known: tuple = ()  # every address ever seen
     hidden: tuple = ()  # taken off the list, until the device comes back
     fresh: tuple = ()  # seen for the first time, and the user has not said "I know them" yet
+    heard: dict = field(default_factory=dict)  # address: its label on the router, last time
+    unsent: tuple = ()  # the name changed here, and the router does not know yet
 
 
 def book():
@@ -95,7 +97,8 @@ def book():
         saved = json.loads(path.read_text(encoding="utf-8"))
         # Older versions did not write the last ones.
         lists = saved["protected"], saved["known"], saved.get("hidden", ()), saved.get("fresh", ())
-        return Book(dict(saved["names"]), *map(tuple, lists))
+        return Book(dict(saved["names"]), *map(tuple, lists),
+                    dict(saved.get("heard", {})), tuple(saved.get("unsent", ())))  # fmt: skip
     except FileNotFoundError:
         return Book({})
     except (ValueError, KeyError, TypeError):
@@ -114,7 +117,54 @@ def rename(keys, name):
         names |= dict.fromkeys(keys, name)
     hidden = tuple(k for k in old.hidden if k not in keys) if name else old.hidden
     fresh = tuple(k for k in old.fresh if k not in keys)
-    _save(replace(old, names=names, hidden=hidden, fresh=fresh))
+    changed = [k for k in keys if names.get(k) != old.names.get(k)]
+    _save(replace(old, names=names, hidden=hidden, fresh=fresh, unsent=_with(old.unsent, changed)))
+
+
+def _with(keys, more):
+    return tuple(dict.fromkeys((*keys, *more)))
+
+
+def _guarded(names, protected):
+    """With everyone who has the same name as one of these: they are one person."""
+    people = {names[k].casefold() for k in protected if k in names}
+    return {*protected, *(k for k, name in names.items() if name.casefold() in people)}
+
+
+def hear(found, own=()):
+    """Take over the names that were given on the phone. `found` has the devices that the router
+    knows, by their addresses. A name that changed here and is still `unsent` stays. No name from the router
+    ever ends a protection: who was protected only as part of a person is then protected itself."""
+    old = book()
+    names, heard, unsent = dict(old.names), dict(old.heard), list(old.unsent)
+    for key, device in found.items():
+        label = device.label
+        if key in unsent or heard.get(key) == label:
+            continue
+        name = labels.read(label)
+        if name:
+            names[key] = name
+        elif name == "":
+            names.pop(key, None)
+        elif key in names:
+            if label in ("", device.host) or key not in heard:  # the router forgot it, or never knew
+                unsent.append(key)
+                continue
+            names[key] = label  # typed on the router's own page
+        heard[key] = label
+    now, base = {k for k in names if names[k] != old.names.get(k)}, {*old.protected, *own}
+    lost = _guarded(old.names, base) - _guarded(names, base)
+    changed = replace(old, names=names, heard=heard, unsent=tuple(unsent), protected=_with(old.protected, sorted(lost)),
+                      hidden=tuple(k for k in old.hidden if k not in now))  # fmt: skip
+    if changed != old:
+        _save(changed)
+
+
+def told(key, name, label):
+    """The router has this label now, and nothing is left to send, unless the name changed again."""
+    old = book()
+    if old.names.get(key) == name:
+        _save(replace(old, heard=old.heard | {key: label}, unsent=tuple(k for k in old.unsent if k != key)))
 
 
 def protect(keys, on):
@@ -130,7 +180,8 @@ def forget(keys):
     groups = old.protected, old.known, old.hidden, old.fresh
     protected, known, hidden, fresh = (tuple(k for k in group if k not in keys) for group in groups)
     names = {k: v for k, v in old.names.items() if k not in keys}
-    _save(Book(names, protected, known, (*hidden, *sorted(keys)), fresh))
+    unsent = _with(old.unsent, sorted(k for k in keys if k in old.names))
+    _save(Book(names, protected, known, (*hidden, *sorted(keys)), fresh, old.heard, unsent))
 
 
 def meet(keys, online=(), own=()):

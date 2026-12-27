@@ -173,7 +173,7 @@ class Watcher:
     def _cut_from_elsewhere(self):
         """The phone app can cut this computer too, and only the router knows about that."""
         try:
-            Control(self.service).look()
+            Control(self.service).look(send=False)
         except AppError:
             return False  # nothing is known, so it is repaired as before
         return bool(household.cuts().own_since)

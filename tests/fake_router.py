@@ -8,6 +8,7 @@ import base64
 import functools
 import hashlib
 import json
+import re
 import secrets
 import shutil
 import ssl
@@ -31,7 +32,7 @@ PC_IP = "192.168.1.7"
 
 def host(mac, name, ip, active=True, source="DHCP", port="SSID1", actual=""):
     """The fields of a real HG630 V2, from the report of 0.6.0 (which has no values in it)."""
-    return {"ID": f"InternetGatewayDevice.LANDevice.1.Hosts.Host.{mac[-1]}.", "ActualName": actual,
+    return {"ID": f"InternetGatewayDevice.LANDevice.1.Hosts.Host.{int(mac[-2:], 16)}.", "ActualName": actual,
             "HostName": name, "MACAddress": mac, "IPAddress": ip, "Active46": active, "Active": active,
             "AddressSource": source, "LeaseTime": "7260" if source == "DHCP" else "0", "IconType": "",
             "V6Active": False, "Ipv6Addrs": [], "IPv6Address": "", "ParentControl": False,
@@ -89,6 +90,7 @@ class FakeRouter:
         self.link = "Up"
         self.triggers = []
         self.refuse_connects = 0
+        self.names_fault = None  # what goes wrong when the name of a device is saved
         self.hosts = [
             host(PC, "desktop", PC_IP), host(PHONE, "phone", "192.168.1.8"),
             host(TV, "tv", "192.168.1.9", source="Static"), host(MADE_UP, "", "192.168.1.10", active=False),
@@ -134,6 +136,21 @@ class FakeRouter:
         self.server.socket = certificate().wrap_socket(self.server.socket, server_side=True)
         self.host = f"127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
+
+    def change_host(self, data):
+        """As the real one answered: letters, digits and hyphens, and no name twice. It says 0 for
+        a name that arrived as \\u codes, and keeps something else."""
+        item = next((h for h in self.hosts if h["ID"] == data.get("ID")), None)
+        name = data["ActualName"]
+        if item is None or data.keys() != item.keys():
+            return {"errcode": 9003}
+        if self.names_fault == "refused" or not re.fullmatch(r"[A-Za-z0-9-]{1,64}", name):
+            return {"errcode": 9003, "ActualName": "Host_XDeviceName_err"}
+        if any(h is not item and h["ActualName"].casefold() == name.casefold() for h in self.hosts):
+            return {"errcode": 9003, "ActualName": "Host_XDeviceNameDup_err"}
+        if self.names_fault != "ignored":
+            item |= data | ({"ActualName": name.lower()} if self.names_fault == "mangled" else {})
+        return {"errcode": 0}
 
     def close(self):
         self.server.shutdown()
@@ -327,7 +344,10 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         r = self.router
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/api/system/HostInfo":
+            body = body.replace(b"\\u", b"u")  # it does not know this way to write a letter
+        body = json.loads(body)
         action = body.get("action")
         r.log.append(("POST", self.path, action))
         sent = (body["csrf"]["csrf_param"], body["csrf"]["csrf_token"])
@@ -389,6 +409,13 @@ class _Handler(BaseHTTPRequestHandler):
             if action in r.ignored:
                 return self.send_json({"errcode": 0, **fresh})
             return self.send_json({"errcode": r.change_rule(action, body["data"]), **fresh})
+        elif self.path == "/api/system/HostInfo" and action == "update":
+            lost = r.names_fault == "no answer"
+            reply = r.change_host(body["data"])
+            if lost:
+                self.close_connection = True
+                return self.connection.close()
+            return self.send_json({**reply, **fresh})
         elif self.path == "/api/service/reboot.cgi":
             r.session, r.asleep = None, r.sleeps
         else:

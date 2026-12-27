@@ -257,7 +257,7 @@ def test_length_buttons(devices, window):  # noqa: F811
     assert length("ui_cancel") is gui_devices.GIVEN_UP
 
 
-def test_rename(devices, window):  # noqa: F811
+def test_rename(devices, window, fake):  # noqa: F811
     def fill(box):
         entry = next(c for c in walk(box) if isinstance(c, tk.Entry))
         entry.delete(0, "end")
@@ -267,6 +267,10 @@ def test_rename(devices, window):  # noqa: F811
     devices.choose(PHONE)
     inner(window, devices.rename, fill)
     assert "Kids" in devices.table.item(PHONE)["values"][0]
+    window.settle()  # the router gets it without another click
+    assert next(h["ActualName"] for h in fake.hosts if h["MACAddress"] == PHONE) == "Kids-weip1"
+    devices.choose(PHONE)
+    assert i18n.text("name_shared") in one_line(devices.details)
 
 
 def test_the_report(devices, window, fake):  # noqa: F811

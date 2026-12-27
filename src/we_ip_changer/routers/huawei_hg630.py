@@ -1,7 +1,7 @@
 """Huawei HG630 V2 (firmware V100R001).
 
 The request shapes come from the router's own scripts: user_login.js, wan.js, link.js,
-menu.js, device_mngt.js, landevices.js, parent_control.js, sntp.js, wlan_access.js,
+menu.js, device_mngt.js, host_info.js, landevices.js, parent_control.js, sntp.js, wlan_access.js,
 wlan_ssids.js, lan_setup.js and homenetwork_info.js.
 """
 
@@ -18,6 +18,7 @@ import urllib.request
 from dataclasses import replace
 from datetime import datetime
 
+from we_ip_changer import labels
 from we_ip_changer.daily import clock_text
 from we_ip_changer.devices import ALL_DAY, Clock, Device, Rule, WifiList, mac_key
 from we_ip_changer.errors import AppError, LoginRefused, NoReply, SessionExpired
@@ -139,6 +140,10 @@ def _items(reply):
     return [item for item in (reply if isinstance(reply, list) else [reply]) if isinstance(item, dict)]
 
 
+def _word(item, name):
+    return str(item.get(name) or "").strip()
+
+
 def _yes(value):
     return str(value).lower() in ("1", "true")
 
@@ -147,7 +152,9 @@ def parse_devices(reply):
     return [
         Device(
             mac=str(item["MACAddress"]),
-            name=str(item.get("ActualName") or item.get("HostName") or "").strip(),
+            # A name from these programs is for `household.py`. The rest shows what the router knows.
+            name=str(item.get("HostName") if labels.read(_word(item, "ActualName")) is not None
+                     else item.get("ActualName") or item.get("HostName") or "").strip(),
             ip=clean_ipv4(item.get("IPAddress")),
             active=_yes(item.get("Active46", item.get("Active"))),
             source=str(item.get("AddressSource") or ""),
@@ -156,6 +163,9 @@ def parse_devices(reply):
             host=str(item.get("HostName") or "").strip(),
             signal=int(item["Rssi"]) if re.fullmatch(r"-\d{1,3}", str(item.get("Rssi"))) else None,
             rate=str(item.get("AssociatedDeviceRate") or "").split(" ")[0],
+            label=_word(item, "ActualName"),
+            ruled=bool(item.get("MacFilterID")) or _yes(item.get("ParentControlEnable")),
+            raw=item,
         )
         for item in _items(reply)
         if mac_key(item.get("MACAddress"))
@@ -324,7 +334,8 @@ class HuaweiHG630(Router):
         base = f"https://{self.host}"
         request = urllib.request.Request(base + path, headers={"Referer": base + "/"})
         if body is not None:
-            request.data = json.dumps(body, separators=(",", ":")).encode()
+            # Never as \\u0627: this firmware would keep that as the letters "u0627".
+            request.data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
             request.add_header("Content-Type", "application/json;charset=UTF-8")
             request.add_header("X-Requested-With", "XMLHttpRequest")
         try:
@@ -454,6 +465,10 @@ class HuaweiHG630(Router):
 
     def remove_rule(self, rule_id):
         self._command(RULES_API, action="delete", data={"ID": rule_id})
+
+    def save_label(self, device, label):
+        """What the page of a device sends: all that the router said about it."""
+        self._command(DEVICES_API, action="update", data={**device.raw, "ActualName": label})
 
     def traffic(self):
         return parse_traffic(self._read(PORTS_API), self._read(AIR_API))

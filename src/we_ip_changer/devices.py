@@ -6,7 +6,7 @@ rule has to be deleted within a week after that, or the same hours would be cut 
 """
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, time, timedelta
 
 from we_ip_changer import daily as hours
@@ -58,6 +58,9 @@ class Device:
     host: str = ""  # what the device calls itself
     signal: int | None = None  # of its Wi-Fi in dBm, for one that is on the router's own
     rate: str = ""  # the speed that it agreed on with the router, in Mbps
+    label: str = ""  # the name that somebody gave it on the router, see `labels.py`
+    ruled: bool = False  # the router keeps the rule of this device together with that name
+    raw: dict = field(default_factory=dict, repr=False, compare=False)  # as the router sent it
 
     @property
     def key(self):

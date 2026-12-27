@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from we_ip_changer import config, homenet, household, network, privacy, timeline, usage
+from we_ip_changer import config, homenet, household, labels, network, privacy, timeline, usage
 from we_ip_changer.daily import Daily
 from we_ip_changer.devices import (
     DAILY, DEVICE, GUEST, HOME, MAX_CUT, Clock, Device, Rule, cut_rule, daily_rule, end_of, mac_key, one_device,
@@ -43,6 +43,21 @@ class Row:
     named: bool = False  # by the user
     daily: Daily | None = None  # hours without internet every week, on the router's clock
     resting: bool = False  # these hours are now
+    unsent: bool = False  # the name changed here, and the router does not know yet
+
+    @property
+    def name_at(self):
+        """Where the user's name for it is: "shared" when the router has it, so the phone shows the
+        same, or why not. None without such a name."""
+        if not self.named:
+            return None
+        if labels.read(self.device.label) == self.name:
+            return "shared"
+        if not self.unsent:
+            return "refused"
+        if self.device.ruled or self.cut or self.guest or self.daily or self.other_rule:
+            return "rule"
+        return "soon" if self.device.raw else "unseen"
 
 
 @dataclass(frozen=True)
@@ -232,7 +247,7 @@ def _named(rows, book):
     rows = [
         replace(r, name=book.names.get(r.device.key) or r.device.name or r.device.key,
                 protected=r.device.key in book.protected, named=r.device.key in book.names,
-                new=r.device.key in book.fresh)
+                new=r.device.key in book.fresh, unsent=r.device.key in book.unsent)
         for r in rows
     ]  # fmt: skip
     groups = {}
@@ -267,20 +282,24 @@ class Control:
 
     # --- reading -------------------------------------------------------------------
 
-    def look(self):
-        """Everyone at home. Rules that have ended are deleted on the way."""
+    def look(self, send=True):
+        """Everyone at home. Rules that have ended are deleted on the way, and names that changed
+        here are written to the router, unless nobody is there who asked for the list."""
         with self._session() as session:
-            return self._look(session)
+            return self._look(session, send=send)
 
     def _session(self):
         return self.service.session(config.load())
 
-    def _look(self, session, left_out=()):
+    def _look(self, session, left_out=(), send=False):
         clock = session.do(lambda r: r.clock())
         rules = self._tidy(session, clock)
         devices = {d.key: d for d in session.do(lambda r: r.devices())}
-        book, own = household.book(), self._own(devices.values())
-        privacy.learn(name for d in devices.values() for name in (d.name, d.host))
+        own = self._own(devices.values())
+        privacy.learn(name for d in devices.values() for name in (d.name, d.host, d.label))
+        household.hear(devices, own)
+        if send:
+            devices = self._send_names(session, devices, {key for rule in rules for key in rule.keys})
         new = household.meet(devices, {d.key for d in devices.values() if d.active}, own)
         book = household.book()
         offset = self._offset(clock)
@@ -311,6 +330,34 @@ class Control:
         if arrived := [row.name for row in rows if row.new and row.device.key in new]:
             self.emit("devices_arrived", names=listed(arrived))
         return home
+
+    def _send_names(self, session, devices, ruled):
+        """Give the router the names that changed here. The router keeps the rule of a device next to
+        its name, so while one is in a rule its name waits. Returns the devices as they are then."""
+        book, sent, unsure = household.book(), {}, set()
+        for key in book.unsent:
+            device, name = devices.get(key), book.names.get(key)
+            if not device or key in ruled or device.ruled:
+                continue
+            old = labels.read(device.label)
+            if old == name or not (name or old):
+                household.told(key, name, device.label)
+                continue
+            taken = {word.casefold() for k, d in devices.items() if k != key for word in (d.label, sent.get(k, ""))}
+            label = labels.write(name, taken) if name else labels.write_none(device.host, taken)
+            try:
+                if label:
+                    session.do(lambda r, device=device, label=label: r.save_label(device, label))
+            except AppError as e:  # the next list shows whether it arrived
+                if e.code != "router_refused":
+                    unsure.add(key)
+            sent[key] = label or ""
+        now = {d.key: d for d in session.do(lambda r: r.devices())} if any(sent.values()) else devices
+        for key in sent:
+            # A name that the router does not take stays on this computer, and is not tried again.
+            if key in now and key not in unsure:
+                household.told(key, book.names.get(key), now[key].label)
+        return now
 
     def measure(self, home):
         """The same home, counted again a little later, which tells what goes on now. Nothing else
@@ -785,7 +832,7 @@ class Control:
     def catch_up(self):
         """End what has reached its time. For the watcher, and for a window that just opened."""
         if self.is_due():
-            home = self.look()
+            home = self.look(send=False)
             if home.wifi_off and home.wifi_until and home.wifi_until.timestamp() <= self.pace.clock():
                 self._close_on_time()
 
@@ -795,7 +842,7 @@ class Control:
         except AppError as e:
             if e.code in ("wifi_lockout", "own_device_unknown"):
                 self._note_off([], until=None)  # only the user can solve that, so it is not repeated
-                self.look()  # finds what else has an end
+                self.look(send=False)  # finds what else has an end
             raise
         self.emit("wifi_closed")
 

@@ -473,6 +473,12 @@ class DevicesDialog:
         self.details.say(" ".join(self._facts(row, self.rows)) if row else hint)
 
     def _facts(self, row, rows=()):
+        yield from self._state_facts(row, rows)
+        places = {r.name_at for r in rows or (row,)}
+        if place := next((p for p in ("refused", "rule", "unseen", "soon", "shared") if p in places), None):
+            yield text("name_" + place)
+
+    def _state_facts(self, row, rows):
         d = row.device
         if len(rows) > 1:
             yield text("person_note", count=len(rows))
@@ -741,8 +747,8 @@ class DevicesDialog:
             box.destroy()
             self._show(self.home.with_book(household.book()))
             if wifi.get() and not self.home.lets_in(key):
-                self._run(lambda control: control.allow([key], True))
-            return None
+                return self._run(lambda control: control.allow([key], True) and control.look())
+            return self._refresh_later()  # which gives the router the name
 
         for field in (name, address):
             field.bind("<Return>", save)
@@ -762,8 +768,8 @@ class DevicesDialog:
         keys = [r.device.key for r in rows]
         listed = [key for key in keys if self.home.lets_in(key)]
         out = listed and self._ask("ask_forget_wifi", self.directed(text("ui_wifi_off")), "stop", name=name)
-        self._remember(lambda: household.forget(keys))
-        return self._run(lambda control: control.allow(listed, False)) if out else None
+        self._remember(lambda: household.forget(keys), send=not out)
+        return self._run(lambda control: control.allow(listed, False) and control.look()) if out else None
 
     def wifi(self):
         """On or off the list of the router's own Wi-Fi."""
@@ -797,7 +803,7 @@ class DevicesDialog:
         def save(_=None):
             name = entry.get()
             box.destroy()
-            self._remember(lambda: household.rename(row.mates, name))
+            self._remember(lambda: household.rename(row.mates, name), send=True)
 
         entry.bind("<Return>", save)
         self.window._dialog_buttons(box, 2, save)
@@ -811,7 +817,7 @@ class DevicesDialog:
         """Another address of the same person: from the list, or typed when it is not there yet."""
         row, w = self.row, self.window
         if len(row.mates) > 1 and len(self.rows) == 1:
-            return self._remember(lambda: household.rename([row.device.key], ""))
+            return self._remember(lambda: household.rename([row.device.key], ""), send=True)
         box, problem = w._dialog("ui_link")
         w._label(box, self.directed(row.name), 14, "text", bold=True).pack(anchor=w.anchor)
         note = w._paragraph(box, 560)
@@ -854,7 +860,7 @@ class DevicesDialog:
             except AppError as e:
                 return problem.say(e)
             box.destroy()
-            return self._remember(lambda: self.home.link(row.device.key, other))
+            return self._remember(lambda: self.home.link(row.device.key, other), send=True)
 
         def ready(_=None):
             able = bool(table.selection() or address.get().strip())
@@ -884,13 +890,14 @@ class DevicesDialog:
     def _any_protected(self, row):
         return any(self.home.row(key).protected for key in row.mates)
 
-    def _remember(self, change):
-        """These are kept on this computer, so the router is not asked again."""
+    def _remember(self, change, send=False):
+        """These are kept on this computer and shown at once. A name goes to the router as well."""
         try:
             change()
             self._show(self.home.with_book(household.book()))
         except (AppError, OSError) as e:
-            self.problem.say(e)
+            return self.problem.say(e)
+        return self._refresh_later() if send else None
 
     # --- the whole home ----------------------------------------------------------------
 

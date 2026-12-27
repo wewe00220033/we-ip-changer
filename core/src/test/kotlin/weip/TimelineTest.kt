@@ -51,10 +51,8 @@ class TimelineTest {
 
     // --- the units ----------------------------------------------------------------------------
 
-    @Test fun `every time has one unit`() {
+    @Test fun `a time has up to two units`() {
         val day = 86_400L
-        val ages = listOf(0, 12, 59, 60, 300, 7200, 3 * day, 29 * day, 30 * day, 200 * day)
-        assertEquals(listOf("0s", "12s", "59s", "1m", "5m", "2h", "3d", "29d", "1mo", "6mo"), ages.map { plain(ageText(it)) })
         val lengths = listOf(5, 60, 61, 5100, 7200, 7205, day + 7200, 45 * day)
         assertEquals(listOf("5s", "1m", "1m 1s", "1h 25m", "2h", "2h", "1d 2h", "1mo 15d"), lengths.map { plain(lastingText(it)) })
     }

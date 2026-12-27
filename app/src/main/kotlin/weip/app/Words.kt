@@ -148,6 +148,7 @@ private fun id(text: Text) = when (text) {
     Text.ROUTER_CLOCK_WRONG -> R.string.router_clock_wrong
     Text.RULES_FULL -> R.string.rules_full
     Text.CUT_LENGTH -> R.string.cut_length
+    Text.CUT_LENGTH_LONG -> R.string.cut_length_long
     Text.CUT_UNCONFIRMED -> R.string.cut_unconfirmed
     Text.RESTORE_UNCONFIRMED -> R.string.restore_unconfirmed
     Text.WIFI_OPEN -> R.string.wifi_open

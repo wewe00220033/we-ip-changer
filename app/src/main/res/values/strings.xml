@@ -419,7 +419,7 @@
     <string name="usage_now">Traffic now: %1$s.</string>
     <string name="use_busy">Busy now: %1$s in the last %2$s.</string>
     <string name="use_quiet">Online but quiet: next to nothing in the last %1$s.</string>
-    <string name="use_among">Its connection is busy now (%1$s), but %2$s devices share it, and the router does not say which one it is.</string>
+    <string name="use_among">Its connection is busy now (%1$s), but %2$s devices share it, and the router does not say which one it is, so nobody is guessed.</string>
     <string name="last_busy">Last seen busy: %1$s (%2$s ago).</string>
     <string name="last_online">Last seen online: %1$s (%2$s ago).</string>
     <string name="device_signal">Wi-Fi signal: %1$s (%2$s).</string>
@@ -464,4 +464,46 @@
     <string name="timeline_nothing">Nothing is known about this device yet.</string>
     <string name="timeline_note">The times come from the router\'s own log, which it keeps even while this app is closed. \'Online\' means on the router\'s Wi-Fi, and not always that the internet is used. \'Not online\' means not on that Wi-Fi: the device may still be there by cable or through an access point. The log only has room for 200 lines, so when the list was not opened for long, what is lost is shown as \'nobody saw\'.</string>
     <string name="timeline_note_cable">The router only notes who joins and leaves its own Wi-Fi. It has no log of devices on a cable or an access point, so this shows only what was seen while the list was open, and guesses nothing.</string>
+    <string name="theme">Colours: %1$s</string>
+    <string name="theme_title">Colours</string>
+    <string name="theme_navy">Dark blue</string>
+    <string name="theme_charcoal">Calm charcoal</string>
+    <string name="theme_green">Dark green</string>
+    <string name="live_setting">Refresh the devices by itself: %1$s</string>
+    <string name="live_title">Refresh the devices by itself how often?</string>
+    <string name="live_off">off</string>
+    <string name="live_often">every %1$s seconds</string>
+    <string name="live">Refresh by itself %1$s</string>
+    <string name="live_at">Updated %1$s</string>
+    <string name="live_waits">The router is busy or silent, trying again</string>
+    <string name="way_wifi">the Wi-Fi</string>
+    <string name="device_shared">shared activity on %1$s</string>
+    <string name="device_cut_far">This cut is longer than 6 days, which the router cannot count by itself. Open Devices here, or the program on the computer, once after %1$s and before the cut ends. Then the router ends it on time by itself.</string>
+    <string name="ask_cut_long">Cut the internet for %1$s until %2$s? That is longer than 6 days, which the router cannot count by itself. So Devices has to be opened here, or the program on the computer, at least once in the last 6 days. After that the router ends it on time by itself. If nobody opens them, it stays cut until you do.</string>
+    <string name="cut_length_long">The length must be from one minute to a month (%1$s days).</string>
+    <string name="length_15m">15 minutes</string>
+    <string name="length_3d">3 days</string>
+    <string name="length_7d">1 week</string>
+    <string name="length_14d">2 weeks</string>
+    <string name="length_30d">1 month (30 days)</string>
+    <string name="span_seconds">seconds</string>
+    <string name="span_quarter">15 minutes</string>
+    <string name="span_half_hour">half an hour</string>
+    <string name="span_half">%1$s and a half</string>
+    <plurals name="span_minutes">
+        <item quantity="one">%1$s minute</item>
+        <item quantity="other">%1$s minutes</item>
+    </plurals>
+    <plurals name="span_hours">
+        <item quantity="one">%1$s hour</item>
+        <item quantity="other">%1$s hours</item>
+    </plurals>
+    <plurals name="span_days">
+        <item quantity="one">%1$s day</item>
+        <item quantity="other">%1$s days</item>
+    </plurals>
+    <plurals name="span_months">
+        <item quantity="one">%1$s month</item>
+        <item quantity="other">%1$s months</item>
+    </plurals>
 </resources>

@@ -49,6 +49,7 @@ data class Home(
     val usage: Usage? = null, // who uses the network now, where that is known
     val presence: Presence? = null, // who was here when
     val here: String? = null, // the address that this phone has now, whether it is listed or not
+    val logAt: Long = 0, // when the router's log was read, in seconds since 1970
 ) {
     /** This phone, or null while the router does not list its address. */
     val own get() = rows.firstOrNull { it.mine }
@@ -214,6 +215,13 @@ class Control(
      * are written to the router. */
     fun look(): Home = sessions.open { look(it, send = true) }
 
+    /** The same list a few seconds later, while it stays on the screen. It asks only for what changes
+     * that fast, and ends between two questions when it is cancelled. */
+    fun follow(home: Home): Home {
+        pace.stopIfCancelled()
+        return sessions.open { look(it, before = home) }
+    }
+
     /** Is this phone offline on purpose? Only reads. */
     fun isCut(): Boolean = sessions.open { session ->
         val mine = session.ask(Router::devices).firstOrNull { it.active && !own.isNullOrEmpty() && it.ip == own }?.key ?: return@open false
@@ -224,11 +232,14 @@ class Control(
         }
     }
 
-    private fun look(session: Session, send: Boolean = false): Home {
+    private fun look(session: Session, send: Boolean = false, before: Home? = null): Home {
+        fun goOn() { if (before != null) pace.stopIfCancelled() }
         books.load() // damage is noticed before anything is done
         val clock = session.ask(Router::clock)
         val rules = tidy(session, clock)
+        goOn()
         val listed = session.ask(Router::devices).associateBy { it.key }
+        goOn()
         val online = listed.values.filter { it.active }
         val mine = online.filter { !own.isNullOrEmpty() && it.ip == own }.map { it.key }.toSet()
         books.edit { it.hear(listed, mine) }
@@ -254,8 +265,17 @@ class Control(
         }
         val book = books.load()
         val home = Home(Home.named(Home.listed(rows, book), book), clock, Duration.between(clock.now, pace.clock()), here = own?.takeIf { it.isNotEmpty() })
-        val counted = withWifi(session, home).copy(usage = count(session, devices.values, mine))
-        return counted.copy(presence = watch(session, counted, read = true))
+        val whole = before?.run { home.copy(wifi = wifi, wifiOff = wifiOff, wifiUntil = wifiUntil, wifiBlocks = wifiBlocks) } ?: withWifi(session, home)
+        val counted = whole.copy(usage = count(session, devices.values, mine))
+        goOn()
+        val read = before == null || logIsOld(before, counted)
+        return counted.copy(presence = watch(session, counted, read), logAt = if (read) seconds() else before!!.logAt)
+    }
+
+    /** Has somebody come or gone, or was the log not read for a while? */
+    private fun logIsOld(before: Home, home: Home): Boolean {
+        val (old, new) = listOf(before, home).map { one -> one.rows.filter { it.device.active }.map { it.device.key }.toSet() }
+        return old != new || seconds() - before.logAt !in 0 until LOG_AGE
     }
 
     /** Gives the router the names that changed here. The router keeps the rule of a device next to
@@ -375,7 +395,9 @@ class Control(
             if (after != null && save(session, after, instead = rule.id).id == rule.id) continue
             session.send { it.removeRule(rule.id) }
         }
-        return if (ended.isEmpty()) rules else session.ask(Router::rules)
+        val closer = rules.mapNotNull { it.closer(clock) } // long cuts whose end is in sight now
+        for (rule in closer) save(session, rule, instead = rule.id)
+        return if (ended.isEmpty() && closer.isEmpty()) rules else session.ask(Router::rules)
     }
 
     // --- one device, a person, or the whole home ------------------------------------------
@@ -384,7 +406,7 @@ class Control(
      * pass all of `Row.mates`. `sure` is needed for this phone and for protected devices. */
     fun cut(keys: Collection<String>, length: Duration?, sure: Boolean = false): Home = sessions.open { session ->
         val home = look(session)
-        cut(session, Use.DEVICE, chosen(home, keys, sure), end(home, length), home)
+        cut(session, Use.DEVICE, chosen(home, keys, sure), end(home, length, LONGEST), home)
         look(session)
     }
 
@@ -447,9 +469,9 @@ class Control(
 
     private fun outlasts(rule: Rule, end: LocalDateTime?) = rule.until == null || end != null && rule.until.isAfter(end)
 
-    private fun end(home: Home, length: Duration?): LocalDateTime? {
+    private fun end(home: Home, length: Duration?, most: Duration = MAX_CUT): LocalDateTime? {
         if (length == null) return null
-        if (length < Duration.ofMinutes(1) || length > MAX_CUT) throw AppError(Text.CUT_LENGTH, MAX_CUT.toDays())
+        if (length < Duration.ofMinutes(1) || length > most) throw AppError(wrongLength(most))
         if (!home.clock.right) throw AppError(Text.ROUTER_CLOCK_WRONG)
         return endOf(home.clock.now, length)
     }
@@ -563,7 +585,7 @@ class Control(
     /** Lets in everybody who has the password. The router has no timer for it: `length` is only
      * for the reminder on this phone, and null means none. */
     fun openWifi(length: Duration?): Home = sessions.open { session ->
-        if (length != null && (length < Duration.ofMinutes(1) || length > MAX_CUT)) throw AppError(Text.CUT_LENGTH, MAX_CUT.toDays())
+        if (length != null && (length < Duration.ofMinutes(1) || length > MAX_CUT)) throw AppError(wrongLength(MAX_CUT))
         val home = look(session)
         if (!home.hasList) throw AppError(Text.WIFI_NO_LIST)
         if (home.wifi.isNotEmpty()) books.keepWifi(home.wifi)
@@ -672,5 +694,6 @@ class Control(
         const val CHECKS = 3 // how often to look whether the router has taken a rule
         const val WIFI_CHECKS = 12
         const val WIFI_PAUSE = 5
+        const val LOG_AGE = 60 // seconds
     }
 }

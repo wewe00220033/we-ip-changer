@@ -20,8 +20,10 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.ContextThemeWrapper
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -65,7 +67,6 @@ import weip.Text
 import weip.Try
 import weip.Usage
 import weip.WifiOpen
-import weip.ageText
 import weip.edit
 import weip.lastingText
 import weip.signalText
@@ -91,7 +92,7 @@ class AppTest {
         Work.connect = { Line({ it.openConnection() as HttpURLConnection }, { PublicIp(router.ip, true) }, FakeRouter.PHONE_IP, dns = { true }) }
         shell("mkdir -p /sdcard/weip")
         if (Build.VERSION.SDK_INT >= 33) shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
-        Settings(context).run { askedNotices = true; askChange = true; historyDays = 0; found(null); devicesShown = null } // so nothing looks for updates by itself
+        Settings(context).run { askedNotices = true; askChange = true; historyDays = 0; found(null); devicesShown = null; live = false; liveSeconds = 15; look = Theme.NAVY } // so nothing looks for updates by itself
         History(context).clear()
         Shelf(context).save(Book())
         Shelf(context).noteWifiOpen(WifiOpen(emptyList()))
@@ -885,6 +886,15 @@ class AppTest {
 
     /** WCAG AA asks for 4.5. */
     @Test fun everyStateIsEasyToRead() {
+        for (theme in Theme.entries) everyStateIsEasyToRead(ContextThemeWrapper(context, theme.style))
+        val (first, second, third) = Theme.entries.map { ContextThemeWrapper(context, it.style) }
+        for (colour in listOf(R.color.back, R.color.card, R.color.edge, R.color.text, R.color.plain)) {
+            assertEquals("three themes", 3, setOf(first, second, third).map { it.getColor(colour) }.toSet().size)
+        }
+        for (look in Look.entries.filter { it.back != R.color.card }) assertEquals("$look", 1, setOf(first, second, third).map { it.getColor(look.back) }.toSet().size)
+    }
+
+    private fun everyStateIsEasyToRead(context: android.content.Context) {
         fun light(colour: Int) = android.graphics.Color.luminance(context.getColor(colour)) + 0.05
         fun contrast(one: Int, two: Int) = listOf(light(one), light(two)).sorted().let { (dark, bright) -> bright / dark }
         for (look in Look.entries) {
@@ -897,7 +907,7 @@ class AppTest {
         }
         val cards = listOf(R.color.person_head, R.color.person_inside, R.color.own_head, R.color.own_inside)
         for (back in cards) {
-            for (words in listOf(R.color.text, R.color.dim, R.color.hours_text, R.color.hint_text)) assertTrue(contrast(words, back) >= 4.5)
+            for (words in listOf(R.color.text, R.color.dim, R.color.hours_text, R.color.hint_text, R.color.busy_back)) assertTrue(contrast(words, back) >= 4.5)
         }
         for (look in Look.entries.filter { it.bare }) {
             for (back in cards) assertTrue("$look", contrast(look.text, back) >= 4.5)
@@ -1089,7 +1099,7 @@ class AppTest {
             waitFor(20) { onScreen { Work.home!!.usage!!.now != null && !Work.uncounted } }
             waitFor { router.session == null }
             fun last(device: String) = onScreen { lines().first { device in it.said(R.id.name) }.findViewById<Pills>(R.id.last).words }
-            fun said(words: Int, ago: Long) = getString(words, ageText(ago))
+            fun said(words: Int, ago: Long) = getString(words, spanText(ago))
             assertEquals(listOf(said(R.string.glance_on, 2 * 3600)), last("my-phone"))
             assertEquals("there before the log begins", listOf(said(R.string.glance_over, 5 * 3600)), last("visitor"))
             assertEquals(listOf(said(R.string.glance_left, 12 * 60)), last("tv"))
@@ -1127,6 +1137,194 @@ class AppTest {
             Settings(context).textSize = 100
         }
     }
+
+    /** A time is said as people do, and never longer than it was. */
+    @Test fun agesAreSaidAsPeopleDo() {
+        val ages = listOf(0L, 59, 60, 179, 300, 11 * 60, 15 * 60, 30 * 60, 3600, 5400, 7200, 3 * 3600, 11 * 3600, 86_400, 2 * 86_400, 3 * 86_400, 12 * 86_400, 30 * 86_400, 65 * 86_400)
+        val arabic = listOf(
+            "ثواني", "ثواني", "دقيقة", "دقيقتين", "5 دقايق", "11 دقيقة", "ربع ساعة", "نص ساعة", "ساعة", "ساعة ونص", "ساعتين", "3 ساعات", "11 ساعة",
+            "يوم", "يومين", "3 أيام", "12 يوم", "شهر", "شهرين",
+        )
+        val english = listOf(
+            "seconds", "seconds", "1 minute", "2 minutes", "5 minutes", "11 minutes", "15 minutes", "half an hour", "1 hour", "1 hour and a half", "2 hours",
+            "3 hours", "11 hours", "1 day", "2 days", "3 days", "12 days", "1 month", "2 months",
+        )
+        for ((language, words) in listOf("ar" to arabic, "en" to english)) {
+            Settings(context).language = language
+            val said = Settings(context).apply(context)
+            assertEquals(words, ages.map(said::spanText))
+        }
+    }
+
+    // --- the list that is read again by itself ---------------------------------------------
+
+    private fun live(action: () -> Unit) {
+        Settings(context).run { live = true; liveSeconds = 10 }
+        Work.nextCount = 6 // less says nothing about now
+        action()
+    }
+
+    private fun DevicesActivity.shows(name: String) = onScreen { lines().any { name in it.said(R.id.name) } }
+
+    /** Not a word about a change of the list may need a button. */
+    private fun liveList(language: String, name: String = "$language-d49-live") = live {
+        atHome(language) {
+            assertTrue(onScreen { findViewById<CheckBox>(R.id.live).isChecked })
+            val before = read(R.id.fresh)
+            router.hosts.first { it.mac == FakeRouter.TV }.active = false
+            router.hosts += FakeRouter.Host("00:00:5E:00:53:31", "visitor", "192.168.1.33")
+            router.move("WIFI", down = 4_000_000, up = 300_000)
+            waitFor(20) { shows("visitor") }
+            assertFalse(onScreen { Work.busy })
+            assertFalse("the one that left", shows("tv"))
+            assertEquals(getString(R.string.devices_count, isolated("4"), isolated("6")), read(R.id.headline))
+            assertTrue(read(R.id.fresh), read(R.id.fresh) != before)
+            val shared = getString(R.string.device_shared, getString(R.string.way_wifi))
+            assertTrue(state("visitor"), shared in state("visitor") && shared in state("desktop"))
+            assertEquals("nobody is guessed", 0, onScreen { Work.home!!.usage!!.devices.values.count { it.busy == true } })
+            checkPills()
+            picture(name)
+        }
+    }
+
+    @Test fun liveInArabic() = liveList("ar")
+
+    @Test fun liveInEnglish() = liveList("en")
+
+    @Test fun liveWithTheBiggestText() {
+        Settings(context).textSize = Settings.TEXT_SIZES.last()
+        try {
+            liveList("ar", "ar-d50-biggest-live")
+        } finally {
+            Settings(context).textSize = 100
+        }
+    }
+
+    @Test fun theLiveListStopsForQuestionsAndWhenItIsLeft() = live {
+        fun logins() = router.count(FakeRouter.LOGIN)
+        fun quiet(why: String) {
+            waitFor { onScreen { !Work.measuring } && router.session == null }
+            val before = logins()
+            Thread.sleep(13_000)
+            assertEquals(why, before, logins())
+        }
+        atHome {
+            waitFor(20) { onScreen { Work.home!!.usage!!.now != null } }
+            tap("desktop")
+            quiet("a question is open")
+            choose(R.string.close)
+            var before = logins()
+            waitFor(20) { logins() > before }
+            press(R.id.live)
+            assertFalse(Settings(context).live)
+            quiet("switched off")
+            before = logins()
+            press(R.id.live)
+            waitFor(5) { logins() > before } // at once
+            onScreen { finish() }
+            Thread.sleep(1000)
+            quiet("nobody sees it")
+        }
+    }
+
+    @Test fun aBusyRouterIsAskedAgain() = live {
+        atHome {
+            router.otherAdmin = true
+            waitFor(20) { read(R.id.fresh) == getString(R.string.live_waits) }
+            assertTrue("the list stays", shows("tv"))
+            assertEquals("no message of a problem", getString(R.string.devices_count, isolated("4"), isolated("5")), read(R.id.headline))
+            router.otherAdmin = false
+            waitFor(20) { read(R.id.fresh) != getString(R.string.live_waits) }
+        }
+    }
+
+    /** The router locks after three wrong ones. */
+    @Test fun aWrongPasswordIsNotTriedAgainByItself() = live {
+        atHome {
+            vault.save(Login(router.host, FakeRouter.USER, "wrong", vault.load()!!.fingerprint))
+            waitFor(20) { read(R.id.headline) == getString(R.string.saved_wrong) }
+            assertEquals(1, router.failures)
+            assertFalse(onScreen { findViewById<CheckBox>(R.id.live).isChecked })
+            assertTrue("only for now", Settings(context).live)
+            val logins = router.count(FakeRouter.LOGIN)
+            Thread.sleep(13_000)
+            assertEquals(1 to logins, router.failures to router.count(FakeRouter.LOGIN))
+        }
+    }
+
+    @Test fun aButtonComesBeforeTheLiveList() {
+        val real = Work.connect
+        atHome {
+            val asking = CountDownLatch(1)
+            val logins = router.count(FakeRouter.LOGIN)
+            onScreen {
+                Work.connect = { context -> asking.countDown(); Thread.sleep(3000); real(context) }
+                Work.follow(this)
+            }
+            assertTrue(asking.await(5, TimeUnit.SECONDS))
+            Work.connect = real
+            press(R.id.refresh)
+            waitForWork()
+            assertEquals("only what the button asked for", logins + 1, router.count(FakeRouter.LOGIN))
+            assertTrue(getString(R.string.live_waits) != read(R.id.fresh))
+        }
+    }
+
+    @Test fun aLineStaysUnderAFinger() = atHome {
+        fun touch(action: Int) = onScreen {
+            val now = SystemClock.uptimeMillis()
+            MotionEvent.obtain(now, now, action, 1f, 1f, 0).run { dispatchTouchEvent(this); recycle() }
+        }
+        fun news() = onScreen { Work.onChange!!(); lines().first() }
+        touch(MotionEvent.ACTION_DOWN)
+        val line = onScreen { lines().first() }
+        assertTrue(news() === line)
+        touch(MotionEvent.ACTION_UP)
+        waitFor(3) { onScreen { lines().first() } !== line }
+    }
+
+    /** The colours are chosen in the settings, and every screen has them. */
+    private fun themed(language: String, theme: Theme) {
+        val main = open(language)
+        assertEquals(main.getString(R.string.theme_navy), main.getString(Settings(context).look.label))
+        val again = tests.addMonitor(MainActivity::class.java.name, null, false)
+        main.press(R.id.settings)
+        main.pressLine(main.getString(R.string.theme, main.getString(R.string.theme_navy)))
+        main.pressLine(main.getString(theme.label))
+        val now = again.waitForActivityWithTimeout(15_000) as MainActivity // Android draws it again
+        tests.removeMonitor(again)
+        assertEquals(theme, Settings(context).look)
+        val back = ContextThemeWrapper(context, theme.style).getColor(R.color.back)
+        assertEquals(back, now.getColor(R.color.back))
+        val name = "$language-t-${theme.name.lowercase()}"
+        picture("$name-main")
+        onScreen { now.finish() }
+        atHome(language) {
+            onScreen { Shelf(context).save(Book(mapOf(FakeRouter.KID to "Sam", FakeRouter.KID_CABLE to "Sam"), guarded = setOf(FakeRouter.PC))) }
+            tap("tv")
+            choose(R.string.cut)
+            choose(R.string.length_30d)
+            val question = onScreen { dialog!!.findViewById<TextView>(R.id.question).text.toString() }
+            val ends = listOf(10L, 0L).map { moment(weip.endOf(LocalDateTime.now().minusSeconds(it), weip.LONGEST)) } // a minute may have passed
+            assertTrue(question, question in ends.map { getString(R.string.ask_cut_long, isolated("tv"), it) })
+            agree(R.color.stop, "$name-ask")
+            assertEquals(setOf(FakeRouter.TV), router.offline(LocalDateTime.now().plusDays(10).withHour(12)))
+            assertTrue(state("tv"), ends.any { state("tv").startsWith(getString(R.string.device_cut_until, it)) })
+            picture("$name-devices")
+            tap("tv")
+            assertTrue(asked(), getString(R.string.device_cut_far, "").take(40) in asked())
+            picture("$name-menu")
+            choose(R.string.restore)
+            waitForWork()
+            assertEquals(emptySet<String>(), router.offline())
+        }
+    }
+
+    @Test fun charcoalInArabic() = themed("ar", Theme.CHARCOAL)
+
+    @Test fun greenInEnglish() = themed("en", Theme.GREEN)
+
+    @Test fun greenInArabic() = themed("ar", Theme.GREEN)
 
     @Test fun aButtonWaitsForTheSecondCount() {
         val real = Work.connect

@@ -360,6 +360,18 @@ class MainActivity : Screen() {
                     settings.textSize = sizes[it]
                 }
             },
+            getString(R.string.theme, getString(settings.look.label)) to {
+                val looks = Theme.entries
+                choose(R.string.theme_title, looks.map { getString(it.label) }, looks.indexOf(settings.look)) { settings.look = looks[it] }
+            },
+            getString(R.string.live_setting, if (settings.live) often(settings.liveSeconds) else getString(R.string.live_off)) to {
+                val seconds = Settings.LIVE_SECONDS
+                val names = listOf(getString(R.string.live_off)) + seconds.map(::often)
+                choose(R.string.live_title, names, if (settings.live) seconds.indexOf(settings.liveSeconds) + 1 else 0) {
+                    settings.live = it > 0
+                    if (it > 0) settings.liveSeconds = seconds[it - 1]
+                }
+            },
             getString(R.string.attempts, settings.attempts.toString()) to {
                 val numbers = Settings.ATTEMPTS
                 choose(R.string.attempts_title, numbers.map { "$it" }, numbers.indexOf(settings.attempts)) {

@@ -304,6 +304,93 @@ class ControlTest {
         assertTrue(router.rules.isEmpty())
     }
 
+    @Test fun `a cut for a month ends on time once somebody has looked in its last days`() {
+        control.setDaily(listOf(PC), Daily(22 * 60, 6 * 60))
+        for (key in listOf(TV, PC)) control.cut(listOf(key), LONGEST)
+        val end = pace.clock().plusDays(30)
+        val home = control.look()
+        assertEquals(end, home.end(home.row(TV)!!.cut!!))
+        val far = home.row(TV)!!.cut!!.far!!
+        assertEquals(end.toLocalDate().minusDays(6).atStartOfDay(), far)
+        val before = changes()
+        later(Duration.ofDays(20))
+        control.look()
+        assertEquals("nothing to do yet", before, changes())
+        for (day in 0L..9) assertEquals("$day", setOf(TV, PC), router.offline(pace.clock().plusDays(day)))
+        pace.start = far.plusHours(5)
+        val names = router.rules.map { it["RuleName"] }.toSet()
+        val now = control.look()
+        assertEquals("the same rules with other hours", names, router.rules.map { it["RuleName"] }.toSet())
+        assertNull(now.row(TV)!!.cut!!.far)
+        var time = pace.clock()
+        while (time.isBefore(end.plusHours(1))) { // the router alone from now on
+            if (time.hour != 4) assertEquals("$time", time.isBefore(end), TV in router.offline(time))
+            time = time.plusMinutes(15)
+        }
+        later(Duration.between(pace.clock(), end.plusMinutes(1)))
+        assertNull(control.look().row(TV)!!.cut)
+        assertEquals("the hours of every day go on", listOf("weip-daily-2200-0600-1111111"), router.rules.map { it["RuleName"] })
+    }
+
+    @Test fun `a cut without an end and one of six days are not long ones`() {
+        for (length in listOf(null, MAX_CUT, Duration.ofDays(5))) {
+            assertNull("$length", control.cut(listOf(TV), length).row(TV)!!.cut!!.far)
+        }
+        assertNotNull(control.cut(listOf(TV), MAX_CUT.plusDays(1)).row(TV)!!.cut!!.far)
+        assertNull("hours of every day", Rule("1", "weip-daily-2200-0600-1111111", listOf(TV), List(7) { NEVER }).far)
+    }
+
+    // --- the list that stays open ------------------------------------------------------------
+
+    private fun read(action: () -> Unit): List<String> {
+        val before = router.calls.size
+        action()
+        return router.calls.drop(before).filter { it.method == "GET" }.map { it.path }
+    }
+
+    @Test fun `an open list asks only for what changes fast`() {
+        router.allowed = listOf(PHONE, PC, TV)
+        var home = control.look()
+        later(Duration.ofSeconds(15))
+        var asked = read { home = control.follow(home) }
+        assertFalse(FakeRouter.WIFI in asked || FakeRouter.LOG in asked)
+        assertTrue(asked.containsAll(listOf(FakeRouter.CLOCK, FakeRouter.RULES, FakeRouter.DEVICES, FakeRouter.PORTS)))
+        assertTrue("what is known stays", home.hasList && home.usage?.now != null && home.presence != null)
+        router.hosts.first { it.mac == TV }.active = false
+        router.hosts += FakeRouter.Host(STRANGER, "x", "192.168.1.50")
+        later(Duration.ofSeconds(15))
+        asked = read { home = control.follow(home) }
+        assertTrue("somebody left", FakeRouter.LOG in asked)
+        assertEquals(false to true, home.row(TV)!!.device.active to home.row(STRANGER)!!.device.active)
+        assertEquals(listOf("x"), home.strangers)
+        later(Duration.ofSeconds(61))
+        assertTrue("not read for a minute", FakeRouter.LOG in read { control.follow(home) })
+        assertEquals("only reads", 0, changes())
+    }
+
+    @Test fun `an open list ends cuts that are over`() {
+        val home = control.cut(listOf(TV), hour)
+        later(hour)
+        assertNull(control.follow(home).row(TV)!!.cut)
+        assertTrue(router.rules.isEmpty())
+    }
+
+    @Test fun `an open list makes way`() {
+        val home = control.look()
+        val logins = router.count(FakeRouter.LOGIN)
+        pace.cancel()
+        assertThrows(Cancelled::class.java) { control.follow(home) }
+        assertEquals("before it has begun", logins, router.count(FakeRouter.LOGIN))
+        val other = FakePace()
+        val patient = Control(
+            Sessions(FakeLogins(Login(router.host, FakeRouter.USER, FakeRouter.PASSWORD, null)), { it.openConnection() as HttpURLConnection }),
+            books, FakeRouter.PHONE_IP, other,
+        )
+        router.clock = { other.cancel(); other.clock() } // somebody presses a button in this moment
+        val asked = read { assertThrows(Cancelled::class.java) { patient.follow(home) } }
+        assertFalse("${asked}", FakeRouter.DEVICES in asked)
+    }
+
     @Test fun `the router's clock may differ from the phone's`() {
         router.clock = { pace.clock().minusMinutes(47) }
         val home = control.cut(listOf(TV), hour)
@@ -446,7 +533,10 @@ class ControlTest {
         router.maxRules = 8
         assertEquals(Text.CUT_UNCONFIRMED, problem { control.cut(listOf(PC), Duration.ofHours(3)) })
         assertEquals(Text.DEVICE_GONE, problem { control.cut(listOf(STRANGER), hour) })
-        for (wrong in listOf(Duration.ZERO, Duration.ofDays(7))) assertEquals(Text.CUT_LENGTH, problem { control.cut(listOf(PC), wrong) })
+        for (wrong in listOf(Duration.ZERO, Duration.ofDays(31))) assertEquals(Text.CUT_LENGTH_LONG, problem { control.cut(listOf(PC), wrong) })
+        for (home in listOf<() -> Home>({ control.cutOthers(Duration.ofDays(7)) }, { control.welcome(listOf(PC), Duration.ofDays(7)) })) {
+            assertEquals("only one person can be cut for so long", Text.CUT_LENGTH, problem { home() })
+        }
     }
 
     // --- the Wi-Fi list ----------------------------------------------------------------------

@@ -24,6 +24,13 @@ import weip.readServers
 import weip.since
 import weip.toJson
 
+/** Only what is neutral changes with it. A colour that says something is the same in all of them. */
+enum class Theme(val label: Int, val style: Int) {
+    NAVY(R.string.theme_navy, R.style.App),
+    CHARCOAL(R.string.theme_charcoal, R.style.App_Charcoal),
+    GREEN(R.string.theme_green, R.style.App_Green),
+}
+
 /** The user's choices. */
 class Settings(context: Context) {
     private val store = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -55,6 +62,19 @@ class Settings(context: Context) {
         get() = store.getString("devices_shown", null)
         set(value) = store.edit().putString("devices_shown", value).apply()
 
+    /** Whether the open list of devices is read again by itself, and after how many seconds. */
+    var live: Boolean
+        get() = store.getBoolean("live", true)
+        set(value) = store.edit().putBoolean("live", value).apply()
+
+    var liveSeconds: Int
+        get() = store.getInt("live_seconds", 15).takeIf { it in LIVE_SECONDS } ?: 15
+        set(value) = store.edit().putInt("live_seconds", value).apply()
+
+    var look: Theme
+        get() = Theme.entries.firstOrNull { it.name == store.getString("theme", null) } ?: Theme.NAVY
+        set(value) = store.edit().putString("theme", value.name).apply()
+
     /** Whether the user was already asked to allow notifications. Once is enough. */
     var askedNotices: Boolean
         get() = store.getBoolean("asked_notices", false)
@@ -81,6 +101,7 @@ class Settings(context: Context) {
         val LANGUAGES = mapOf("ar" to "العربية", "en" to "English")
         val TEXT_SIZES = listOf(50, 55, 65, 75, 85, 100, 115, 130, 150)
         val ATTEMPTS = listOf(1, 2, 3, 4, 5, 8, 10) // not endless: the provider sees every reconnection
+        val LIVE_SECONDS = listOf(10, 15, 30) // each look takes the router's only login for a moment
         val HISTORY_DAYS = listOf(0, 7, 30, 90, 365)
         private const val DAY = 24 * 60 * 60 * 1000L
     }

@@ -21,6 +21,7 @@ enum class Look(val text: Int, val back: Int, val quiet: Boolean = false, val ba
     NOTICE(R.color.notice_text, R.color.notice_back), // a guest, or a new one
     HINT(R.color.hint_text, R.color.card, quiet = true), // an address that may change
     BUSY(R.color.busy_text, R.color.busy_back), // uses the network now
+    SHARED(R.color.busy_back, R.color.card, quiet = true), // somebody on its way does, and nobody knows who
     ON(R.color.on_text, R.color.on_back),
     AWAY(R.color.dim, R.color.card, quiet = true),
     WIFI(R.color.wifi_text, R.color.wifi_back, quiet = true),

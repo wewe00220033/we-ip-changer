@@ -7,7 +7,6 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.util.Locale
 import weip.AIR
-import weip.BUSY
 import weip.Glance
 import weip.Hint
 import weip.Home
@@ -16,7 +15,7 @@ import weip.LAST_MINUTES
 import weip.Row
 import weip.Sight
 import weip.TimeUnit
-import weip.ageText
+import weip.busyFrom
 import weip.days
 import weip.hoursText
 import weip.lastingText
@@ -38,12 +37,35 @@ private fun Context.wayName(way: String) = if (way == AIR) getString(R.string.vi
 private fun ways(home: Home) = home.rows.filter { it.device.active && it.device.way.isNotEmpty() }
     .groupBy({ it.device.way }, { it.name }).toSortedMap(compareBy<String>({ it != AIR }, { it }))
 
+/** The way of a device that somebody uses now while nobody can tell who, in words, or null. */
+fun Context.sharedWay(home: Home, row: Row) =
+    if (home.traffic(row).let { it == null || it.busy != null }) null else if (row.device.wifi) getString(R.string.way_wifi) else isolated(row.device.way)
+
+/** How long, the way people say it, and never longer than it was. */
+fun Context.spanText(seconds: Long): String {
+    fun count(words: Int, number: Long) = resources.getQuantityString(words, number.toInt(), "$number")
+    val minutes = maxOf(seconds, 0) / 60
+    val hours = minutes / 60
+    val days = hours / 24
+    return when {
+        minutes == 0L -> getString(R.string.span_seconds)
+        minutes == 15L -> getString(R.string.span_quarter)
+        minutes == 30L -> getString(R.string.span_half_hour)
+        hours == 0L -> count(R.plurals.span_minutes, minutes)
+        days == 0L && minutes % 60 >= 30 -> getString(R.string.span_half, count(R.plurals.span_hours, hours))
+        days == 0L -> count(R.plurals.span_hours, hours)
+        days < 30 -> count(R.plurals.span_days, days)
+        else -> count(R.plurals.span_months, days / 30)
+    }
+}
+
 /** One sentence about now, or null before the second count. */
 fun Context.trafficNow(home: Home): String? {
     val usage = home.usage ?: return null
     val said = ways(home).keys.mapNotNull { way ->
         usage.flow(way, usage.now)?.let { flow ->
-            getString(R.string.usage_way, wayName(way), if (flow.speed >= BUSY) speedText(flow.speed) else getString(R.string.usage_quiet))
+            val there = home.rows.count { it.device.active && it.device.way == way }
+            getString(R.string.usage_way, wayName(way), if (flow.speed >= busyFrom(there)) speedText(flow.speed) else getString(R.string.usage_quiet))
         }
     }
     return if (said.isEmpty()) null else getString(R.string.usage_now, said.joinToString(getString(R.string.comma)))
@@ -68,7 +90,7 @@ fun Context.hints(glances: List<Glance>): List<Pill> = glances.map { (hint, valu
         Hint.LEFT -> R.string.glance_left
         Hint.LAST -> R.string.glance_last
     }
-    Pill(getString(words, if (hint == Hint.BUSY) speedText(value) else ageText(seconds)), look, sign)
+    Pill(getString(words, if (hint == Hint.BUSY) speedText(value) else spanText(seconds)), look, sign)
 }
 
 private fun Context.since(words: Int, home: Home, moment: Long): String {

@@ -37,6 +37,7 @@ abstract class Screen : Activity() {
     override fun attachBaseContext(base: Context) = super.attachBaseContext(Settings(base).apply(base))
 
     override fun onCreate(state: Bundle?) {
+        setTheme(settings.look.style)
         super.onCreate(state)
         window.decorView.layoutDirection = resources.configuration.layoutDirection
     }
@@ -75,6 +76,8 @@ abstract class Screen : Activity() {
         Tone.BAD -> R.color.bad
         Tone.PLAIN, null -> R.color.text
     }
+
+    protected fun often(seconds: Int): String = getString(R.string.live_often, isolated("$seconds"))
 
     /** Only while a job runs. */
     protected fun keepScreenOn() = window.run {

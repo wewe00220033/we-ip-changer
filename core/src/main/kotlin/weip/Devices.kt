@@ -16,6 +16,10 @@ import java.util.Locale
 
 val MAX_CUT: Duration = Duration.ofDays(6) // a rule only knows days of the week
 
+/** A longer cut is one without an end for the router, which says in its name when to end it. In its
+ * last six days whoever looks first, this app or the Windows program, tells the router the hours. */
+val LONGEST: Duration = Duration.ofDays(30)
+
 internal const val LAST_MINUTE = 23 * 60 + 59 // the latest time that fits in a rule
 val ALL_DAY = 0..LAST_MINUTE
 
@@ -103,6 +107,17 @@ data class Rule(val id: String, val name: String, val macs: List<String>, val we
         }
     }
 
+    /** When there are six days left of a cut that is longer than the router can count, on the
+     * router's clock. Null when it knows the hours already. */
+    val far: LocalDateTime? = until?.takeIf { use in listOf(Use.DEVICE, Use.HOME) && week.all { day -> day == NEVER } }
+        ?.toLocalDate()?.minusDays(MAX_CUT.toDays())?.atStartOfDay()
+
+    /** This rule with the hours of its end, once the router can follow them, or null. */
+    fun closer(clock: Clock): Rule? {
+        if (far == null || !clock.right || clock.now.isBefore(far) || ended(clock)) return null
+        return cutRule(use!!, macs, clock.now, until, daily).copy(id = id).takeUnless(::sameAs)
+    }
+
     fun ended(clock: Clock) = until != null && clock.right && !until.isAfter(clock.now)
 
     fun sameAs(other: Rule) =
@@ -142,12 +157,14 @@ data class WifiList(val id: String, val band: String, val enabled: Boolean, val 
 
 private fun minuteOf(time: LocalDateTime) = time.hour * 60 + time.minute
 
-/** The end of a cut in whole minutes, never earlier than asked and at most six days on. */
+/** The end of a cut in whole minutes, never earlier than asked, and at most six days on unless it is
+ * one of the long ones. */
 fun endOf(now: LocalDateTime, length: Duration): LocalDateTime {
     val exact = now.plus(length)
     var end = exact.truncatedTo(ChronoUnit.MINUTES)
     if (end != exact) end = end.plusMinutes(1)
     if (minuteOf(end) == LAST_MINUTE) end = end.plusMinutes(1) // nothing would be left of that day to allow
+    if (length > MAX_CUT) return end
     val latest = now.toLocalDate().plusDays(MAX_CUT.toDays()).atTime(23, 58)
     return if (end.isAfter(latest)) latest else end
 }
@@ -164,9 +181,12 @@ private fun week(now: LocalDateTime, end: LocalDateTime, during: IntRange, after
     return week
 }
 
-/** Allowed times that keep a device offline from now until `end`, or always when it is null. */
-fun weekUntil(now: LocalDateTime, end: LocalDateTime?): List<IntRange> =
-    if (end == null) List(7) { NEVER } else week(now, end, NEVER, ALL_DAY) { it..LAST_MINUTE }
+/** Allowed times that keep a device offline from now until `end`, or always when it is null or
+ * further away than a week can say. */
+fun weekUntil(now: LocalDateTime, end: LocalDateTime?): List<IntRange> {
+    val far = end == null || ChronoUnit.DAYS.between(now.toLocalDate(), end.toLocalDate()) > MAX_CUT.toDays()
+    return if (far) List(7) { NEVER } else week(now, end!!, NEVER, ALL_DAY) { it..LAST_MINUTE }
+}
 
 /** The other way round: online from now until `end`, and offline after it. */
 fun guestWeek(now: LocalDateTime, end: LocalDateTime): List<IntRange> = week(now, end, ALL_DAY, NEVER) { 0..it }

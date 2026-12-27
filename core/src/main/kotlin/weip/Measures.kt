@@ -20,9 +20,6 @@ enum class TimeUnit(val sign: String, val seconds: Long) {
 
 fun ltr(words: String) = "\u2066\u200e" + words.replace(' ', '\u00a0') + "\u2069"
 
-/** How long ago, in one unit: 12s, 5m, 2h, 3d or 1mo. */
-fun ageText(seconds: Long) = TimeUnit.of(seconds).let { ltr("${maxOf(seconds, 0) / it.seconds}${it.sign}") }
-
 /** How long, in up to two units: 1h 25m. */
 fun lastingText(seconds: Long): String {
     val first = TimeUnit.of(seconds)

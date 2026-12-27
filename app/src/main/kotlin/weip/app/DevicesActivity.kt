@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -14,12 +15,14 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.time.Duration
 import java.time.LocalDateTime
+import java.util.Locale
 import weip.AppError
 import weip.Book
 import weip.Daily
 import weip.GuestWifi
 import weip.Home
 import weip.HomeDns
+import weip.LONGEST
 import weip.MAX_CUT
 import weip.Message
 import weip.NameAt
@@ -32,13 +35,15 @@ import weip.endOf
 import weip.oneDevice
 import weip.signalText
 import weip.unmarked
+import weip.wrongLength
 
 /** Everyone at home. What the buttons do to the router is in `Control`. */
 class DevicesActivity : Screen() {
     private val books by lazy { Shelf(this) }
 
-    /** Counts a second time, which tells who uses the network now. */
-    private val second = Runnable { Work.count(this) }
+    private val next = Runnable { lookAgain() }
+    private var touched = false
+    private var late = false // there is something new to draw
 
     /** Where a time is being chosen. */
     var clock: TimePickerDialog? = null
@@ -50,6 +55,7 @@ class DevicesActivity : Screen() {
         setContentView(R.layout.devices)
         onClick(R.id.back) { finish() }
         onClick(R.id.refresh) { Work.devices(this) { look() } }
+        onClick(R.id.live) { switchLive() }
         onClick(R.id.add) { openAdd() }
         onClick(R.id.filter) { openFilters() }
         onClick(R.id.own_copy_ip) { copy(Work.home?.here ?: return@onClick) }
@@ -66,7 +72,9 @@ class DevicesActivity : Screen() {
     }
 
     override fun onStop() {
-        window.decorView.removeCallbacks(second)
+        window.decorView.removeCallbacks(next)
+        Work.leaveAlone()
+        touched = false
         super.onStop()
     }
 
@@ -75,13 +83,57 @@ class DevicesActivity : Screen() {
         super.onDestroy()
     }
 
+    // --- by itself -------------------------------------------------------------------------
+
+    private val live get() = settings.live && !Work.halted
+
+    private fun switchLive() {
+        settings.live = !live
+        Work.goOn()
+        if (live) Work.follow(this) else Work.leaveAlone()
+        draw()
+    }
+
+    /** What nobody pressed a button for: the whole list again, or only the second count. It never
+     * happens while something is done, and not after the screen was left. */
+    private fun lookSoon() {
+        window.decorView.removeCallbacks(next)
+        if (Work.busy || Work.measuring || Work.home == null) return
+        val pause = when {
+            live && Work.uncounted -> minOf(Work.nextCount, settings.liveSeconds)
+            live -> settings.liveSeconds
+            Work.uncounted -> Work.nextCount
+            else -> return
+        }
+        window.decorView.postDelayed(next, maxOf(Work.restLeft(pause), if (asked) 2000 else 0))
+    }
+
+    private val asked get() = dialog?.isShowing == true || clock?.isShowing == true
+
+    private fun lookAgain() = when {
+        live && !asked -> Work.follow(this) // a question is about the list as it was
+        Work.uncounted -> Work.count(this)
+        else -> lookSoon()
+    }
+
+    /** A line under a finger stays where it is until the finger is gone. */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        touched = event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL
+        val taken = super.dispatchTouchEvent(event)
+        if (!touched && late) window.decorView.post { draw() } // after the tap has done its work
+        return taken
+    }
+
     // --- the list ------------------------------------------------------------------------
 
     override fun draw() {
+        late = touched && !Work.busy
+        if (late) return lookSoon()
         val home = Work.home
         val result = Work.homeResult
         label(R.id.headline).run {
-            text = if (Work.busy) getString(R.string.working) else result?.let { words(it.message) }
+            val said = if (Work.busy) getString(R.string.working) else result?.let { words(it.message) }.orEmpty()
+            if (text.toString() != said) text = said // a screen reader reads it out every time
             setTextColor(getColor(colour(if (Work.busy) null else result?.tone)))
         }
         label(R.id.notes).run {
@@ -92,6 +144,14 @@ class DevicesActivity : Screen() {
             // It has its place from the beginning, so the list does not move under a finger later.
             text = home?.let(::trafficNow) ?: if (Work.uncounted || Work.measuring) getString(R.string.usage_soon) else null
             visibility = if (home?.usage == null) View.GONE else View.VISIBLE
+        }
+        findViewById<CheckBox>(R.id.live).run {
+            text = getString(R.string.live, often(settings.liveSeconds))
+            isChecked = live
+        }
+        label(R.id.fresh).text = when {
+            Work.unanswered && live -> getString(R.string.live_waits)
+            else -> Work.looked?.let { getString(R.string.live_at, isolated(String.format(Locale.ROOT, "%tT", it))) }.orEmpty()
         }
         findViewById<View>(R.id.progress).visibility = if (Work.busy) View.VISIBLE else View.INVISIBLE
         findViewById<View>(R.id.know_them).visibility = if (home?.strangers.isNullOrEmpty()) View.GONE else View.VISIBLE
@@ -112,8 +172,7 @@ class DevicesActivity : Screen() {
         for (rows in people) list.addView(card(home!!, rows))
         findViewById<View>(R.id.empty).visibility = if (home != null && people.isEmpty()) View.VISIBLE else View.GONE
         keepScreenOn()
-        window.decorView.removeCallbacks(second)
-        if (Work.uncounted) window.decorView.postDelayed(second, Work.nextCount * 1000L)
+        lookSoon()
         if (!Work.busy) {
             val answer = Work.answer
             Work.answer = null
@@ -194,7 +253,8 @@ class DevicesActivity : Screen() {
             val hours = rows.first().takeIf { one -> rows.all { it.daily == one.daily && !it.resting } }?.let { hours(home, it) }
             val links = rows.filter { it.device.active }.mapNotNull(::link).distinctBy { it.words }
                 .ifEmpty { listOf(if (rows.any { it.device.active }) online() else away()) }
-            val online = listOfNotNull(busy().takeIf { rows.any { home.traffic(it)?.busy == true } }) + links
+            val uses = if (rows.any { home.traffic(it)?.busy == true }) listOf(busy()) else rows.mapNotNull { sharedWay(home, it) }.distinct().map(::shared)
+            val online = uses + links
             val name = getString(R.string.person_line, isolated(rows.first().name), "${rows.size}")
             val mine = if (own) Pill(getString(R.string.device_mine), Look.OWN) else null
             val head = line(card, name, "", hints(home.glance(rows)), listOfNotNull(mine, state) + online + listOfNotNull(hours), colour(rows)) { open(home, rows) }
@@ -246,11 +306,13 @@ class DevicesActivity : Screen() {
 
     private fun busy() = Pill(getString(R.string.device_busy), Look.BUSY, R.drawable.sign_busy)
 
+    private fun shared(way: String) = Pill(getString(R.string.device_shared, way), Look.SHARED, R.drawable.sign_busy)
+
     /** That it is online, and more where that is known. */
     private fun active(home: Home, row: Row) = when (home.traffic(row)?.busy) {
         true -> busy()
         false -> online(R.string.device_quiet)
-        null -> online()
+        null -> sharedWay(home, row)?.let(::shared) ?: online()
     }
 
     private fun away() = Pill(getString(R.string.device_away), Look.AWAY)
@@ -372,6 +434,7 @@ class DevicesActivity : Screen() {
             getString(R.string.device_mates, "${row.mates.size}").takeIf { row.mates.size > 1 },
             row.looksLike?.let { getString(R.string.device_looks_like, isolated(it)) },
             getString(R.string.device_cut_note).takeIf { row.cut != null },
+            row.cut?.far?.takeIf { it.isAfter(home.clock.now) }?.let { getString(R.string.device_cut_far, moment(it.plus(home.offset))) },
             getString(R.string.device_guest_note).takeIf { row.guest != null },
             getString(R.string.device_made_up_note).takeIf { device.madeUpMac },
             when (home.letsIn(device.key)) {
@@ -402,9 +465,10 @@ class DevicesActivity : Screen() {
 
     private fun cut(target: Target) = which(target, R.string.which_cut, target.home.mates(target.rows.first())) { rows, name ->
         val go = {
-            howLong(R.string.how_long, open = true) { length ->
-                val question = when (length) {
-                    null -> getString(R.string.ask_cut_open, isolated(name))
+            howLong(R.string.how_long, open = true, most = LONGEST) { length ->
+                val question = when {
+                    length == null -> getString(R.string.ask_cut_open, isolated(name))
+                    length > MAX_CUT -> getString(R.string.ask_cut_long, isolated(name), ending(length))
                     else -> getString(R.string.ask_cut_until, isolated(name), ending(length))
                 }
                 ask(getString(R.string.cut), question, getString(R.string.yes_cut), R.color.stop) {
@@ -618,22 +682,23 @@ class DevicesActivity : Screen() {
     private fun ending(length: Duration) = moment(endOf(LocalDateTime.now(), length))
 
     /** Null stands for "until I restore it", which is offered only if `open`. */
-    private fun howLong(title: Int, open: Boolean, go: (Duration?) -> Unit) {
-        val choices = PRESETS.map { (label, length) -> Choice(getString(label), half = true) { go(length) } }.toMutableList()
-        choices += Choice(getString(R.string.length_other), half = true) { otherLength(title, go) }
+    private fun howLong(title: Int, open: Boolean, most: Duration = MAX_CUT, go: (Duration?) -> Unit) {
+        val lengths = PRESETS + if (most > MAX_CUT) LONG else emptyList()
+        val choices = lengths.map { (label, length) -> Choice(getString(label), half = true) { go(length) } }.toMutableList()
+        choices += Choice(getString(R.string.length_other), half = true) { otherLength(title, most, go) }
         if (open) choices += Choice(getString(R.string.until_i_restore)) { go(null) }
         choices += Choice(getString(R.string.cancel))
         menu(getString(title), "", choices)
     }
 
-    private fun otherLength(title: Int, go: (Duration?) -> Unit) {
+    private fun otherLength(title: Int, most: Duration, go: (Duration?) -> Unit) {
         lateinit var form: View
         fun choice(label: Int, unit: Duration) = Choice(getString(label), stays = true) {
             val field = form.findViewById<EditText>(R.id.second)
             val number = field.text.toString().toLongOrNull() ?: 0
             // The product is only worked out for a number that cannot overflow it.
-            if (number !in 1..10_000 || unit.multipliedBy(number) > MAX_CUT) {
-                field.error = words(Message(Text.CUT_LENGTH, MAX_CUT.toDays()))
+            if (number !in 1..10_000 || unit.multipliedBy(number) > most) {
+                field.error = words(wrongLength(most))
             } else {
                 dialog?.dismiss()
                 go(unit.multipliedBy(number))
@@ -820,10 +885,15 @@ class DevicesActivity : Screen() {
         /** Hours that one button fills in. */
         val USUAL = listOf(R.id.usual_1 to (22 to 6), R.id.usual_2 to (23 to 7), R.id.usual_3 to (0 to 6))
         val PRESETS = listOf(
-            R.string.length_5m to Duration.ofMinutes(5), R.string.length_30m to Duration.ofMinutes(30),
+            R.string.length_5m to Duration.ofMinutes(5), R.string.length_15m to Duration.ofMinutes(15),
+            R.string.length_30m to Duration.ofMinutes(30),
             R.string.length_1h to Duration.ofHours(1), R.string.length_2h to Duration.ofHours(2),
             R.string.length_6h to Duration.ofHours(6), R.string.length_12h to Duration.ofHours(12),
             R.string.length_1d to Duration.ofDays(1),
         )
+
+        /** Only for a cut: the router cannot count so far. */
+        val LONG = listOf(3L to R.string.length_3d, 7L to R.string.length_7d, 14L to R.string.length_14d, 30L to R.string.length_30d)
+            .map { (days, label) -> label to Duration.ofDays(days) }
     }
 }

@@ -419,7 +419,7 @@
     <string name="usage_now">الحركة دلوقتي: %1$s.</string>
     <string name="use_busy">شغال دلوقتي: %1$s في آخر %2$s.</string>
     <string name="use_quiet">متصل بس ساكت: مفيش سحب يُذكر في آخر %1$s.</string>
-    <string name="use_among">وصلته شغالة دلوقتي (%1$s)، بس عليها %2$s أجهزة، والراوتر مابيقولش مين فيهم.</string>
+    <string name="use_among">فيه نشاط على وصلته دلوقتي (%1$s)، بس عليها %2$s أجهزة، والراوتر مابيقولش مين فيهم، فمابنخمّنش.</string>
     <string name="last_busy">آخر مرة شفناه شغال: %1$s (من %2$s).</string>
     <string name="last_online">آخر مرة شفناه متصل: %1$s (من %2$s).</string>
     <string name="device_signal">إشارة الواي فاي %1$s (%2$s).</string>
@@ -435,12 +435,12 @@
     <string name="usage_none">الراوتر ما عرضش أرقام الحركة.</string>
     <string name="usage_note">الراوتر بيعدّ لكل وصلة، مش لكل جهاز، فمابنخمّنش. لو الوصلة كلها ساكتة يبقى كل اللي عليها ساكتين، ولو عليها جهاز واحد يبقى الرقم بتاعه. الأرقام بتتحسب من آخر مرات فتحت فيها قايمة الأجهزة، وفيها كمان النقل بين أجهزة البيت.</string>
     <string name="glance_busy">شغال %1$s</string>
-    <string name="glance_idle">آخر نشاط %1$s</string>
+    <string name="glance_idle">آخر نشاط من %1$s</string>
     <string name="glance_on">متصل من %1$s</string>
     <string name="glance_over">متصل أكتر من %1$s</string>
     <string name="glance_here">متصل دلوقتي</string>
     <string name="glance_left">فاصل من %1$s</string>
-    <string name="glance_last">آخر ظهور %1$s</string>
+    <string name="glance_last">آخر ظهور من %1$s</string>
     <string name="timeline_of">تقرير %1$s</string>
     <string name="joined_at">متصل بواي فاي الراوتر من %1$s (بقاله %2$s).</string>
     <string name="joined_before">متصل بواي فاي الراوتر من قبل %1$s (أكتر من %2$s).</string>
@@ -464,4 +464,58 @@
     <string name="timeline_nothing">لسه مفيش حاجة مرصودة عن الجهاز ده.</string>
     <string name="timeline_note">المواعيد من سجل الراوتر نفسه، وبيسجّل وهو شغال حتى لو التطبيق مقفول. «متصل» يعني على واي فاي الراوتر، مش شرط إنه بيستخدم النت. و«مش متصل» معناها مش على واي فاي الراوتر، وممكن يكون داخل من كابل أو أكسس بوينت. السجل بيشيل آخر 200 سطر بس، فلو عدّى وقت طويل من غير ما تفتح القايمة، اللي ضاع بيتكتب «غير مرصودة».</string>
     <string name="timeline_note_cable">الراوتر بيسجّل الدخول والخروج لأجهزة الواي فاي بتاعه بس. الجهاز اللي على كابل أو أكسس بوينت مالوش سجل، فبنعرض اللي اتشاف لما فتحت القايمة بس، ومابنخمّنش الباقي.</string>
+    <string name="theme">ألوان التطبيق: %1$s</string>
+    <string name="theme_title">ألوان التطبيق</string>
+    <string name="theme_navy">الأزرق الداكن</string>
+    <string name="theme_charcoal">الفحمي الهادي</string>
+    <string name="theme_green">الأخضر الداكن</string>
+    <string name="live_setting">تحديث الأجهزة تلقائي: %1$s</string>
+    <string name="live_title">تحديث الأجهزة تلقائي كل قد إيه؟</string>
+    <string name="live_off">مقفول</string>
+    <string name="live_often">كل %1$s ثانية</string>
+    <string name="live">تحديث تلقائي %1$s</string>
+    <string name="live_at">آخر تحديث %1$s</string>
+    <string name="live_waits">الراوتر مشغول أو مش بيرد، هنجرّب تاني لوحدنا</string>
+    <string name="way_wifi">الواي فاي</string>
+    <string name="device_shared">نشاط مشترك على %1$s</string>
+    <string name="device_cut_far">الفصل ده أطول من 6 أيام، والراوتر مابيعرفش يعدّها لوحده. افتح شاشة «الأجهزة» هنا أو البرنامج على الكيسة مرة واحدة في أي وقت بعد %1$s وقبل ميعاد الرجوع، وساعتها الراوتر هيرجّع النت في ميعاده لوحده.</string>
+    <string name="ask_cut_long">نفصل النت عن %1$s لحد %2$s؟ دي مدة أطول من 6 أيام، والراوتر مابيعرفش يعدّها لوحده. فلازم تفتح شاشة «الأجهزة» هنا، أو البرنامج على الكيسة، مرة واحدة على الأقل في آخر 6 أيام، وبعدها الراوتر هيرجّع النت في ميعاده لوحده. لو محدش فتحهم خالص، هيفضل مفصول لحد ما تفتح.</string>
+    <string name="cut_length_long">المدة لازم تبقى من دقيقة لحد شهر (%1$s يوم).</string>
+    <string name="length_15m">ربع ساعة</string>
+    <string name="length_3d">3 أيام</string>
+    <string name="length_7d">أسبوع</string>
+    <string name="length_14d">أسبوعين</string>
+    <string name="length_30d">شهر (30 يوم)</string>
+    <string name="span_seconds">ثواني</string>
+    <string name="span_quarter">ربع ساعة</string>
+    <string name="span_half_hour">نص ساعة</string>
+    <string name="span_half">%1$s ونص</string>
+    <plurals name="span_minutes">
+        <item quantity="one">دقيقة</item>
+        <item quantity="two">دقيقتين</item>
+        <item quantity="few">%1$s دقايق</item>
+        <item quantity="many">%1$s دقيقة</item>
+        <item quantity="other">%1$s دقيقة</item>
+    </plurals>
+    <plurals name="span_hours">
+        <item quantity="one">ساعة</item>
+        <item quantity="two">ساعتين</item>
+        <item quantity="few">%1$s ساعات</item>
+        <item quantity="many">%1$s ساعة</item>
+        <item quantity="other">%1$s ساعة</item>
+    </plurals>
+    <plurals name="span_days">
+        <item quantity="one">يوم</item>
+        <item quantity="two">يومين</item>
+        <item quantity="few">%1$s أيام</item>
+        <item quantity="many">%1$s يوم</item>
+        <item quantity="other">%1$s يوم</item>
+    </plurals>
+    <plurals name="span_months">
+        <item quantity="one">شهر</item>
+        <item quantity="two">شهرين</item>
+        <item quantity="few">%1$s شهور</item>
+        <item quantity="many">%1$s شهر</item>
+        <item quantity="other">%1$s شهر</item>
+    </plurals>
 </resources>

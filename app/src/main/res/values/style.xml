@@ -1,18 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Grey without blue in it, so that the only colours on the screen mean something. -->
-    <color name="back">#0f1216</color>
-    <color name="card">#1b2028</color>
-    <color name="edge">#2d3540</color>
-    <color name="text">#f3f6fa</color>
-    <color name="dim">#b3bcc9</color>
-    <color name="title">#5cc8fa</color>
+    <!-- What is neutral has its colour from the theme: `color/back.xml` and so on ask for these. -->
+    <attr name="tone_back" format="color" />
+    <attr name="tone_card" format="color" />
+    <attr name="tone_edge" format="color" />
+    <attr name="tone_text" format="color" />
+    <attr name="tone_dim" format="color" />
+    <attr name="tone_title" format="color" />
+    <attr name="tone_plain" format="color" />
+
+    <!-- What says something looks the same in every theme. -->
     <color name="good">#3ddc97</color>
     <color name="warn">#fcc541</color>
     <color name="bad">#ff8a8a</color>
     <color name="main">#047857</color>
     <color name="stop">#b91c1c</color>
-    <color name="plain">#303946</color>
     <!-- Everything of one person is on blue. No state has this colour. -->
     <color name="person_head">#1f4196</color>
     <color name="person_inside">#152244</color>
@@ -52,20 +54,47 @@
     <color name="age_months">#d9ccd0</color>
 
     <style name="App" parent="android:Theme.Material.NoActionBar">
-        <item name="android:colorAccent">@color/title</item>
-        <item name="android:colorPrimary">@color/back</item>
-        <item name="android:windowBackground">@color/back</item>
-        <item name="android:statusBarColor">@color/back</item>
-        <item name="android:navigationBarColor">@color/back</item>
+        <item name="android:colorAccent">?tone_title</item>
+        <item name="android:colorPrimary">?tone_back</item>
+        <item name="android:windowBackground">?tone_back</item>
+        <item name="android:statusBarColor">?tone_back</item>
+        <item name="android:navigationBarColor">?tone_back</item>
         <item name="android:textColorPrimary">@color/text</item>
         <item name="android:textColorSecondary">@color/dim</item>
         <item name="android:alertDialogTheme">@style/Dialog</item>
+        <item name="tone_back">#0f1216</item>
+        <item name="tone_card">#1b2028</item>
+        <item name="tone_edge">#2d3540</item>
+        <item name="tone_text">#f3f6fa</item>
+        <item name="tone_dim">#b3bcc9</item>
+        <item name="tone_title">#5cc8fa</item>
+        <item name="tone_plain">#303946</item>
+    </style>
+
+    <style name="App.Charcoal">
+        <item name="tone_back">#161616</item>
+        <item name="tone_card">#212121</item>
+        <item name="tone_edge">#3d3d3d</item>
+        <item name="tone_text">#f2f2f2</item>
+        <item name="tone_dim">#bdbdbd</item>
+        <item name="tone_title">#a8dcf0</item>
+        <item name="tone_plain">#424242</item>
+    </style>
+
+    <style name="App.Green">
+        <item name="tone_back">#08120e</item>
+        <item name="tone_card">#10231b</item>
+        <item name="tone_edge">#2f4a3e</item>
+        <item name="tone_text">#eef7f2</item>
+        <item name="tone_dim">#a9c2b6</item>
+        <item name="tone_title">#5eead4</item>
+        <item name="tone_plain">#2a4a3c</item>
     </style>
 
     <style name="Dialog" parent="android:Theme.Material.Dialog.Alert">
-        <item name="android:colorAccent">@color/title</item>
-        <item name="android:colorBackground">@color/card</item>
-        <item name="android:colorBackgroundFloating">@color/card</item>
+        <item name="android:colorAccent">?tone_title</item>
+        <item name="android:colorBackground">?tone_card</item>
+        <item name="android:colorBackgroundFloating">?tone_card</item>
         <item name="android:textColorPrimary">@color/text</item>
         <item name="android:textColorSecondary">@color/dim</item>
     </style>

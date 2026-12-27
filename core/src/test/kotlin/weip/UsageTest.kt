@@ -68,12 +68,43 @@ class UsageTest {
         assertEquals(nobody, judge(old, new, two, setOf(PHONE)).mapValues { it.value.busy })
     }
 
+    private fun one(speed: Double) = states(mapOf(AIR to (speed * 10).toLong()), listOf(device(TV)))[TV]
+
+    @Test fun `light use counts, and more devices together say more`() {
+        assertEquals(listOf(false, true), listOf(busyFrom(1) - 1, busyFrom(1)).map(::one))
+        assertEquals("it took 8000 bytes in a second before", true, one(5000.0))
+        assertEquals(mapOf(PC to null, TV to null), states(mapOf(AIR to 60_000L), listOf(device(PC), device(TV))))
+    }
+
+    /** Measured on a real HG630 V2 at night: bytes in a second on a cable with four idle devices, and
+     * on the Wi-Fi with one computer (its own count, the router's count, packets) and one phone. */
+    @Test fun `a real evening without use gives no alarm`() {
+        val four = listOf(PC, TV, KID, KID_CABLE).map { device(it, "LAN4") }
+        for (speed in listOf(176L, 182, 1371, 1283, 721, 521, 182, 171, 720, 912, 593, 1060, 2981, 418, 853)) {
+            assertEquals("$speed", setOf(false), states(mapOf("LAN4" to speed * 10), four).values.toSet())
+        }
+        val beside = listOf(
+            listOf(66864L, 77068, 198), listOf(85444L, 100652, 235), listOf(141550L, 161017, 367), listOf(92878L, 107888, 249),
+            listOf(62012L, 71977, 204), listOf(70919L, 84010, 229), listOf(122958L, 134579, 237), listOf(109683L, 123926, 216),
+            listOf(169689L, 181686, 337), listOf(116869L, 138953, 260), listOf(102302L, 118664, 246), listOf(148707L, 162003, 270),
+            listOf(81894L, 91255, 185), listOf(40913L, 49133, 144), listOf(42798L, 51983, 145),
+        )
+        for ((mine, total, packets) in beside) assertTrue("$mine", judged(mine, total, packets)[TV] != true)
+        // The router counts about 60 bytes more for each packet, and not a share of everything. So a
+        // small video on one device is seen while this phone downloads.
+        assertEquals(mapOf(PHONE to true, TV to true), judged(2_500_000, 2_500_000 + 2000 * 60 + 250_000, 2000))
+    }
+
+    private fun judged(mine: Long, total: Long, packets: Long) = judge(
+        Count(0, mapOf(AIR to Moved(0, 0)), Moved(0, 0)), Count(10, mapOf(AIR to Moved(total * 10, 0, packets * 10)), Moved(mine * 10, 0)), two, setOf(PHONE),
+    ).mapValues { it.value.busy }
+
     @Test fun `counters begin again and routers are restarted`() {
         fun between(old: Moved, new: Moved, seconds: Long = 10) = flow(Count(0, mapOf(AIR to old)), Count(seconds, mapOf(AIR to new)), AIR)
-        assertEquals(Flow(5000, 50, 10, true), between(Moved((1L shl 32) - 1000, 10, 5000, 10), Moved(4000, 60, 5005, 11)))
-        assertEquals("after a restart", Flow(700, 60, 10, false), between(Moved(5000, 10, 5000, 10), Moved(700, 60, 7, 1)))
+        assertEquals(Flow(5000, 50, 10, true, 6), between(Moved((1L shl 32) - 1000, 10, 5000, 10), Moved(4000, 60, 5005, 11)))
+        assertEquals("after a restart", Flow(700, 60, 10, false, 8), between(Moved(5000, 10, 5000, 10), Moved(700, 60, 7, 1)))
         val many = between(Moved(5000, 10, 5000, 10), Moved(6000, 10, 5000 + (1L shl 32) / 1000, 10), 18_000)
-        assertEquals("it may have turned once unseen", Flow(1000, 0, 18_000, false), many)
+        assertEquals("it may have turned once unseen", Flow(1000, 0, 18_000, false, (1L shl 32) / 1000), many)
         assertNull(between(Moved(1, 1), Moved(2, 2), 0))
         assertNull(flow(Count(0, emptyMap()), Count(9, mapOf(AIR to Moved(1, 1))), AIR))
     }

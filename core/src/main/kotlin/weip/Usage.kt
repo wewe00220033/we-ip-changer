@@ -13,19 +13,27 @@ import org.json.JSONObject
  * this phone moved itself is known here, and is taken off first. The Windows program works the same. */
 
 const val AIR = "WIFI"
-const val BUSY = 8000.0 // bytes in a second. Five idle devices together stay below 2000
+private const val IDLE = 3000.0 // bytes in a second. Four idle devices together were measured at 170 to 1400, and once at 3000
+private const val IDLE_EACH = 500.0
 const val NEXT_COUNT = 10 // seconds until the second count
 val LAST_MINUTES = Span(300, 120, 1800)
 val LAST_HOURS = Span(18_000, 3600, 86_400)
 
 private val NOW = 5L..120L // seconds between two counts that say something about now
-private const val SLACK = 0.15 // the router and this phone do not count the same packet alike
+private const val HEADER = 40.0 // the router counts at least so many bytes more for each packet
+private const val HEADER_SLACK = 40.0 // and up to so many on top of that
+private const val SMALL = 60.0 // bytes in a small packet
+private const val SLACK = 0.05 // and it does not count in the same moment
 private const val KEPT = 24 * 3600L
 private const val FINE = 600L // seconds with every count
 private const val COARSE = 240L // later only one in so many
 private const val TURN = 1L shl 32 // these counters begin again at zero after this many
 private const val LARGEST = 1600L // bytes in one packet
 private const val REMEMBERED = 90 * 24 * 3600L
+
+/** From this speed on, somebody among so many devices uses the network. Every device that is only
+ * connected says something now and then. */
+fun busyFrom(count: Int) = IDLE + IDLE_EACH * count
 
 /** Seconds: wanted, and the least and most that will do. */
 class Span(val wanted: Long, val least: Long, val most: Long)
@@ -41,7 +49,8 @@ val Device.way get() = if (wifi) AIR else if (wired) port.uppercase(java.util.Lo
 /** `own` is what this phone has moved over the Wi-Fi, when Android tells. */
 data class Count(val at: Long, val ways: Map<String, Moved>, val own: Moved? = null)
 
-data class Flow(val down: Long, val up: Long, val seconds: Long, val exact: Boolean) { // or at least this much
+/** Without `exact` it was at least this much. */
+data class Flow(val down: Long, val up: Long, val seconds: Long, val exact: Boolean, val packets: Long = 0) {
     val speed get() = (down + up).toDouble() / seconds
 }
 
@@ -100,12 +109,14 @@ fun flow(old: Count, new: Count, way: String): Flow? {
     val seconds = new.at - old.at
     if (seconds <= 0) return null
     val restarted = after.packetsDown < before.packetsDown || after.packetsUp < before.packetsUp
-    if (restarted) return Flow(after.down, after.up, seconds, false)
+    if (restarted) return Flow(after.down, after.up, seconds, false, after.packetsDown + after.packetsUp)
     val down = Math.floorMod(after.down - before.down, TURN)
     val up = Math.floorMod(after.up - before.up, TURN)
+    val packetsDown = after.packetsDown - before.packetsDown
+    val packetsUp = after.packetsUp - before.packetsUp
     // So few packets could not have carried another whole turn of the counter.
-    val exact = down + TURN > (after.packetsDown - before.packetsDown) * LARGEST && up + TURN > (after.packetsUp - before.packetsUp) * LARGEST
-    return Flow(down, up, seconds, exact)
+    val exact = down + TURN > packetsDown * LARGEST && up + TURN > packetsUp * LARGEST
+    return Flow(down, up, seconds, exact, packetsDown + packetsUp)
 }
 
 private fun ownSpeed(old: Count, new: Count): Double? {
@@ -123,17 +134,19 @@ fun judge(old: Count, new: Count, devices: Collection<Device>, own: Set<String>)
         val keys = there.map { it.key }
         var mine = keys.filter { it in own }
         var known = if (mine.isEmpty()) 0.0 else ownSpeed(old, new) ?: -1.0
-        if (known < 0 || known > total.speed + known * SLACK + BUSY) { // unknown, or more than came through at all
+        fun packets() = minOf(total.packets.toDouble() / total.seconds, known / SMALL) // no more than its own can be
+        fun slack() = known * SLACK + packets() * HEADER_SLACK
+        if (known < 0 || known > total.speed + slack() + busyFrom(1)) { // unknown, or more than came through at all
             mine = emptyList()
             known = 0.0
         }
-        val slack = known * SLACK
-        for (key in mine) found[key] = Traffic(known >= BUSY, known)
+        for (key in mine) found[key] = Traffic(known >= busyFrom(1), known)
         val left = keys - mine.toSet()
-        val rest = maxOf(total.speed - known, 0.0)
-        if (rest >= BUSY + slack) {
+        val rest = maxOf(total.speed - known - packets() * HEADER, 0.0)
+        val limit = busyFrom(left.size)
+        if (rest >= limit + slack()) {
             for (key in left) found[key] = Traffic(if (left.size == 1) true else null, rest, left.size)
-        } else if (rest < BUSY && slack < BUSY) {
+        } else if (rest < limit && slack() < limit) {
             for (key in left) found[key] = Traffic(false, rest)
         }
     }

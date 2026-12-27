@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.io.File
+import java.time.LocalTime
 import kotlin.concurrent.thread
 import weip.AppError
 import weip.Cancelled
@@ -50,6 +52,11 @@ class Line(
 object Work {
     private val main = Handler(Looper.getMainLooper())
     private var pace = Pace()
+
+    /** Problems of a moment. A wrong password is not one: the router locks after a few. */
+    private val PASSING = setOf(
+        Text.NO_WIFI, Text.ROUTER_UNREACHABLE, Text.LOGIN_DUPLICATE, Text.LOGIN_CROWDED, Text.SESSION_EXPIRED, Text.REPLY_UNREADABLE,
+    )
     private var looking = false
 
     /** What a job works with. */
@@ -75,10 +82,24 @@ object Work {
     /** Seconds until the devices are counted again. Replaced by the tests. */
     var nextCount = NEXT_COUNT
 
+    /** Something is asked that nobody pressed a button for. */
     var measuring = false
         private set
 
+    /** When the list was last read, and whether the router did not answer since then. */
+    var looked: LocalTime? = null
+        private set
+    var unanswered = false
+        private set
+
+    /** After a problem that would only come again the list is not read by itself any more, until
+     * the user asks for it. */
+    var halted = false
+        private set
+
     private var counting: Thread? = null
+    private var aside = Pace() // of what is asked meanwhile
+    private var rested = 0L // when the router was last left alone
     private var counted: Clock? = null // the router's time in the list that was counted twice
 
     /** Does the list wait for a second count? */
@@ -150,35 +171,90 @@ object Work {
     fun devices(context: Context, done: Text? = null, name: String = "", action: Control.() -> Home) =
         start(context, canStop = false, atHome = true) {
             val found = control.action()
-            main.post { home = found }
-            if (done != null) {
-                Result(Message(done, name), Tone.GOOD)
-            } else {
-                Result(Message(Text.DEVICES_COUNT, found.rows.count { it.device.active }, found.rows.size), Tone.PLAIN)
+            main.post {
+                home = found
+                looked = LocalTime.now()
+                unanswered = false
+                halted = false
             }
+            if (done != null) Result(Message(done, name), Tone.GOOD) else count(found)
         }
+
+    private fun count(home: Home) = Result(Message(Text.DEVICES_COUNT, home.rows.count { it.device.active }, home.rows.size), Tone.PLAIN)
 
     /** Counts again what goes through the network. Nothing on the screen waits for this, and after
      * a problem the list only does not say who uses the network. */
     fun count(context: Context) {
-        val seen = home ?: return
         if (!uncounted || measuring) return
-        counted = seen.clock
+        counted = home?.clock
+        lookAside(context, { measure(it) }) { found, _ ->
+            if (found != null) home = home?.copy(usage = found.usage, presence = found.presence) // names may have changed since
+        }
+    }
+
+    /** Reads the list again without a button being pressed. */
+    fun follow(context: Context) {
+        val app = context.applicationContext
+        lookAside(context, { follow(it) }) { found, problem ->
+            when {
+                found != null -> {
+                    home = try {
+                        found.with(Shelf(app).load()) // a name may have changed since
+                    } catch (e: AppError) {
+                        found
+                    }
+                    if (found.usage?.now != null) counted = found.clock
+                    if (homeResult?.message?.text == Text.DEVICES_COUNT) homeResult = count(found)
+                    looked = LocalTime.now()
+                    unanswered = false
+                }
+                problem?.text == Text.CANCELLED -> {}
+                problem?.text in PASSING -> unanswered = true
+                else -> {
+                    halted = true
+                    homeResult = Result(problem!!, Tone.BAD)
+                }
+            }
+        }
+    }
+
+    /** `read` in a thread of its own, while every button stays usable. A job that begins meanwhile
+     * comes first. */
+    private fun lookAside(context: Context, read: Control.(Home) -> Home, done: (Home?, Message?) -> Unit) {
+        val seen = home ?: return
+        if (busy || measuring) return
         measuring = true
         val app = context.applicationContext
+        val now = Pace()
+        aside = now
         counting = thread {
-            val found = try {
-                connect(app).use { control(app, it, Pace(), Limits()) {}.measure(seen) }
+            var found: Home? = null
+            var problem: Message? = null
+            try {
+                found = connect(app).use { control(app, it, now, Limits()) {}.read(seen) }
+            } catch (e: AppError) {
+                problem = e.problem
             } catch (e: Exception) {
-                null
+                problem = Message(Text.UNEXPECTED, e.javaClass.simpleName)
             }
             main.post {
                 measuring = false
-                // Names may have changed since, and a newer list has its own numbers.
-                if (found != null) home = home?.let { if (it.clock === seen.clock) it.copy(usage = found.usage, presence = found.presence) else it }
+                rested = SystemClock.elapsedRealtime()
+                if (home?.clock === seen.clock) done(found, problem) // a newer list has its own numbers
                 onChange?.invoke()
             }
         }
+    }
+
+    /** Milliseconds until the router was left alone for so many seconds. */
+    fun restLeft(seconds: Int) = maxOf(rested + seconds * 1000L - SystemClock.elapsedRealtime(), 0)
+
+    /** Nobody sees the list any more. */
+    fun leaveAlone() = aside.cancel()
+
+    /** The user wants the list to be read by itself again. */
+    fun goOn() {
+        halted = false
     }
 
     private fun control(app: Context, line: Line, pace: Pace, limits: Limits, say: (Message) -> Unit) =
@@ -270,6 +346,9 @@ object Work {
     fun clear() {
         home = null
         homeResult = null
+        looked = null
+        unanswered = false
+        halted = false
         answer = null
         result = null
         lines.clear()
@@ -300,6 +379,7 @@ object Work {
         // The steps are for the main screen. The list of devices shows for itself what happened.
         val report: (Message) -> Unit = { if (!atHome) say(it) }
         onChange?.invoke()
+        aside.cancel()
         val before = counting
         thread {
             before?.join() // the router lets in one at a time
@@ -320,6 +400,7 @@ object Work {
             }
             main.post {
                 busy = false
+                rested = SystemClock.elapsedRealtime()
                 stoppable = false
                 waiting = null
                 if (atHome) {

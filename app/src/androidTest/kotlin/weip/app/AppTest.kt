@@ -992,15 +992,16 @@ class AppTest {
         press(R.id.refresh)
         waitForWork()
         picture("$language-d42-colours")
-        fun back(words: String) = onScreen {
+        fun back(vararg words: String) = onScreen {
             val pills = inside(findViewById(R.id.list)).filterIsInstance<Pills>().flatMap { all -> (0 until all.childCount).map { all.getChildAt(it) as TextView } }
-            (pills.first { it.text.toString() == words }.background as android.graphics.drawable.GradientDrawable).color!!.defaultColor
+            (pills.first { it.text.toString() in words }.background as android.graphics.drawable.GradientDrawable).color!!.defaultColor
         }
         fun back(words: Int) = back(getString(words))
         assertEquals(getColor(R.color.safe_back), back(R.string.device_protected))
         assertEquals(getColor(R.color.own_back), back(R.string.device_mine))
         assertEquals(getColor(R.color.cut_back), back(R.string.device_cut_open))
-        assertEquals(getColor(R.color.on_back), back(R.string.device_online))
+        // Quiet when more than 5 seconds went by between the two looks.
+        assertEquals(getColor(R.color.on_back), back(getString(R.string.device_online), getString(R.string.device_quiet)))
         assertEquals(listOf(R.color.wifi_back, R.color.cable_back).map(::getColor), listOf(back(R.string.via_wifi), back(getString(R.string.via_cable, isolated("LAN4")))))
     }
 

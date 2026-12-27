@@ -895,14 +895,90 @@ class AppTest {
         for (words in listOf(R.color.text, R.color.dim, R.color.title, R.color.good, R.color.warn, R.color.bad)) {
             for (back in listOf(R.color.back, R.color.card)) assertTrue(contrast(words, back) >= 4.5)
         }
-        for (back in listOf(R.color.person_head, R.color.person_inside)) {
+        val cards = listOf(R.color.person_head, R.color.person_inside, R.color.own_head, R.color.own_inside)
+        for (back in cards) {
             for (words in listOf(R.color.text, R.color.dim, R.color.hours_text, R.color.hint_text)) assertTrue(contrast(words, back) >= 4.5)
         }
         for (look in Look.entries.filter { it.bare }) {
-            for (back in listOf(R.color.person_head, R.color.person_inside)) assertTrue("$look", contrast(look.text, back) >= 4.5)
+            for (back in cards) assertTrue("$look", contrast(look.text, back) >= 4.5)
         }
+        // This phone: its title, its sign, and its label on its own card.
+        for (back in listOf(R.color.own_head, R.color.own_inside)) {
+            assertTrue(contrast(R.color.own_band, back) >= 4.5)
+            assertTrue(contrast(R.color.own_back, back) >= 3)
+        }
+        assertEquals("every card has its own colour", cards.size, cards.map(context::getColor).toSet().size)
         assertTrue(contrast(R.color.text, R.color.plain) >= 4.5)
         assertEquals("no two states look the same", Look.entries.size, Look.entries.map { context.getColor(it.text) to context.getColor(it.back) }.toSet().size)
+    }
+
+    private fun View.colour() = (background as android.graphics.drawable.ColorDrawable).color
+
+    /** The colour of the sign before a name, at a place where both signs are filled. */
+    private fun View.sign(): Int? {
+        val sign = findViewById<TextView>(R.id.name).compoundDrawablesRelative[0] ?: return null
+        val size = sign.bounds.width()
+        val drawn = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        sign.draw(android.graphics.Canvas(drawn))
+        return drawn.getPixel(size * 3 / 24, size / 2)
+    }
+
+    private fun DevicesActivity.show(id: Int) = onScreen {
+        val view = findViewById<View>(id)
+        (view.parent.parent as android.widget.ScrollView).scrollTo(0, view.top)
+    }
+
+    /** This phone above the list and in it, alone, with another device of the same person, and
+     * while the router does not list it. */
+    private fun ownPhone(language: String, name: String = "$language-d47-own") = atHome(language) {
+        fun line(name: String) = lines().first { name in it.said(R.id.name) }
+        fun shown(id: Int) = onScreen { findViewById<View>(id).isShown }
+        val (head, band) = getColor(R.color.own_head) to getColor(R.color.own_band)
+        assertEquals("my-phone · ${getString(R.string.via_wifi)}", read(R.id.own_name).replace(Regex("[\u2066-\u2069]"), ""))
+        assertTrue(FakeRouter.PHONE_IP in read(R.id.own_ip) && FakeRouter.PHONE in read(R.id.own_mac) && !shown(R.id.own_note))
+        for (id in listOf(R.id.own_copy_ip, R.id.own_copy_mac)) onScreen { check(findViewById<Button>(id)) }
+        press(R.id.own_copy_ip)
+        assertEquals(FakeRouter.PHONE_IP, copied())
+        press(R.id.own_copy_mac)
+        assertEquals(FakeRouter.PHONE, copied())
+        assertEquals(listOf(head, band), onScreen { line("my-phone").run { listOf(colour(), sign()) } })
+        picture("$name-top")
+        onScreen {
+            Shelf(context).save(Book(mapOf(FakeRouter.PHONE to "Zed", FakeRouter.KID_CABLE to "Zed", FakeRouter.PC to "Sam", FakeRouter.TV to "Sam")))
+        }
+        press(R.id.refresh)
+        waitForWork()
+        assertTrue("always the first", onScreen { "Zed" in lines().first().said(R.id.name) })
+        assertEquals(listOf(head, band), onScreen { line("Zed").run { listOf(colour(), sign()) } })
+        assertEquals(listOf(getColor(R.color.person_head), getColor(R.color.text)), onScreen { line("Sam").run { listOf(colour(), sign()) } })
+        assertEquals("this phone inside its card", listOf(band, null), onScreen { listOf(line("my-phone").sign(), line("Kid-Phone-Ethernet").sign()) })
+        val mine = getString(R.string.device_mine)
+        assertEquals(listOf(true, true, false, false), listOf("Zed", "my-phone", "Kid-Phone-Ethernet", "Sam").map { mine in state(it).split(" · ") })
+        assertTrue("Zed" in read(R.id.own_name))
+        checkPills()
+        show(R.id.own)
+        picture("$name-person")
+        router.hosts[0].active = false
+        press(R.id.refresh)
+        waitForWork()
+        assertEquals(getString(R.string.own_unlisted), read(R.id.own_note))
+        assertTrue(FakeRouter.PHONE_IP in read(R.id.own_ip) && shown(R.id.own_ip))
+        assertFalse("no address is made up", shown(R.id.own_mac) || shown(R.id.own_name) || onScreen { findViewById<View>(R.id.own_copy_mac).isEnabled })
+        show(R.id.own)
+        picture("$name-unlisted")
+    }
+
+    @Test fun ownPhoneInArabic() = ownPhone("ar")
+
+    @Test fun ownPhoneInEnglish() = ownPhone("en")
+
+    @Test fun ownPhoneWithTheBiggestText() {
+        Settings(context).textSize = Settings.TEXT_SIZES.last()
+        try {
+            ownPhone("ar", "ar-d48-biggest-own")
+        } finally {
+            Settings(context).textSize = 100
+        }
     }
 
     private fun colours(language: String) = atHome(language) {

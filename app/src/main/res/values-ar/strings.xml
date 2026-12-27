@@ -153,7 +153,10 @@
     <string name="person_partly_cut">مفصول %1$s من %2$s</string>
     <string name="person_note">ده كارت الشخص كله، وعدد أجهزته %1$s. اللي بتعمله هنا بيمشي عليهم كلهم، حتى اللي مش متصل دلوقتي. لجهاز واحد دوس على سطره.</string>
     <string name="via_wifi">واي فاي</string>
-    <string name="device_mine">الموبايل ده</string>
+    <string name="device_mine">جهازي</string>
+    <string name="own_title">جهازك الآن (أنت)</string>
+    <string name="own_unlisted">الراوتر مش عارض العنوان ده في قايمته، فالـ MAC مش معروف. جرّب «تحديث» بعد شوية.</string>
+    <string name="own_unknown">مش عارف عنوان الجهاز ده على شبكة البيت.</string>
     <string name="device_protected">محمي</string>
     <string name="device_new">جديد</string>
     <string name="device_rule">عليه قاعدة من صفحة الراوتر: %1$s</string>

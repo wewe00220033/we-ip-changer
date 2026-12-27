@@ -17,6 +17,10 @@
     <color name="person_head">#1f4196</color>
     <color name="person_inside">#152244</color>
     <color name="person_band">#6ea0ff</color>
+    <!-- This phone and its person. Nothing else has these colours. -->
+    <color name="own_head">#7a1680</color>
+    <color name="own_inside">#3d0f45</color>
+    <color name="own_band">#ffe45c</color>
 
     <!-- What a state looks like. Nothing but a protected device is green. -->
     <color name="cut_text">#ffffff</color>
@@ -24,8 +28,8 @@
     <color name="rest_text">#ffffff</color>
     <color name="rest_back">#7a4ee0</color>
     <color name="hours_text">#cbb8ff</color>
-    <color name="own_text">#04202e</color>
-    <color name="own_back">#5cc8fa</color>
+    <color name="own_text">#3a0a40</color>
+    <color name="own_back">#f5b8ff</color>
     <color name="safe_text">#04281a</color>
     <color name="safe_back">#3ddc97</color>
     <color name="notice_text">#2b1d00</color>

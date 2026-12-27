@@ -110,6 +110,17 @@ class ControlTest {
 
     // --- the list ------------------------------------------------------------------------
 
+    @Test fun `this phone is the first and known by the address it has now`() {
+        books.book = Book(names = mapOf(PHONE to "Zed", KID_CABLE to "Zed", TV to "Aunt"))
+        val home = control.look()
+        assertEquals(PHONE to FakeRouter.PHONE_IP, home.own!!.device.key to home.here)
+        assertEquals("also with another device of the same person", listOf(PHONE, KID_CABLE), home.people.first().map { it.device.key })
+        assertEquals(FakeRouter.PHONE_IP, control.measure(home).here)
+        router.hosts[0].active = false
+        control.look().run { assertEquals(null to FakeRouter.PHONE_IP, own to here) }
+        for (unknown in listOf(null, "")) control(unknown).look().run { assertEquals(null to null, own to here) }
+    }
+
     @Test fun `the list says who is who`() {
         val home = control.look()
         assertEquals(listOf(PHONE), home.rows.filter { it.mine }.map { it.device.key })

@@ -154,6 +154,9 @@
     <string name="person_note">This is the whole person with %1$s devices. What you do here is for all of them, also those that are away. For one device, tap its own line.</string>
     <string name="via_wifi">Wi-Fi</string>
     <string name="device_mine">this phone</string>
+    <string name="own_title">This phone (you)</string>
+    <string name="own_unlisted">The router does not list this address, so its MAC is unknown. Try Refresh in a moment.</string>
+    <string name="own_unknown">The address of this phone on the home network is not known.</string>
     <string name="device_protected">protected</string>
     <string name="device_new">new</string>
     <string name="device_rule">has a rule from the router’s page: %1$s</string>

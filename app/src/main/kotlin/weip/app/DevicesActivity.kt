@@ -52,6 +52,8 @@ class DevicesActivity : Screen() {
         onClick(R.id.refresh) { Work.devices(this) { look() } }
         onClick(R.id.add) { openAdd() }
         onClick(R.id.filter) { openFilters() }
+        onClick(R.id.own_copy_ip) { copy(Work.home?.here ?: return@onClick) }
+        onClick(R.id.own_copy_mac) { copy(Work.home?.own?.device?.key ?: return@onClick) }
         onClick(R.id.usage) { Work.home?.let(::openUsage) }
         onClick(R.id.know_them) { edit { it.greet() } }
         onClick(R.id.cut_others) { if (othersCut) restoreHome() else cutHome(all = false) }
@@ -101,6 +103,7 @@ class DevicesActivity : Screen() {
         toggle(R.id.cut_all, home?.allCut == true, R.string.cut_all, R.string.restore_everyone)
         findViewById<View>(R.id.wifi_mode).visibility = if (home?.hasList == true) View.VISIBLE else View.GONE
         toggle(R.id.wifi_mode, home?.wifiOff.orEmpty().isNotEmpty(), R.string.open_wifi, R.string.only_listed)
+        showOwn(home)
         val filter = Filter.of(settings.devicesShown)
         label(R.id.filter).text = getString(R.string.showing, getString(filter.label), count(home, filter))
         val list = findViewById<LinearLayout>(R.id.list)
@@ -117,6 +120,23 @@ class DevicesActivity : Screen() {
             if (answer is GuestWifi) openGuestWifi(answer)
             if (answer is HomeDns) openDns(answer)
         }
+    }
+
+    /** This phone, above the list. What the router does not say about it is not guessed. */
+    private fun showOwn(home: Home?) {
+        findViewById<View>(R.id.own).visibility = if (home == null) View.GONE else View.VISIBLE
+        val row = home?.own
+        label(R.id.own_title).sign(R.drawable.sign_me, getColor(R.color.own_band))
+        fun say(id: Int, words: String?) = label(id).run {
+            text = words
+            visibility = if (words == null) View.GONE else View.VISIBLE
+        }
+        say(R.id.own_name, row?.let { listOfNotNull(isolated(it.name), link(it)?.words).joinToString(" · ") })
+        say(R.id.own_note, if (row != null) null else getString(if (home?.here == null) R.string.own_unknown else R.string.own_unlisted))
+        say(R.id.own_ip, home?.here?.let { "IP: ${isolated(it)}" })
+        say(R.id.own_mac, row?.let { "MAC: ${isolated(it.device.key)}" })
+        enable(R.id.own_copy_ip, home?.here != null)
+        enable(R.id.own_copy_mac, row != null)
     }
 
     /** The home is cut, but not this phone. */
@@ -154,6 +174,12 @@ class DevicesActivity : Screen() {
     /** A person with everything they have, or a single device. */
     private fun card(home: Home, rows: List<Row>): View {
         val card = layoutInflater.inflate(R.layout.person, findViewById(R.id.list), false) as LinearLayout
+        val own = rows.any { it.mine }
+        if (own || rows.size > 1) {
+            card.setBackgroundResource(if (own) R.drawable.card_own else R.drawable.card_person)
+            card.clipToOutline = true // the corners stay round
+            card.setPaddingRelative((6 * resources.displayMetrics.density).toInt(), 0, 0, 0)
+        }
         if (rows.size > 1) {
             val cut = rows.count { it.cut != null }
             val state = when {
@@ -170,12 +196,10 @@ class DevicesActivity : Screen() {
                 .ifEmpty { listOf(if (rows.any { it.device.active }) online() else away()) }
             val online = listOfNotNull(busy().takeIf { rows.any { home.traffic(it)?.busy == true } }) + links
             val name = getString(R.string.person_line, isolated(rows.first().name), "${rows.size}")
-            card.setBackgroundResource(R.drawable.card_person)
-            card.clipToOutline = true // the corners stay round
-            card.setPaddingRelative((6 * resources.displayMetrics.density).toInt(), 0, 0, 0)
-            val head = line(card, name, "", hints(home.glance(rows)), listOfNotNull(state) + online + listOfNotNull(hours), colour(rows)) { open(home, rows) }
-            head.setBackgroundColor(getColor(R.color.person_head))
-            head.findViewById<TextView>(R.id.name).run { sign(R.drawable.sign_person, currentTextColor) }
+            val mine = if (own) Pill(getString(R.string.device_mine), Look.OWN) else null
+            val head = line(card, name, "", hints(home.glance(rows)), listOfNotNull(mine, state) + online + listOfNotNull(hours), colour(rows)) { open(home, rows) }
+            head.setBackgroundColor(getColor(if (own) R.color.own_head else R.color.person_head))
+            head.findViewById<TextView>(R.id.name).run { if (own) signMe() else sign(R.drawable.sign_person, currentTextColor) }
             card.addView(head)
         }
         for (row in rows) {
@@ -183,10 +207,15 @@ class DevicesActivity : Screen() {
             val name = if (inside) "•  " + isolated(row.device.name.ifEmpty { row.device.key }) else isolated(row.name)
             val details = listOf(isolated(row.device.ip), isolated(row.device.key).takeIf { row.name != row.device.key })
                 .filterNot { it.isNullOrEmpty() || it == isolated("") }.joinToString("  ")
-            card.addView(line(card, name, details, hints(home.glance(row)), states(home, row), colour(listOf(row))) { open(home, listOf(row)) })
+            val one = line(card, name, details, hints(home.glance(row)), states(home, row), colour(listOf(row))) { open(home, listOf(row)) }
+            if (row.mine) one.findViewById<TextView>(R.id.name).signMe()
+            if (row.mine && !inside) one.setBackgroundColor(getColor(R.color.own_head))
+            card.addView(one)
         }
         return card
     }
+
+    private fun TextView.signMe() = sign(R.drawable.sign_me, getColor(R.color.own_band))
 
     private fun line(card: ViewGroup, name: String, details: String, last: List<Pill>, state: List<Pill>, colour: Int, action: () -> Unit): View =
         layoutInflater.inflate(R.layout.device, card, false).apply {

@@ -48,7 +48,11 @@ data class Home(
     val wifiBlocks: Boolean = false, // the router keeps certain devices out instead
     val usage: Usage? = null, // who uses the network now, where that is known
     val presence: Presence? = null, // who was here when
+    val here: String? = null, // the address that this phone has now, whether it is listed or not
 ) {
+    /** This phone, or null while the router does not list its address. */
+    val own get() = rows.firstOrNull { it.mine }
+
     /** The rule for the home, while there is one. */
     val cut = rows.firstNotNullOfOrNull { row -> row.cut?.takeIf { it.use == Use.HOME } }
 
@@ -249,7 +253,7 @@ class Control(
             )
         }
         val book = books.load()
-        val home = Home(Home.named(Home.listed(rows, book), book), clock, Duration.between(clock.now, pace.clock()))
+        val home = Home(Home.named(Home.listed(rows, book), book), clock, Duration.between(clock.now, pace.clock()), here = own?.takeIf { it.isNotEmpty() })
         val counted = withWifi(session, home).copy(usage = count(session, devices.values, mine))
         return counted.copy(presence = watch(session, counted, read = true))
     }

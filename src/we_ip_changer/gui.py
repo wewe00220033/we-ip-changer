@@ -3,6 +3,7 @@ thread that reports back through a queue, because Tk may be touched by one threa
 
 import contextlib
 import gc
+import itertools
 import queue
 import sys
 import threading
@@ -71,9 +72,18 @@ class Paragraph(tk.Label):
         super().__init__(parent, bg=parent["bg"], fg=COLORS[color], font=font, justify=justify)
         self.width, self.measure = width, tkfont.Font(parent, font).measure
 
+    def _pieces(self, word):
+        """A word that is wider than a whole line, like a long name without spaces, is divided too."""
+        while len(word) > 1 and self.measure(word) > self.width:
+            size = next((n for n in range(len(word) - 1, 1, -1) if self.measure(word[:n]) <= self.width), 1)
+            yield word[:size]
+            word = word[size:]
+        yield word
+
     def say(self, value):
         lines = [""]
-        for word in filter(None, str(value).replace("\n", " ").split(" ")):  # a number and its unit stay together
+        words = filter(None, str(value).replace("\n", " ").split(" "))  # a number and its unit stay together
+        for word in itertools.chain.from_iterable(map(self._pieces, words)):
             longer = f"{lines[-1]} {word}".strip()
             too_long = self.measure(longer) > self.width or is_rtl() and len(longer) > LINE_CHARACTERS
             if lines[-1] and too_long:

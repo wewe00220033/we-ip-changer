@@ -142,6 +142,8 @@ class DevicesDialog:
         title.pack(side=w.start, padx=w._after(10))
         self.own_name = w._paragraph(self.who, 480, "text")
         self.own_name.pack(side=w.start, padx=w._after(10))
+        self.who.update_idletasks()  # a long name gets the rest of the line and no more
+        self.own_name.width = min(self.own_name.width, w.space[0] - 3 * w.px(20) - self.who.winfo_reqwidth())
         self.own_values = {}
         for name in ("ip", "mac"):
             value = self.own_values[name] = w._label(self.where, "—", 13, "text", bold=True)

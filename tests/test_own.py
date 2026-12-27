@@ -155,6 +155,8 @@ def test_nothing_in_the_strip_is_cut_off(window, linked, fake, monkeypatch, lang
     dialog.buttons["own_ip"].invoke()
     window.root.update()
     assert dialog.where.winfo_width() == wide, "nothing moves"
+    dialog.strip.update_idletasks()
+    assert dialog.strip.winfo_reqwidth() + 2 * window.px(20) <= window.space[0], "no wider than the screen"
     for part in walk(dialog.strip):
         if isinstance(part, (gui.tk.Label, gui.tk.Button)):
             assert part.winfo_ismapped() and part.winfo_reqwidth() <= part.winfo_width() + 1, part["text"]
@@ -163,6 +165,17 @@ def test_nothing_in_the_strip_is_cut_off(window, linked, fake, monkeypatch, lang
         wide = dialog.measure_title(dialog.table.set(CARD + PC, "state"))
         assert wide <= dialog.table.column("state", "width") or dialog.wanted["name"] <= dialog.widths["name"]
     dialog.box.destroy()
+
+
+def test_a_name_wider_than_a_line_is_divided(window):
+    label = window._paragraph(window.root, 100)
+    label.say("a " + "M" * 40 + " b")
+    lines = [plain(line) for line in label["text"].split("\n")]
+    assert "".join(lines).replace(" ", "") == "a" + "M" * 40 + "b"
+    assert len(lines) > 2 and max(map(label.measure, lines)) <= label.width
+    label.width = 1  # there is always an end
+    label.say("MMM")
+    assert plain(label["text"]).split() == ["M"] * 3
 
 
 def hours_around(now):
@@ -194,5 +207,6 @@ def test_the_whole_state_of_a_person_is_shown(grouped, window, fake, pace, monke
         monkeypatch.setattr(window, "space", (window.px(width), window.px(900)))
         dialog = gui_devices.DevicesDialog(window, gui.directed, gui.COLORS, grouped.home)
         state = dialog.table.set(CARD + PC, "state")
-        assert dialog.measure_title(state) + window.px(8) <= dialog.table.column("state", "width"), width
+        # What is asked for, because a real screen that is narrower than this gives less.
+        assert dialog.measure_title(state) + window.px(8) <= dialog.wanted["state"], width
         dialog.box.destroy()

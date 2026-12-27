@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from we_ip_changer import autostart, cli, config, gui, gui_devices, history, homenet, i18n
+from we_ip_changer import autostart, cli, config, gui, gui_devices, gui_plans, history, homenet, i18n, plans
 from we_ip_changer.reconnect import METHODS
 from we_ip_changer.routers.huawei_hg630 import LOGIN_ERRORS
 
@@ -30,7 +30,13 @@ def computed_keys():
     yield from ("group_" + group for group in config.GROUPS)
     yield from ("choice_" + method for method in METHODS)
     yield from ("choice_" + name for name in gui_devices.FILTERS)
-    yield from ("choice_" + name for name in config.FIELDS["live_seconds"].metadata["options"]())
+    yield from ("choice_" + name for what in ("live_seconds", "theme") for name in config.FIELDS[what].metadata["options"]())
+    yield from (f"later_{minutes}" for minutes in gui_devices.LATER)
+    yield from (f"short_{minutes}" for minutes in {*gui_plans.LENGTHS, *gui_plans.GAPS})
+    yield from (f"repeat_{part}" for part in ("per", "times", "length", "gap", "order", "until"))
+    yield from (f"repeat_per_{per}" for per in plans.ROUNDS)
+    yield from (f"repeat_{part}" for part in ("order_random", "order_regular", "until_stopped", "until_round"))
+    yield from (f"plan_repeat_{per}{end}" for per in plans.ROUNDS for end in ("", "_once"))
     yield from (key for key in KEYS if re.fullmatch(r"span_(minute|hour|day|month)_(\d+|few|many)", key))
     yield from (f"ui_watcher_{now}_{later}" for now in ("running", "stopped") for later in ("auto", "manual"))
     yield from ("hint_" + name for name in config.FIELDS if i18n.has("hint_" + name))
@@ -48,7 +54,7 @@ def computed_keys():
     yield from ("glance_" + kind for kind in ("busy", "idle", "on", "over", "here", "left", "last"))
     yield from ("unit_" + unit for unit in gui_devices.UNITS)
     yield from ("name_" + place for place in ("refused", "rule", "unseen", "soon", "shared"))
-    yield from (f"length_{unit}_{number}" for unit, number in gui_devices.PRESETS)
+    yield from (f"length_{unit}_{number}" for unit, number in gui_devices.PRESETS + gui_devices.LONG)
     yield from (f"ask_cut{what}_{end}" for what in ("", "_others", "_these", "_line") for end in ("open", "until"))
 
 

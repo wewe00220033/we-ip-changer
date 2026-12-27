@@ -40,6 +40,21 @@ def hours_text(daily):
     return text("daily_some", days=listed(days), **times)
 
 
+def week_switches(dialog, box, on):
+    """A switch for each day on which something begins. Returns their variables, from Monday."""
+    w = dialog.window
+    w._label(box, dialog.directed(text("daily_days")), 12, "text").pack(anchor=w.anchor, pady=(w.px(12), 0))
+    week, days = tk.Frame(box, bg=box["bg"]), [tk.BooleanVar(box, day) for day in on]
+    week.pack(fill="x", pady=(w.px(4), 0))
+    switches = [w._check(week, f"day_{day}", days[day]) for day in week_order()]
+    widest = max(switch.winfo_reqwidth() for switch in switches) + w.px(10)
+    columns = 7 if 7 * widest <= w.em(WIDTH) else 4
+    for index, switch in enumerate(switches):
+        w._cell(switch, index // columns, index % columns, columns)
+        switch.grid_configure(sticky=w.anchor)
+    return days
+
+
 def ask_hours(dialog, name, now, made_up):
     """A `Daily`, None to have none any more, or GIVEN_UP. `now` is what there is already."""
     w, say = dialog.window, dialog.directed
@@ -78,14 +93,7 @@ def ask_hours(dialog, name, now, made_up):
 
         label = text("daily_times", start=clock_text(start * 60), end=clock_text(end * 60))
         w._cell(dialog._button(quick, label, "plain", fill), 0, index, len(USUAL))
-    w._label(box, say(text("daily_days")), 12, "text").pack(anchor=w.anchor, pady=(w.px(12), 0))
-    week, days = part(4), [tk.BooleanVar(box, on) for on in shown.days]
-    switches = [w._check(week, f"day_{day}", days[day]) for day in week_order()]
-    widest = max(switch.winfo_reqwidth() for switch in switches) + w.px(10)
-    columns = 7 if 7 * widest <= w.em(WIDTH) else 4
-    for index, switch in enumerate(switches):
-        w._cell(switch, index // columns, index % columns, columns)
-        switch.grid_configure(sticky=w.anchor)
+    days = week_switches(dialog, box, shown.days)
     result = paragraph("", "text")
     warning = paragraph("", "warn") if made_up else None
 

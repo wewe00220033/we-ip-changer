@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from we_ip_changer import config, homenet, household, labels, network, privacy, timeline, usage
 from we_ip_changer.daily import Daily
 from we_ip_changer.devices import (
-    DAILY, DEVICE, GUEST, HOME, MAX_CUT, Clock, Device, Rule, cut_rule, daily_rule, end_of, mac_key, one_device,
+    DAILY, DEVICE, GUEST, HOME, LONGEST, MAX_CUT, Clock, Device, Rule, cut_rule, daily_rule, end_of, mac_key, one_device,
     unmarked,
 )  # fmt: skip
 from we_ip_changer.errors import AppError, NoReply
@@ -285,7 +285,7 @@ def _outlasts(rule, end):
 
 
 class Control:
-    MAX_CUT = MAX_CUT
+    MAX_CUT, LONGEST = MAX_CUT, LONGEST
 
     def __init__(self, service):
         self.service, self.emit, self.pace = service, service.emit, service.pace
@@ -327,7 +327,7 @@ class Control:
         offset = self._offset(clock)
         wifi = self._wifi(session) if not before else {
             name: getattr(before, name) for name in ("wifi", "wifi_off", "wifi_until", "wifi_blocks")}  # fmt: skip
-        ends = [rule.until + offset for rule in rules if rule.kind and rule.until]
+        ends = [rule.due(clock) + offset for rule in rules if rule.kind and rule.until]
         ends += [wifi["wifi_until"]] if wifi.get("wifi_until") else []
         household.note_due(min(ends).timestamp() if ends else None)
         # A device that the router has forgotten can still be in a rule, and must stay visible.
@@ -488,9 +488,14 @@ class Control:
             if after and rule.macs and self._save(session, after, instead=rule.id).id == rule.id:
                 continue
             self._send(session, lambda r, rule=rule: r.remove_rule(rule.id))
-        if not ended:
+        closer = [rule for rule in map(lambda rule: rule.closer(clock), rules) if rule]
+        for rule in closer:
+            self._save(session, rule, instead=rule.id)
+        if not ended and not closer:
             return rules
         rules = session.do(lambda r: r.rules())
+        if not ended:
+            return rules
         self.emit("cuts_tidied")
         return rules
 
@@ -509,8 +514,47 @@ class Control:
         with self._session() as session:
             home = self._look(session)
             rows = self._rows(home, keys, sure)
-            self._cut(session, DEVICE, rows, self._end(home, length), home)
+            self._cut(session, DEVICE, rows, self._end(home, length, LONGEST), home)
             return self._look(session)
+
+    def cut_until(self, keys, until, person=False, sure=False):
+        """For a plan (`plans.py`): offline until this moment, in seconds since 1970, which the
+        router follows by itself from now on. Who is cut for longer already stays so, and a guest
+        or a device with a rule from the router's own page is left alone. Returns the names."""
+        with self._session() as session:
+            home = self._look(session)
+            if not home.clock.right:
+                raise AppError("router_clock_wrong")
+            end = _whole_minute(datetime.fromtimestamp(until) - home.offset)
+            if end - home.clock.now < timedelta(seconds=30):
+                return ""  # as good as over
+            rows = [row for row in self._planned(home, keys, person)
+                    if not (row.other_rule or row.guest or row.cut and (row.cut.until == end or _outlasts(row.cut, end)))]
+            if any(row.guarded for row in rows) and not sure:
+                raise AppError("device_guarded", name=next(row.name for row in rows if row.guarded))
+            if rows:
+                self._cut(session, DEVICE, rows, end_of(home.clock.now, end - home.clock.now), home)
+                self._look(session)
+            return listed(dict.fromkeys(row.name for row in rows))
+
+    def end_planned(self, keys, until, person=False):
+        """Bring back whom a plan has cut until this moment. Every other cut stays."""
+        with self._session() as session:
+            home = self._look(session)
+            end = _whole_minute(datetime.fromtimestamp(until))
+            mine = [row.device.key for row in self._planned(home, keys, person)
+                    if row.cut and row.cut.kind == DEVICE and row.cut.until and abs(home.end(row.cut) - end) <= timedelta(minutes=2)]
+            if not mine:
+                return home
+            self._free(session, frozenset(mine), {DEVICE})
+            return self._look(session)
+
+    @staticmethod
+    def _planned(home, keys, person):
+        """The rows for these addresses, also of a device that the router has forgotten."""
+        if person:
+            keys = [mate for key in keys for mate in (home.row(key).mates if home.row(key) else (key,))]
+        return [home.row(key) or replace(_blank(key), name=key) for key in dict.fromkeys(keys)]
 
     def welcome(self, keys, length):
         """Guests: online for `length` and offline after it. The router ends it by itself."""
@@ -598,14 +642,14 @@ class Control:
             self._cut(session, HOME, rows, end, home)
             return self._look(session, [r.name for r in wanted if r.other_rule])
 
-    def _check_length(self, length):
-        if not timedelta(minutes=1) <= length <= MAX_CUT:
-            raise AppError("cut_length", days=MAX_CUT.days)
+    def _check_length(self, length, most=MAX_CUT):
+        if not timedelta(minutes=1) <= length <= most:
+            raise AppError("cut_length" if most == MAX_CUT else "cut_length_long", days=most.days)
 
-    def _end(self, home, length):
+    def _end(self, home, length, most=MAX_CUT):
         if length is None:
             return None
-        self._check_length(length)
+        self._check_length(length, most)
         if not home.clock.right:
             raise AppError("router_clock_wrong")
         return end_of(home.clock.now, length)

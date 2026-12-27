@@ -16,7 +16,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from we_ip_changer import (
     __version__, autostart, config, credentials, doctor, editing, history, household, network, paths, phone,
-    privacy, problem, qr, routers, shortcuts, updates, vault, watcher,
+    privacy, problem, qr, routers, shortcuts, themes, updates, vault, watcher,
 )  # fmt: skip
 from we_ip_changer.control import Control
 from we_ip_changer.errors import AppError, Cancelled
@@ -26,12 +26,7 @@ from we_ip_changer.i18n import text as plain_text
 from we_ip_changer.pace import Pace
 from we_ip_changer.service import Service
 
-COLORS = {
-    "back": "#0b1020", "card": "#141c30", "line": "#24304d", "text": "#e8edf7",
-    "dim": "#93a0ba", "title": "#2dd4ee", "good": "#34d399", "warn": "#fbbf24",
-    "bad": "#f87171", "main": "#047857", "stop": "#b91c1c", "plain": "#2b3a55",
-    "off": "#161f33", "off_text": "#7886a3",
-}  # fmt: skip
+COLORS = themes.colors("navy")  # those of the present theme, see `Window._colour`
 FONT = "Segoe UI"
 SMALL, BODY, VALUE, TITLE, BIG = 12, 13, 14, 20, 24  # points, at 100% text size
 TEXT_STEP = 10  # per cent
@@ -108,19 +103,12 @@ class Window:
         self.newer = None  # a version that can be installed
         self.settings = self._load_settings()
         set_language(self.settings.window_language)
-        root.configure(bg=COLORS["back"])
         self.scale = root.winfo_fpixels("1i") / 96  # 1.0 at 100% display scaling
         # Room for the edges and the taskbar.
         self.space = root.winfo_screenwidth() - self.px(40), root.winfo_screenheight() - self.px(100)
         root.protocol("WM_DELETE_WINDOW", self.close)
         _dress(root)
-        bar = ttk.Style(root)
-        bar.theme_use("clam")  # Windows' own scroll bar is always white
-        bar.configure("TScrollbar", background=COLORS["plain"], troughcolor=COLORS["back"],
-                      arrowcolor=COLORS["dim"], bordercolor=COLORS["back"],
-                      lightcolor=COLORS["plain"], darkcolor=COLORS["plain"])  # fmt: skip
-        off = [("disabled", COLORS["back"])]  # everything fits: nothing to scroll
-        bar.map("TScrollbar", background=off, arrowcolor=off, lightcolor=off, darkcolor=off)
+        ttk.Style(root).theme_use("clam")  # Windows' own scroll bar is always white
         editing.install(root, text, self._menu_look)
         self.wanted_size = self.zooming = None
         editing.on_zoom(root, self.zoom)
@@ -162,10 +150,21 @@ class Window:
         y = min(self.root.winfo_y(), self.space[1] - height)
         self.root.geometry(f"{width}x{height}+{max(x, 0)}+{max(y, 0)}")
 
+    def _colour(self):
+        COLORS.update(themes.colors(self.settings.theme))
+        self.root.configure(bg=COLORS["back"])
+        bar = ttk.Style(self.root)
+        bar.configure("TScrollbar", background=COLORS["plain"], troughcolor=COLORS["back"],
+                      arrowcolor=COLORS["dim"], bordercolor=COLORS["back"],
+                      lightcolor=COLORS["plain"], darkcolor=COLORS["plain"])  # fmt: skip
+        off = [("disabled", COLORS["back"])]  # everything fits: nothing to scroll
+        bar.map("TScrollbar", background=off, arrowcolor=off, lightcolor=off, darkcolor=off)
+
     def _draw(self):
-        """Create every widget in the current language. Called again when it changes."""
+        """Create every widget in the current language and colours. Called again when one changes."""
         for child in self.root.winfo_children():
             child.destroy()
+        self._colour()
         self.start, self.end = ("right", "left") if is_rtl() else ("left", "right")
         self.anchor = "e" if is_rtl() else "w"
         self.root.title(text("app_title"))
@@ -764,7 +763,7 @@ class Window:
         self.run(lambda service: shortcuts.create(), done)
 
     def _rebuild(self):
-        """Draw everything again after the language or the text size changed."""
+        """Draw everything again after the language, the text size or the theme changed."""
         set_language(self.language)
         shown = [card["text"] for card in (self.ip, self.new_ip, self.old_ip)]
         size = self.root.winfo_width(), self.root.winfo_height()
@@ -1265,7 +1264,7 @@ class Window:
         problem.grid(row=2, column=0, sticky=self.anchor, padx=self.px(6))
 
         def save():
-            drawn = self.language, self.text_size
+            drawn = self.language, self.text_size, self.settings.theme
             try:
                 self.settings = config.update({name: read() for name, read in readers.items()})
             except AppError as e:
@@ -1275,7 +1274,7 @@ class Window:
                     e = AppError(e.code, **e.params | {"name": plain_text("setting_" + name)})
                 return problem.say(e)
             box.destroy()
-            if drawn != (self.language, self.settings.text_size):
+            if drawn != (self.language, self.settings.text_size, self.settings.theme):
                 self._rebuild()
             self._show_idle()  # the line about the watcher may have changed
             self.write(plain_text("ui_saved"), "good")

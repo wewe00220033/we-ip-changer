@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from we_ip_changer import paths
 from we_ip_changer.errors import AppError
 from we_ip_changer.i18n import languages
+from we_ip_changer.themes import THEMES
 from we_ip_changer.reconnect import METHODS
 
 
@@ -53,6 +54,7 @@ class Settings:
     live_seconds: str = _setting("15", "devices", options=lambda: ("10", "15", "30"))
     devices_shown: str = _setting("online", "devices", options=lambda: ("online", "all", "cut", "new"))
     full_window: bool = _setting(True, "interface")
+    theme: str = _setting("navy", "interface", options=lambda: tuple(THEMES))
     text_size: int = _setting(100, "interface", low=50, high=200)
     window_language: str = _setting("ar", "interface", options=languages)
     terminal_language: str = _setting("en", "interface", options=languages)

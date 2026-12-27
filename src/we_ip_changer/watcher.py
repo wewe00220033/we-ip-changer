@@ -4,7 +4,7 @@ ends the cuts that have reached their time."""
 import logging
 import time
 
-from we_ip_changer import config, history, household, locks, paths, phone
+from we_ip_changer import config, credentials, history, household, locks, paths, phone, plans
 from we_ip_changer.control import Control
 from we_ip_changer.errors import AppError, Cancelled
 
@@ -52,6 +52,7 @@ class Watcher:
         self.last_rotate = self.pace.now()
         self.start_change_done = False
         self.phone = phone.Host(emit=emit)
+        self.plans = plans.Runner(Control(service), self.pace.clock, emit)
         service.countdown = self._stop_waiting
         self._phone_stamp = object()  # differs from every real one, so the first look counts
 
@@ -76,6 +77,7 @@ class Watcher:
             if _stop_file().exists():
                 return False
             self._follow_phone_setting()
+            self._guarded(self._follow_plans)
             self.pace.sleep(STOP_CHECK_SECONDS)
         return True
 
@@ -94,15 +96,27 @@ class Watcher:
             except AppError as e:
                 self.emit("watch_problem", problem=e)
 
+    def _follow_plans(self):
+        """These begin on the minute, and not once in a round."""
+        if credentials.exist():
+            self.plans.tick()
+
     def step(self):
-        """One round. Nothing that goes wrong in it may end the watcher."""
+        """One round."""
+        self._guarded(self._whole_step)
+
+    def _whole_step(self):
         try:
-            try:
-                self.settings = config.load()  # edits take effect without a restart
-            except AppError as e:
-                self.emit("watch_problem", problem=e)  # keep the last good settings
-            self._end_cuts()
-            self._round()
+            self.settings = config.load()  # edits take effect without a restart
+        except AppError as e:
+            self.emit("watch_problem", problem=e)  # keep the last good settings
+        self._end_cuts()
+        self._round()
+
+    def _guarded(self, part):
+        """Nothing that goes wrong in it may end the watcher."""
+        try:
+            part()
         except Cancelled:
             raise
         except AppError as e:

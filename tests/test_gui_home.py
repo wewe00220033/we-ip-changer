@@ -33,6 +33,10 @@ def test_the_contrast_formula():
 
 
 def test_every_line_is_easy_to_read(devices):  # noqa: F811
+    lines_are_easy_to_read(devices)
+
+
+def lines_are_easy_to_read(devices):
     seen = set()
     for name in gui_devices.LOOKS:
         for place in ("", "_inside", "_card"):
@@ -277,5 +281,5 @@ def test_my_own_things_and_protected_ones_look_different(devices, window):  # no
     window.settle()
     assert look(devices, gui_devices.CARD + PC) == "own_card" and look(devices, PHONE) == "own_inside"
     assert look(devices, TV) == "safe"
-    green = [name for name, (fore, _) in gui_devices.LOOKS.items() if int(fore[3:5], 16) > int(fore[1:3], 16) + 60]
+    green = [name for name, (fore, _) in gui_devices.LOOKS.items() if fore and int(fore[3:5], 16) > int(fore[1:3], 16) + 60]
     assert [n for n in green if int(gui_devices.LOOKS[n][0][5:], 16) < 200] == ["safe"]  # nothing else is green

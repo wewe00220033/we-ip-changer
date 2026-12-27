@@ -13,6 +13,9 @@ from we_ip_changer import daily as hours
 from we_ip_changer.daily import LAST_MINUTE, NEVER
 
 MAX_CUT = timedelta(days=6)  # a rule only knows days of the week
+# Such a cut is without an end on the router, with the day in its name. When only six days are
+# left, whichever of the two programs looks next gives it its real hours, see `Rule.closer`.
+LONGEST = timedelta(days=30)
 ALL_DAY = 0, LAST_MINUTE
 RANDOM_BIT = 0x02  # set in addresses that a device made up instead of the factory
 
@@ -128,6 +131,25 @@ class Rule:
         found = _NAME.fullmatch(self.name)
         return datetime.strptime(found["end"], _STAMP) if found and found["end"] not in (None, "open") else None
 
+    @property
+    def far(self):
+        """When there are six days left of a cut that is longer than the router can count, on the
+        router's clock. None when it knows the hours already."""
+        if self.kind not in (DEVICE, HOME) or not self.until or any(day != NEVER for day in self.week):
+            return None
+        return datetime.combine(self.until.date() - MAX_CUT, time())
+
+    def closer(self, clock):
+        """This rule with the hours of its end, once the router can follow them, or None."""
+        if not self.far or not clock.right or clock.now < self.far or self.ended(clock):
+            return None
+        real = replace(cut_rule(self.kind, self.macs, clock.now, self.until, self.daily), id=self.id)
+        return None if real.same_as(self) else real
+
+    def due(self, clock):
+        """When something has to be done about it, on the router's clock."""
+        return self.far if self.far and self.far > clock.now else self.until
+
     def ended(self, clock):
         return bool(self.kind and self.until and clock.right and self.until <= clock.now)
 
@@ -186,19 +208,23 @@ class WifiList:
 
 
 def end_of(now, length):
-    """The end of a cut in whole minutes, never earlier than asked and at most six days on."""
+    """The end of a cut in whole minutes, never earlier than asked, and at most six days on unless
+    it is one of the long ones."""
     end = now + length
     if end.second or end.microsecond:
         end = end.replace(second=0, microsecond=0) + timedelta(minutes=1)
     if end.hour * 60 + end.minute == LAST_MINUTE:
         end += timedelta(minutes=1)  # nothing would be left of that day to allow
+    if length > MAX_CUT:
+        return end
     latest = datetime.combine(now.date() + MAX_CUT, time(23, 58))
     return min(end, latest)
 
 
 def week_until(now, end):
-    """Allowed times that keep a device offline from now until `end`, or always when it is None."""
-    if end is None:
+    """Allowed times that keep a device offline from now until `end`, or always when it is None
+    or further away than a week can say."""
+    if end is None or end.date() - now.date() > MAX_CUT:
         return (NEVER,) * 7
     week = [ALL_DAY] * 7
     for days in range((end.date() - now.date()).days):

@@ -7,7 +7,7 @@ import pytest
 from fake_router import GUEST, MADE_UP, PC, PC_IP, PHONE, TV, host
 from test_gui import REAL_ASK, colors_of, one_line, press, pump, walk, window  # noqa: F401
 
-from we_ip_changer import config, gui, gui_devices, household, i18n, measures, network, watcher
+from we_ip_changer import config, gui, gui_devices, gui_home, household, i18n, measures, network, watcher
 from we_ip_changer.control import Control
 from we_ip_changer.service import Service
 
@@ -23,6 +23,9 @@ def devices(fake, linked, window, monkeypatch):  # noqa: F811
     monkeypatch.setattr(watcher, "is_running", lambda: True)
     asked, answers = [], []
 
+    def length(self, title, guest=False, wifi=False, starts=False):
+        return (self.later, self.length) if starts and self.length is not gui_home.GIVEN_UP else self.length
+
     def ask(self, key, yes, color="main", **params):
         i18n.text(key, **params)
         asked.append((key, color))
@@ -30,12 +33,13 @@ def devices(fake, linked, window, monkeypatch):  # noqa: F811
         return answers.pop(0) if answers else True
 
     monkeypatch.setattr(gui.Window, "_ask", ask)
-    monkeypatch.setattr(gui_devices.DevicesDialog, "_ask_length", lambda self, title, wifi=False: self.length)
+    monkeypatch.setattr(gui_devices.DevicesDialog, "_ask_length", length)
     window._show_idle()
     window.settle()
     dialog = gui_devices.DevicesDialog(window, gui.directed, gui.COLORS)
     window.settle()
     dialog.asked, dialog.answers, dialog.length, dialog.held = asked, answers, HOUR, []
+    dialog.later = None
 
     def choose(key):
         dialog.table.selection_set(key)
@@ -589,7 +593,7 @@ def test_restoring_asks_only_when_both_are_cut(family, window, fake):  # noqa: F
 
 
 def test_a_guest(family, window, fake, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(gui_devices.DevicesDialog, "_ask_length", lambda self, title, guest: HOUR)
+    monkeypatch.setattr(gui_devices.DevicesDialog, "_ask_length", lambda self, title, guest=False, starts=False: HOUR)
     family.choose(PHONE)
     family.click("ui_guest")
     assert family.asked == [("ask_guest", "main")]

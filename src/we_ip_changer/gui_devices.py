@@ -8,7 +8,9 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from tkinter import ttk
 
-from we_ip_changer import __version__, config, gui_home, household, icons, measures, network, usage
+from we_ip_changer import (
+    __version__, autostart, config, gui_home, gui_plans, household, icons, measures, network, plans, usage, watcher,
+)  # fmt: skip
 from we_ip_changer.control import Control
 from we_ip_changer.daily import clock_text
 from we_ip_changer.errors import AppError
@@ -25,8 +27,10 @@ FILTERS = {  # a device that is cut stays visible, so that nobody forgets it
 CARD = "+"  # begins the id of a line that stands for a whole person
 MOST_ROWS, USUAL_ROWS, FEWEST_ROWS = 20, 8, 2
 PRESETS = (
-    ("minutes", 5), ("minutes", 30), ("hours", 1), ("hours", 2), ("hours", 6), ("hours", 12), ("days", 1),
+    ("minutes", 5), ("minutes", 15), ("minutes", 30), ("hours", 1), ("hours", 2), ("hours", 6), ("hours", 12), ("days", 1),
 )  # fmt: skip
+LONG = ("days", 3), ("days", 7), ("days", 14), ("days", 30)  # only for a device, and only from now on
+LATER = 0, 5, 15, 60  # minutes until a cut begins
 UNITS = "days", "hours", "minutes"
 # (text, background) of a line. Every pair is easy to read (WCAG AA), and each line also says in
 # words what its colour means.
@@ -40,8 +44,8 @@ LOOKS = {
     "safe": ("#6ee7b7", "#0b4030"),  # protected. Nothing else in the list is green
     "notice": ("#fcd34d", "#33270b"),  # a guest, a new one, or one whose address may change
     "busy": ("#d9f99d", "#2a360c"),  # uses the network now
-    "on": ("#ffffff", "#0b1020"),
-    "away": ("#93a0ba", "#0b1020"),
+    "on": ("#ffffff", None),  # None is the usual one of the theme
+    "away": (None, None),
 }
 CARD_BACK, INSIDE_BACK = "#1f4196", "#152244"  # a person, and the devices below
 AWAY_CARD = "#c6d0e6"  # the usual grey is too dark on a card
@@ -113,6 +117,7 @@ class DevicesDialog:
                 ("ui_cut", "main", self.cut_or_restore), ("ui_guest", "plain", self.guest),
                 ("ui_rename", "plain", self.rename), ("ui_link", "plain", self.link_or_part),
                 ("ui_protect", "plain", self.protect), ("ui_daily", "plain", self.daily),
+                ("ui_plans", "plain", self.plan),
             )),
             ("ui_the_list", (
                 ("ui_add", "plain", self.add), ("ui_forget", "plain", self.forget),
@@ -328,7 +333,8 @@ class DevicesDialog:
             self.table.column(name, width=width, anchor=w.anchor,
                               stretch=name in ("name", "state"))  # fmt: skip
         for name, (fore, back) in LOOKS.items():
-            plain = back == colors["back"] or name == "busy"  # nothing to worry about
+            plain = back is None or name == "busy"  # nothing to worry about
+            fore, back = fore or colors["dim"], back or colors["back"]
             if back == OWN_BACK:
                 places = ("", back), ("_inside", OWN_INSIDE), ("_card", back)
             else:
@@ -397,6 +403,8 @@ class DevicesDialog:
         if daily := self.home.hours(row):
             times = {"start": clock_text(daily.start), "end": clock_text(daily.end)}
             yield text("device_resting", **times) if row.resting else text("device_daily", **times)
+        if coming := gui_plans.next_of(row):
+            yield text("device_planned", time=when(datetime.fromtimestamp(coming)))
         if row.mine:
             yield text("device_mine")
         if row.protected:
@@ -534,6 +542,8 @@ class DevicesDialog:
             yield text("device_joined", names=", ".join(home.outside))
         if home.left_out:
             yield text("device_left_out", name=", ".join(home.left_out))
+        if plans.of([r.device.key for r in home.rows]) and not watcher.is_running():
+            yield text("plans_asleep")
         if not home.clock.right:
             yield text("router_clock_wrong")
         if not home.cut:
@@ -555,6 +565,7 @@ class DevicesDialog:
         guarded = bool(row and self._any_protected(row))
         self._set("ui_protect", free and row, text("ui_unprotect" if guarded else "ui_protect"))
         self._set("ui_daily", free and row)
+        self._set("ui_plans", free and row)
         for key in ("ui_guest_wifi", "ui_dns", "ui_usage"):
             self._set(key, free and home)
         self._set("ui_timeline", row)
@@ -806,10 +817,57 @@ class DevicesDialog:
             for key in ("ask_cut_guarded", "ask_cut_guarded_again"):
                 if not self._ask(key, self.directed(text("ui_go_on")), "stop", name=row.name):
                     return None
-        length = self._ask_length(name)
-        if length is GIVEN_UP or not self._sure("ask_cut", length, "main", name=name):
+        answer = self._ask_length(name, starts=True)
+        if answer is GIVEN_UP:
+            return None
+        later, length = answer
+        if later:
+            return self._cut_later(rows, name, later, length)
+        if not self._sure("ask_cut", length, "main", name=name):
             return None
         return self._run(lambda control: control.cut(keys, length, sure=row.guarded))
+
+    def _cut_later(self, rows, name, later, length):
+        begin = gui_plans.whole_minute(datetime.now() + later)
+        if not self._ask("ask_cut_later", self.directed(text("ui_yes_later")), "main", name=name,
+                         start=when(begin), time=when(begin + length)):  # fmt: skip
+            return None
+        return self.keep_plan(plans.Plan(plans.ONCE, at=begin.timestamp(), length=round(length / timedelta(minutes=1)),
+                                         **self.about(rows)))  # fmt: skip
+
+    def about(self, rows):
+        """Whom a plan is for."""
+        whole = len(rows) > 1 and len(rows) == len(rows[0].mates)
+        return {"keys": tuple(r.device.key for r in rows), "person": whole, "sure": rows[0].guarded}
+
+    def keep_plan(self, plan):
+        """The watcher does the rest, so it has to be there."""
+        try:
+            plans.add(plan)
+            if not watcher.is_running():
+                autostart.start_now()
+                self.window.root.after(1500, self.window._show_idle)
+        except (AppError, OSError) as e:
+            return self.problem.say(e)
+        return self._again()
+
+    def plan(self):
+        """What is planned for this person or device, and more of it."""
+        rows = self._which(False)
+        if rows:
+            gui_plans.show(self, rows, self._called(rows))
+
+    def stop_plan(self, plan):
+        """Nothing of it happens any more, and a cut that it has made is over at once."""
+        now = datetime.now().timestamp()
+        goes_on = plan.running(now) or plan.coming(now)
+        try:
+            plans.remove([plan.id])
+        except (AppError, OSError) as e:
+            return self.problem.say(e)
+        if goes_on and goes_on[0] <= now:
+            return self._run(lambda control: control.end_planned(plan.keys, goes_on[1], plan.person))
+        return self._again()
 
     def _called(self, rows):
         """For the questions, which must say what they are about."""
@@ -939,7 +997,8 @@ class DevicesDialog:
     def forget(self):
         rows = self.rows
         name = self._called(rows)
-        if any(r.device.active or r.cut or r.guest or r.daily or r.mine or r.protected for r in rows):
+        if any(r.device.active or r.cut or r.guest or r.daily or r.mine or r.protected for r in rows) or plans.of(
+                [r.device.key for r in rows]):  # fmt: skip
             return self.problem.say(text("forget_not_now", name=name))
         if not self._ask("ask_forget", self.directed(text("ui_forget")), "stop", name=name):
             return None
@@ -969,7 +1028,9 @@ class DevicesDialog:
             params["hold"] = True
         if length is None:
             return self._ask(key + "_open", yes, color, **params)
-        return self._ask(key + "_until", yes, color, time=when(datetime.now() + length), **params)
+        if length > Control.MAX_CUT:
+            key = "ask_cut_long"  # the router alone does not know the end yet
+        return self._ask(key if key == "ask_cut_long" else key + "_until", yes, color, time=when(datetime.now() + length), **params)
 
     def rename(self):
         row = self.row
@@ -1135,25 +1196,40 @@ class DevicesDialog:
 
     # --- how long ----------------------------------------------------------------------
 
-    def _ask_length(self, title, guest=False, wifi=False):
-        """A timedelta, None for "until I bring it back", or GIVEN_UP. A guest always has an end."""
-        w = self.window
+    def _ask_length(self, title, guest=False, wifi=False, starts=False):
+        """A timedelta, None for "until I bring it back", or GIVEN_UP. A guest always has an end.
+        With `starts` it is asked when to begin too: (time until then or None, length)."""
+        w, most = self.window, Control.LONGEST if starts else Control.MAX_CUT
         box, problem = w._dialog("ui_how_long_guest" if guest else "ui_how_long_wifi" if wifi else "ui_how_long", "bad")
         answer = [GIVEN_UP]
 
         def choose(length):
-            answer[0] = length
-            box.destroy()
+            if not starts:
+                answer[0] = length
+                return box.destroy()
+            try:
+                later = begin.later()
+            except ValueError:
+                return problem.say(text("later_wrong", days=Control.MAX_CUT.days))
+            if later and (length is None or length > Control.MAX_CUT):
+                return problem.say(text("later_length", days=Control.MAX_CUT.days))
+            answer[0] = later, length
+            return box.destroy()
 
         w._label(box, self.directed(title), 14, "text", bold=True).pack(anchor=w.anchor)
+        if starts:
+            begin = gui_plans.Begin(self, box, LATER)
+            w._label(box, self.directed(text("ui_how_long")), 12, "text").pack(anchor=w.anchor, pady=(w.px(12), 0))
         quick = tk.Frame(box, bg=self.colors["card"])
-        quick.pack(fill="x", pady=(w.px(10), 0))
-        for index, (unit, number) in enumerate(PRESETS):
+        quick.pack(fill="x", pady=(w.px(4 if starts else 10), 0))
+        for index, (unit, number) in enumerate(PRESETS + LONG if starts else PRESETS):
             button = self._button(quick, text(f"length_{unit}_{number}"), "plain",
                                lambda u=unit, n=number: choose(timedelta(**{u: n})))  # fmt: skip
+            if starts:
+                button.configure(pady=w.px(3))  # there are more of them
             w._cell(button, index // 4, index % 4, 4, pady=(w.px(6), 0))
         own = tk.Frame(box, bg=self.colors["card"])
-        own.pack(anchor=w.anchor, pady=(w.px(14), 0))
+        own.pack(anchor=w.anchor, pady=(w.px(8 if starts else 14), 0))
         fields = {}
         for unit in UNITS:
             w._label(own, self.directed(text("unit_" + unit)), 12, "text").pack(side=w.start, padx=w._after(6))
@@ -1164,10 +1240,10 @@ class DevicesDialog:
         def use(_=None):
             try:
                 length = timedelta(**{unit: int(field.get().strip() or 0) for unit, field in fields.items()})
-                if not timedelta(minutes=1) <= length <= Control.MAX_CUT:
+                if not timedelta(minutes=1) <= length <= most:
                     raise ValueError
             except (ValueError, OverflowError):
-                return problem.say(text("cut_length", days=Control.MAX_CUT.days))
+                return problem.say(text("cut_length_long" if starts else "cut_length", days=most.days))
             return choose(length)
 
         for field in fields.values():

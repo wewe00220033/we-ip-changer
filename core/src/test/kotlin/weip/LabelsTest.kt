@@ -124,6 +124,15 @@ class LabelsTest {
         assertEquals("Sam" to "Kim", home.row(TV)!!.name to home.row(KID)!!.name)
     }
 
+    @Test fun `a second device that joins a person later`() {
+        name(TV, "Sam")
+        control.look()
+        name(KID, "sam")
+        val home = control.look()
+        assertEquals("the router does not see capitals", "sam-weip2", label(KID))
+        assertEquals(NameAt.SHARED, home.row(KID)!!.nameAt)
+    }
+
     @Test fun `the first time after the update`() {
         type(PHONE, "Old-Name")
         type(TV, "Living-Room")
@@ -224,6 +233,15 @@ class LabelsTest {
         val home = control.look()
         assertEquals("Aunt", home.row(STRANGER)!!.name)
         assertTrue(home.strangers.isEmpty())
+    }
+
+    @Test fun `a device that was taken off the list comes back with a name`() {
+        control.look()
+        books.edit { it.forget(listOf(KID)) }
+        assertNull(control.look().row(KID))
+        type(KID, "Aunt-weip1")
+        val row = control.look().row(KID)!!
+        assertEquals("with everything that the router knows", "Aunt" to "192.168.1.10", row.name to row.device.ip)
     }
 
     @Test fun `what a device calls itself is never read as a name, and letters stay letters`() {

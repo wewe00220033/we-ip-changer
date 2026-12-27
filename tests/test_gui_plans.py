@@ -433,6 +433,12 @@ def test_a_theme_is_easy_to_read(name):
 
 
 @pytest.mark.parametrize("name", themes.THEMES)
+def test_the_chosen_line_does_not_look_protected(name):
+    chosen, safe = themes.colors(name)["line"], gui_devices.LOOKS["safe"][1]
+    assert sum((int(chosen[i : i + 2], 16) - int(safe[i : i + 2], 16)) ** 2 for i in (1, 3, 5)) ** 0.5 >= 40
+
+
+@pytest.mark.parametrize("name", themes.THEMES)
 def test_the_list_keeps_its_meaning(devices, window, name):  # noqa: F811
     usual = {look: colors for look, colors in gui_devices.LOOKS.items()}
     devices.box.destroy()

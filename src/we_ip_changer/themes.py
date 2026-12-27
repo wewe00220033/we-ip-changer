@@ -14,7 +14,7 @@ THEMES = {
         "title": "#8fd3e8", "plain": "#3a3f46", "off": "#1f2125", "off_text": "#868c95",
     },
     "green": {
-        "back": "#08120e", "card": "#0f1e18", "line": "#1d3a2e", "text": "#e6f2ec", "dim": "#93ada1",
+        "back": "#08120e", "card": "#0f1e18", "line": "#414d48", "text": "#e6f2ec", "dim": "#93ada1",
         "title": "#5eead4", "plain": "#2a453a", "off": "#12241d", "off_text": "#779587",
     },
 }  # fmt: skip

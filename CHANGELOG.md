@@ -2,7 +2,7 @@
 
 ## 0.14.0
 
-What the router accepts as a name was tried on one device of a real HG630 V2, which got its old name back. The new version itself was tested against a fake router only.
+What the router accepts as a name was tried on one device of a real HG630 V2, which got its old name back. The new version itself was tested against a fake router. After the release its owner tried it with a real phone on that router, and names travelled in both directions.
 
 - **Names travel by themselves:** the name that you give a device is kept on the router, so this program and the Android app (0.9.0 or later) show the same names, in both directions and without the QR code. Both read them when the list of devices is opened or refreshed. Nothing runs in the background, and the other one may be off.
 - The router takes only letters from A to Z, digits and hyphens, at most 64, and no name twice. So on its own page a name has an ending such as `-weip1`, and an Arabic name is a code of letters and digits. An Arabic name can have 35 letters. A longer one stays on this computer, and the program says so.

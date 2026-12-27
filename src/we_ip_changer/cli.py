@@ -178,6 +178,8 @@ def _find(home, wanted):
 def _agree_to_cut(key, args, **params):
     if args.length is None:
         return confirm(key + "_open", args.yes, **params)
+    if key == "ask_cut" and args.length > Control.MAX_CUT:
+        return confirm("ask_cut_long", args.yes, time=when(datetime.now() + args.length), **params)
     return confirm(key + "_until", args.yes, time=when(datetime.now() + args.length), **params)
 
 

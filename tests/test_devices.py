@@ -193,9 +193,9 @@ def test_a_wrong_clock_deletes_nothing(control, fake, pace):
     assert len(fake.rules) == 1
 
 
-@pytest.mark.parametrize("length", [timedelta(seconds=30), timedelta(days=7), -HOUR])
+@pytest.mark.parametrize("length", [timedelta(seconds=30), timedelta(days=31), -HOUR])
 def test_lengths_that_a_rule_cannot_hold(control, fake, length):
-    assert problem(lambda: control.cut([PHONE], length)) == "cut_length"
+    assert problem(lambda: control.cut([PHONE], length)) == "cut_length_long"
     assert problem(lambda: control.cut_all(length)) == "cut_length"
     assert fake.rules == [] and fake.triggers == []
 
@@ -994,6 +994,9 @@ def test_commands(run, fake):
     assert run("cut", "phone", "2h", "--yes")[0] == 0
     assert fake.offline() == {PHONE}
     assert run("restore", PHONE)[0] == 0 and fake.rules == []
+    assert run("cut", "phone", "9d", "--yes")[0] == 0 and fake.offline() == {PHONE}
+    assert run("restore", PHONE)[0] == 0 and fake.rules == []
+    assert run("cut", "phone", "31d", "--yes")[0] == 1 and run("cut", "all", "9d", "--yes")[0] == 1 and fake.rules == []
     assert run("cut", "desktop", "2h", "--yes")[0] == 1 and fake.rules == []
     assert run("cut", "others", "1d12h", "--yes")[0] == 0
     assert run("restore", "others")[0] == 0 and fake.rules == []

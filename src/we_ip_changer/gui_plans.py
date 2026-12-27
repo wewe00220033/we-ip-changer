@@ -73,7 +73,7 @@ class Begin:
             field = self.fields[unit] = w._entry(self.own, "0", width=4, justify="center")
             field.pack(side=w.start, padx=w._after(14))
             field.bind("<FocusIn>", lambda e: e.widget.select_range(0, "end"))
-        self.note = w._paragraph(box, 560, "warn")
+        self.note = w._paragraph(box, 580, "warn")
         self.after = row
         self.choose(0)
 

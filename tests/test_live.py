@@ -189,6 +189,54 @@ def test_no_button_is_blocked_meanwhile(devices, window, fake, monkeypatch):  # 
     assert devices.timer and window.errors == []
 
 
+@pytest.fixture
+def slow(monkeypatch):
+    """A look whose answer is ready but arrives only after `go`."""
+    go, began, real = threading.Event(), threading.Event(), Control.follow
+
+    def follow(self, home):
+        found = real(self, home)
+        began.set()
+        go.wait(10)
+        return found
+
+    monkeypatch.setattr(Control, "follow", follow)
+    yield go, began
+    go.set()
+
+
+def test_nothing_changes_under_a_question(devices, window, fake, slow):  # noqa: F811
+    """The list was read before the question opened, and the answer arrives while it is open."""
+    go, began = slow
+    fake.hosts = [h for h in fake.hosts if h["MACAddress"] != TV]
+    window.root.after_cancel(devices.timer)
+    devices._measure()
+    assert began.wait(10)
+    box, _ = window._dialog("ui_rename")
+    window._place(box)
+    window.root.update()
+    before = devices.home
+    go.set()
+    window.settle()
+    assert devices.home is before and devices.home.row(TV).device.active and devices.timer
+    box.destroy()
+    devices.box.grab_set()  # as after every question
+    tick(devices, window)
+    assert not (devices.home.row(TV) and devices.home.row(TV).device.active)
+
+
+def test_an_answer_for_a_closed_list(devices, window, fake, slow):  # noqa: F811
+    go, began = slow
+    window.root.after_cancel(devices.timer)
+    devices._measure()
+    assert began.wait(10)
+    devices.box.destroy()
+    before = devices.home
+    go.set()
+    window.settle()
+    assert window.errors == [] and devices.timer is None and devices.home is before and fake.session is None
+
+
 def test_it_waits_while_the_user_answers_a_question(devices, window, fake):  # noqa: F811
     box, _ = window._dialog("ui_rename")
     window._place(box)

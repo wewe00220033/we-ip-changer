@@ -1227,7 +1227,7 @@ class DevicesDialog:
                                lambda u=unit, n=number: choose(timedelta(**{u: n})))  # fmt: skip
             if starts:
                 button.configure(pady=w.px(3))  # there are more of them
-            w._cell(button, index // 4, index % 4, 4, pady=(w.px(6), 0))
+            w._cell(button, index // 4, index % 4, 4, pady=(w.px(4 if starts else 6), 0))
         own = tk.Frame(box, bg=self.colors["card"])
         own.pack(anchor=w.anchor, pady=(w.px(8 if starts else 14), 0))
         fields = {}

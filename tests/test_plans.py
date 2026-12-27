@@ -183,11 +183,16 @@ def test_the_router_ends_it_when_the_computer_goes_off_in_between(control, fake,
     assert fake.offline() == set()
 
 
-def test_nothing_is_read_while_nothing_is_due(control, fake, pace, watch):
+def test_nothing_is_read_while_nothing_is_due(control, fake, pace, watch, monkeypatch):
     plans.add(Plan(ONCE, (PHONE,), at=in_minutes(pace, 60), length=10))
     fake.log.clear()
-    watch(59)
-    assert fake.log == []
+    worker, looks, real = watch(1), [], plans.up_to_date
+    monkeypatch.setattr(plans, "up_to_date", lambda now: looks.append(now) or real(now))
+    watch(58, worker)
+    assert fake.log == [] and looks == [], "not even the file"
+    plans.add(Plan(ONCE, (TV,), at=in_minutes(pace, 1), length=10))
+    watch(0.1, worker)
+    assert looks
 
 
 def test_a_cut_that_was_missed(control, fake, pace, watch, emitted):

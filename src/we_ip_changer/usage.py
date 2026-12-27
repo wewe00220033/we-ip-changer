@@ -14,14 +14,23 @@ from dataclasses import dataclass, field
 from we_ip_changer import paths
 
 WIFI = "WIFI"
-BUSY = 8000  # bytes in a second. Five idle devices together stay below 2000
-SLACK = 0.15  # the router and this computer do not count the same packet alike
+# Bytes in a second. Four idle devices together were measured at 170 to 1400, and once at 3000.
+IDLE, IDLE_EACH = 3000, 500
+# The router counts 36 to 85 bytes more for each packet than this computer does, and not in the
+# same moment.
+HEADER, HEADER_SLACK, SMALL, SLACK = 40, 40, 60, 0.05
 NOW = 5, 120  # seconds between two counts that say something about now
 WAIT = 10  # seconds until the second count
 PERIODS = (300, 120, 1800), (5 * 3600, 3600, 24 * 3600)  # wanted, and the least and most that will do
 KEPT, FINE, COARSE = 24 * 3600, 600, 240  # a day; every count of ten minutes, then one in four minutes
 TURN = 2**32  # these counters begin again at zero after this many
 LARGEST = 1600  # bytes in one packet
+
+
+def busy_from(count):
+    """From this speed on, somebody among so many devices uses the network. Every device that is
+    only connected says something now and then."""
+    return IDLE + IDLE_EACH * count
 
 
 def way(port):
@@ -43,6 +52,7 @@ class Flow:
     up: int
     seconds: float
     exact: bool  # otherwise at least this much: the counter may have begun again unseen
+    packets: int = 0
 
     @property
     def speed(self):
@@ -83,14 +93,14 @@ def flow(old, new, name):
         return None
     before, after = old.ways[name], new.ways[name]
     if after[2] < before[2] or after[3] < before[3]:  # the router was started again
-        return Flow(after[0], after[1], new.at - old.at, False)
+        return Flow(after[0], after[1], new.at - old.at, False, after[2] + after[3])
     moved, exact = [], True
     for n in (0, 1):
         size = (after[n] - before[n]) % TURN
         # So few packets could not have carried another whole turn of the counter.
         exact = exact and size + TURN > (after[n + 2] - before[n + 2]) * LARGEST
         moved.append(size)
-    return Flow(*moved, new.at - old.at, exact)
+    return Flow(*moved, new.at - old.at, exact, sum(after[2:]) - sum(before[2:]))
 
 
 def _own_speed(old, new, key):
@@ -112,15 +122,16 @@ def judge(old, new, devices, own):
             continue
         mine = {key: _own_speed(old, new, key) for key in keys if key in own}
         known = sum(speed or 0 for speed in mine.values())
-        slack = known * SLACK
-        if None in mine.values() or known > total.speed + slack + BUSY:  # more than came through at all
-            mine, known, slack = {}, 0, 0
-        found |= {key: Use(speed >= BUSY, speed) for key, speed in mine.items()}
+        packets = min(total.packets / total.seconds, known / SMALL)  # no more than its own can be
+        slack = known * SLACK + packets * HEADER_SLACK
+        if None in mine.values() or known > total.speed + slack + busy_from(1):  # more than came through at all
+            mine, known, slack, packets = {}, 0, 0, 0
+        found |= {key: Use(speed >= busy_from(1), speed) for key, speed in mine.items()}
         left = [key for key in keys if key not in mine]
-        rest = max(total.speed - known, 0)
-        if rest >= BUSY + slack:
+        rest, limit = max(total.speed - known - packets * HEADER, 0), busy_from(len(left))
+        if rest >= limit + slack:
             found |= {key: Use(True if len(left) == 1 else None, rest, len(left)) for key in left}
-        elif rest < BUSY and slack < BUSY:
+        elif rest < limit and slack < limit:
             found |= {key: Use(False, rest) for key in left}
     return found
 

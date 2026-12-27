@@ -10,8 +10,8 @@ from we_ip_changer import measures, timeline
 from we_ip_changer.daily import EVERY_DAY, Daily, clock_text
 from we_ip_changer.devices import unmarked
 from we_ip_changer.homenet import PROTECTIVE
-from we_ip_changer.i18n import is_rtl, listed, text, when
-from we_ip_changer.usage import BUSY, PERIODS, WIFI, way
+from we_ip_changer.i18n import has, is_rtl, listed, text, when
+from we_ip_changer.usage import PERIODS, WIFI, busy_from, way
 
 GIVEN_UP = object()  # the user closed the dialog without an answer
 WIDTH = 610  # of the words. With the largest text this just fits on a screen of 1024 x 768
@@ -233,13 +233,41 @@ def moving(home):
     """One sentence about now, or None before the second count."""
     if not home.usage or not home.usage.now:
         return None
-    flows = [(name, home.usage.flow(name, home.usage.now)) for name, _ in _ways(home)]
     said = []
-    for name, flow in flows:
-        if flow:
-            what = measures.speed(flow.speed) if flow.speed >= BUSY else text("usage_quiet")
+    for name, names in _ways(home):
+        if flow := home.usage.flow(name, home.usage.now):
+            what = measures.speed(flow.speed) if flow.speed >= busy_from(len(names)) else text("usage_quiet")
             said.append(text("usage_way", way=_way_name(name), what=what))
     return text("usage_now", ways=listed(said)) if said else None
+
+
+def shared_way(home, row):
+    """The way of a device that somebody uses now while nobody can tell who, or None."""
+    use = home.use(row) if row.device.active and not (row.cut or row.resting) else None
+    if not use or use.busy is not None:
+        return None
+    name = way(row.device.port)
+    return text("way_wifi") if name == WIFI else name
+
+
+def _counted(unit, count):
+    """Arabic has other words for one, two, a few and many, and names for a quarter and a half."""
+    own = f"span_{unit}_{count}"
+    return text(own) if has(own) else text(f"span_{unit}_" + ("few" if count <= 10 else "many"), count=count)
+
+
+def span(seconds):
+    """How long, the way people say it, and never longer than it was."""
+    minutes = int(max(seconds, 0) // 60)
+    if not minutes:
+        return text("span_seconds")
+    if minutes < 60:
+        return _counted("minute", minutes)
+    days, halves = minutes // 1440, minutes // 30
+    if not days:
+        hours = _counted("hour", halves // 2)
+        return text("span_half", hours=hours) if halves % 2 else hours
+    return _counted("day", days) if days < 30 else _counted("month", days // 30)
 
 
 def glance(home, row):
@@ -248,7 +276,7 @@ def glance(home, row):
         if kind == "busy":
             yield text("glance_busy", speed=measures.speed(value)), "s"
         else:
-            yield text("glance_" + kind, age=measures.age(value)), measures.unit(value)
+            yield text("glance_" + kind, age=span(value)), measures.unit(value)
 
 
 def _ago(home, moment):

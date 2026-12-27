@@ -22,15 +22,19 @@ else:
 
 
 @contextlib.contextmanager
-def hold(name):
+def hold(name, wait=lambda: False):
+    """`wait` is called while somebody else holds it, and says whether to try again."""
     path = paths.data_dir() / f"{name}.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT)
     try:
-        try:
-            _try(fd)
-        except OSError:
-            raise AppError(f"{name}_busy") from None
+        while True:
+            try:
+                _try(fd)
+                break
+            except OSError:
+                if not wait():
+                    raise AppError(f"{name}_busy") from None
         yield
     finally:
         os.close(fd)

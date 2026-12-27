@@ -40,6 +40,12 @@ def _busy(x, y):
     return _box(x, y, 3, 12, 7, 20) or _box(x, y, 10, 4, 14, 20) or _box(x, y, 17, 8, 21, 20)
 
 
+def _shared(x, y):
+    """The same bars, empty."""
+    inside = _box(x, y, 4.2, 13.2, 5.8, 18.8) or _box(x, y, 11.2, 5.2, 12.8, 18.8) or _box(x, y, 18.2, 9.2, 19.8, 18.8)
+    return _busy(x, y) and not inside
+
+
 def _round(x, y, size):
     return math.hypot(x - 12, y - 12) <= size
 
@@ -74,6 +80,7 @@ def _months(x, y):
 
 SHAPES = {"wifi": (_wifi, "#ffa8dc"), "cable": (_cable, "#ffb37d"), "people": (_people, "#ffffff"),
           "me": (_me, "#ffe45c"), "busy": (_busy, "#c8f542"),
+          "shared": (_shared, "#93a55c"),  # somebody on its way is busy, and nobody knows who
           # How long ago, from fresh to old.
           "s": (_seconds, "#3fe0f0"), "m": (_minutes, "#8fb4ff"), "h": (_hours, "#d9b25f"),
           "d": (_days, "#e58f6c"), "mo": (_months, "#c0aeb4")}  # fmt: skip

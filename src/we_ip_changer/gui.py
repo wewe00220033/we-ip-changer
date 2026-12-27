@@ -46,6 +46,7 @@ IP_WIDTH = 14  # characters; enough room for 255.255.255.255
 # parts of an Arabic line then come out in the wrong order.
 LEVELS = {doctor.OK: ("√", "good"), doctor.WARN: ("!", "warn"), doctor.FAIL: ("×", "bad")}
 POLL_MS = 100
+NEWS = "devices_arrived", "cuts_tidied"  # worth a line even when nobody asked
 DUE_MS = 60_000  # how often to see whether a cut has reached its time
 DUE_AGAIN_MS = 600_000  # after an attempt, which is a login and may have failed
 RTL_START, RTL_END = "\u202b", "\u202c"  # Unicode's right-to-left embedding
@@ -98,6 +99,8 @@ class Window:
         self.root = root
         self.inbox = queue.Queue()
         self.worker = None
+        self.aside = None  # reads an open list again behind the user's back
+        self.stop_aside = threading.Event()
         self.cancel = threading.Event()
         self.started = 0.0
         self.log_lines = []
@@ -324,11 +327,12 @@ class Window:
                                     bg=COLORS[color if on else "off"],
                                     cursor="hand2" if on else "arrow")  # fmt: skip
 
-    def _check(self, parent, key, variable, action=None):
+    def _check(self, parent, key, variable, action=None, label=""):
         """A switch, on the reading side of its label."""
         off, on = self._switch(False), self._switch(True)
         gap = "  "
-        label = "" if not key else text(key) + gap if is_rtl() else gap + text(key)
+        label = text(key) if key else directed(label) if label else ""
+        label = label and (label + gap if is_rtl() else gap + label)
         button = tk.Checkbutton(
             parent, text=label, variable=variable, command=action,
             bg=parent["bg"], fg=COLORS["text"], selectcolor=parent["bg"], indicatoron=False,
@@ -474,6 +478,33 @@ class Window:
         self.worker = threading.Thread(target=work)
         self._show_busy(cancellable=not quiet)
         self.worker.start()
+
+    def look_aside(self, action, done):
+        """`action(service)` in a thread of its own, for what nobody pressed a button for: every
+        button stays usable, and nothing is written about it but news. Then `done(result, problem)`.
+        `run` may begin meanwhile; it waits for the router."""
+        if self.aside:
+            return
+        gc.collect()  # as in `run`
+        self.stop_aside = threading.Event()
+        service = Service(lambda key, **params: key in NEWS and self._emit(key, **params), Pace(self.stop_aside))
+
+        def work():
+            result = problem = None
+            try:
+                result = action(service)
+            except AppError as e:
+                problem = e
+            except Exception as e:
+                problem = AppError("unexpected", problem=repr(e))
+            self.inbox.put((finished, result, problem))
+
+        def finished(result, problem):
+            self.aside = None
+            done(result, problem)
+
+        self.aside = threading.Thread(target=work)
+        self.aside.start()
 
     def _finish(self, done, result, problem, quiet, failed):
         self.worker = None
@@ -831,6 +862,7 @@ class Window:
             return
         self.closed = True
         self.cancel.set()
+        self.stop_aside.set()
         for timer in self.root.tk.splitlist(self.root.tk.call("after", "info")):
             self.root.tk.call("after", "cancel", timer)
         self.root.destroy()
@@ -856,7 +888,7 @@ class Window:
     def _closed(self, whole):
         """Free the pictures of a dialog that was closed during work. If the worker's thread did
         that, each picture would hold it up for a second."""
-        if whole and self.worker and not self.closed:
+        if whole and (self.worker or self.aside) and not self.closed:
             self.root.after_idle(gc.collect)
 
     def _place(self, box):
@@ -1343,7 +1375,7 @@ def main():
         fill_screen(root)
         root.after(500, fill_screen, root)  # again, in case Windows was not ready to show it
     root.mainloop()
-    if window.worker:
-        # Let it log out of the router. Tk objects must also be freed by this thread.
-        window.worker.join()
+    for thread in (window.worker, window.aside):
+        if thread:  # let it log out of the router. Tk objects must also be freed by this thread
+            thread.join()
     return 0

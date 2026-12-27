@@ -19,6 +19,10 @@ MAX_RELOGINS = 2
 # keeps an address for the same line for a while. The last one repeats.
 PAUSES = (30, 60, 180)
 REBOOT_DROP, REBOOT_BACK = 60, 420
+# The open list of devices reads the router every few seconds, here and on a phone, and each time
+# takes about three. So whoever finds the router taken waits a moment.
+TURN_SECONDS, TURN_PAUSE = 8, 0.5
+OTHERS_TRIES, OTHERS_PAUSE = 3, 2.5
 
 
 @dataclass(frozen=True)
@@ -98,8 +102,9 @@ class Status:
 class Session:
     """A logged-in router, always logged out at the end, even after an error or Ctrl+C."""
 
-    def __init__(self, router, login, emit):
+    def __init__(self, router, login, emit, pace, patient=True):
         self._router, self._login, self._emit = router, login, emit
+        self._pace, self._patient = pace, patient
         self._relogins = MAX_RELOGINS
         self.usage = None  # what goes through the network, once it was counted in this session
         self.presence = None  # who was here when, once the router's log was read
@@ -116,14 +121,19 @@ class Session:
         self._close()
 
     def _sign_in(self):
-        try:
-            self._router.login(self._login.user, self._login.password)
-        except LoginRefused as e:
-            if e.wrong_password:
-                # Trying it again on the next run would soon lock the router.
-                credentials.forget()
-                raise AppError("saved_password_wrong") from None
-            raise
+        """Only "somebody else is logged in" is tried again. A wrong password never is."""
+        for left in reversed(range(OTHERS_TRIES if self._patient else 1)):
+            try:
+                return self._router.login(self._login.user, self._login.password)
+            except LoginRefused as e:
+                if e.wrong_password:
+                    # Trying it again on the next run would soon lock the router.
+                    credentials.forget()
+                    raise AppError("saved_password_wrong") from None
+                if e.code != "login_duplicate" or not left:
+                    raise
+            self._pace.sleep(OTHERS_PAUSE)
+        return None
 
     def _close(self):
         if not (self._router.logout() or self._router.logout()):
@@ -165,11 +175,24 @@ class Service:
         return publicip.lookup(sources or s.ip_sources, s.ip_votes, s.request_timeout)
 
     @contextlib.contextmanager
-    def session(self, settings):
+    def session(self, settings, patient=True):
         login = credentials.load()
         router = routers.get(login.model)(login.host, login.fingerprint, settings.request_timeout)
-        with locks.hold(locks.ROUTER), Session(router, login, self.emit) as session:
+        with (locks.hold(locks.ROUTER, self._waiting(patient)),
+              Session(router, login, self.emit, self.pace, patient) as session):  # fmt: skip
             yield session
+
+    def _waiting(self, patient=True):
+        """For `locks.hold`: wait a moment for whoever has the router."""
+        until = self.pace.now() + (TURN_SECONDS if patient else 0)
+
+        def wait():
+            if self.pace.now() >= until:
+                return False
+            self.pace.sleep(TURN_PAUSE)
+            return True
+
+        return wait
 
     def status(self, public=None):
         settings = config.load()
@@ -205,7 +228,7 @@ class Service:
         if not network.is_home(host):  # the login must never leave the house
             raise AppError("host_not_local", host=host)
         router = routers.get(model)(host, None, config.load().request_timeout)
-        with locks.hold(locks.ROUTER):
+        with locks.hold(locks.ROUTER, self._waiting()):
             try:
                 router.login(user, password)
             finally:

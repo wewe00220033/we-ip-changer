@@ -22,6 +22,7 @@ from we_ip_changer.usage import Usage
 
 ZONE = 15  # minutes; clocks that differ by such steps are in different time zones
 CHECKS = 3  # how often to look whether the router has taken a rule
+LOG_AGE = 60  # seconds until an open list reads the router's log again without a reason
 WIFI_CHECKS, WIFI_PAUSE = 12, 5  # the Wi-Fi itself may be gone for a while after its list changed
 
 
@@ -73,6 +74,7 @@ class Home:
     usage: Usage | None = None  # who uses the network now, where that is known
     presence: Presence | None = None  # who was here when
     here: str | None = None  # the address that this computer has now, whether it is listed or not
+    log_at: float = 0  # when the router's own log was last asked for
 
     @property
     def cut(self):
@@ -296,13 +298,25 @@ class Control:
         with self._session() as session:
             return self._look(session, send=send)
 
+    def follow(self, home):
+        """The same list a few seconds later, while it stays open. It asks only for what changes
+        that fast, never waits for the router, and ends between two questions when cancelled."""
+        with self.service.session(config.load(), patient=False) as session:
+            return self._look(session, home.left_out, before=home)
+
     def _session(self):
         return self.service.session(config.load())
 
-    def _look(self, session, left_out=(), send=False):
+    def _look(self, session, left_out=(), send=False, before=None):
+        def go_on():
+            if before:
+                self.pace.sleep(0)
+
         clock = session.do(lambda r: r.clock())
         rules = self._tidy(session, clock)
+        go_on()
         devices = {d.key: d for d in session.do(lambda r: r.devices())}
+        go_on()
         own = self._own(devices.values())
         privacy.learn(name for d in devices.values() for name in (d.name, d.host, d.label))
         household.hear(devices, own)
@@ -311,7 +325,8 @@ class Control:
         new = household.meet(devices, {d.key for d in devices.values() if d.active}, own)
         book = household.book()
         offset = self._offset(clock)
-        wifi = self._wifi(session)
+        wifi = self._wifi(session) if not before else {
+            name: getattr(before, name) for name in ("wifi", "wifi_off", "wifi_until", "wifi_blocks")}  # fmt: skip
         ends = [rule.until + offset for rule in rules if rule.kind and rule.until]
         ends += [wifi["wifi_until"]] if wifi.get("wifi_until") else []
         household.note_due(min(ends).timestamp() if ends else None)
@@ -335,7 +350,9 @@ class Control:
         rows = _named(_listed(rows, household.book()), book)
         home = Home(rows, clock, offset, tuple(left_out), usage=self._count(session, devices.values(), own),
                     here=network.own_address(), **wifi)
-        home = replace(home, presence=self._watch(session, home, read=True))
+        go_on()
+        read = not before or self._log_is_old(before, home)
+        home = replace(home, presence=self._watch(session, home, read), log_at=self.pace.clock() if read else before.log_at)
         if arrived := [row.name for row in rows if row.new and row.device.key in new]:
             self.emit("devices_arrived", names=listed(arrived))
         return home
@@ -375,6 +392,11 @@ class Control:
         with self._session() as session:
             home = replace(home, usage=self._count(session, devices, own) or home.usage)
             return replace(home, presence=self._watch(session, home) or home.presence)
+
+    def _log_is_old(self, before, home):
+        """Has somebody come or gone, or was the log not read for a while?"""
+        there = [{row.device.key for row in one.rows if row.device.active} for one in (before, home)]
+        return there[0] != there[1] or not 0 <= self.pace.clock() - before.log_at < LOG_AGE
 
     def _watch(self, session, home, read=False):
         """Add who is here to what is known from before, with the router's own log when it is read.

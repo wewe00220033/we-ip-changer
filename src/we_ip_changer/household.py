@@ -6,12 +6,28 @@ under way, so that the watcher and the next start of the program know what is le
 `wifi-open.json` is there while the Wi-Fi is open to everybody, with the lists to bring back.
 """
 
+import functools
 import json
+import threading
 from dataclasses import asdict, dataclass, field, replace
 
 from we_ip_changer import labels, paths
 from we_ip_changer.devices import WifiList, unmarked
 from we_ip_changer.errors import AppError
+
+
+_turn = threading.RLock()
+
+
+def _alone(change):
+    """The window changes these files while the list behind it is being read again. Each change
+    reads the file first, so two of them must not overlap."""
+    @functools.wraps(change)
+    def one_at_a_time(*args, **kwargs):
+        with _turn:
+            return change(*args, **kwargs)
+
+    return one_at_a_time
 
 
 def _devices_file():
@@ -109,6 +125,7 @@ def _save(changed):
     _write(_devices_file(), asdict(changed))
 
 
+@_alone
 def rename(keys, name):
     """An empty name brings back the one from the router."""
     old = book()
@@ -131,6 +148,7 @@ def _guarded(names, protected):
     return {*protected, *(k for k, name in names.items() if name.casefold() in people)}
 
 
+@_alone
 def hear(found, own=()):
     """Take over the names that were given on the phone. `found` has the devices that the router
     knows, by their addresses. A name that changed here and is still `unsent` stays. No name from the router
@@ -160,6 +178,7 @@ def hear(found, own=()):
         _save(changed)
 
 
+@_alone
 def told(key, name, label):
     """The router has this label now, and nothing is left to send, unless the name changed again."""
     old = book()
@@ -167,12 +186,14 @@ def told(key, name, label):
         _save(replace(old, heard=old.heard | {key: label}, unsent=tuple(k for k in old.unsent if k != key)))
 
 
+@_alone
 def protect(keys, on):
     old = book()
     protected = [k for k in old.protected if k not in keys] + (list(keys) if on else [])
     _save(replace(old, protected=tuple(protected)))
 
 
+@_alone
 def forget(keys):
     """Take devices off the list, with their names and protection. A device that comes back
     counts as a new one."""
@@ -184,6 +205,7 @@ def forget(keys):
     _save(Book(names, protected, known, (*hidden, *sorted(keys)), fresh, old.heard, unsent))
 
 
+@_alone
 def meet(keys, online=(), own=()):
     """Remember these devices, compared with the list from last time. Returns those that nobody
     has seen before, which stay marked until `greet`. The first time all are, so none counts, and
@@ -201,6 +223,7 @@ def meet(keys, online=(), own=()):
     return frozenset(fresh).difference(old.fresh)
 
 
+@_alone
 def greet():
     """The user has seen the new devices."""
     if (old := book()).fresh:
@@ -240,12 +263,14 @@ def cuts():
         return Cuts()
 
 
+@_alone
 def note_due(moment):
     now = cuts()
     if moment != now.due:
         _write(_cuts_file(), asdict(Cuts(moment, now.own_since)))
 
 
+@_alone
 def note_own(since):
     now = cuts()
     if since != now.own_since:

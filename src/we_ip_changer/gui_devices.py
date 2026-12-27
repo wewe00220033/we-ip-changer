@@ -1,5 +1,6 @@
 """The dialog with the devices at home. What the buttons do is in `control.py`."""
 
+import contextlib
 import itertools
 import tkinter as tk
 import tkinter.font as tkfont
@@ -11,7 +12,7 @@ from we_ip_changer import __version__, config, gui_home, household, icons, measu
 from we_ip_changer.control import Control
 from we_ip_changer.daily import clock_text
 from we_ip_changer.errors import AppError
-from we_ip_changer.gui_home import GIVEN_UP, hours_text
+from we_ip_changer.gui_home import GIVEN_UP, hours_text, shared_way
 from we_ip_changer.i18n import is_rtl, listed, text, when
 
 COLUMNS = "name", "via", "ip", "mac", "last", "state"
@@ -44,6 +45,9 @@ LOOKS = {
 }
 CARD_BACK, INSIDE_BACK = "#1f4196", "#152244"  # a person, and the devices below
 AWAY_CARD = "#c6d0e6"  # the usual grey is too dark on a card
+# What may go wrong while the list follows the router by itself. After anything else it stops,
+# above all after a refused login: three of them lock the router.
+PASSING = "router_busy", "router_unreachable", "login_duplicate", "login_crowded", "reply_unreadable", "cancelled"
 
 
 def _in_order(names):
@@ -62,8 +66,9 @@ class DevicesDialog:
         self.box, self.problem = window._dialog("ui_devices", resizable=True)
         self.box.reopen = lambda: DevicesDialog(window, directed, colors, self.home)
         self.timer = None  # until the second count
-        self.box.bind("<Destroy>", lambda event: event.widget is self.box and self._stop_timer(), add="+")
+        self.box.bind("<Destroy>", lambda event: event.widget is self.box and self._gone(), add="+")
         self.counting = False  # is it still to come?
+        self.turn = 0  # a look that began before the last action is out of date
         self.covers = False  # as large as the maximised window behind it
         self._draw()
         self._fit()
@@ -93,7 +98,9 @@ class DevicesDialog:
         self.buttons["ui_usage"].pack(side=w.end)
         self.buttons["ui_timeline"] = self._button(self.filters, text("ui_timeline"), "plain", self.timeline)
         self.buttons["ui_timeline"].pack(side=w.end, padx=w._after(8))
-        self._own_strip(box)
+        self.own_place = tk.Frame(box, bg=card)
+        self.own_place.pack(fill="x")
+        self._own_strip(self.own_place)
         middle = tk.Frame(box, bg=card)
         middle.pack(fill="both", expand=True, pady=(w.px(8), 0))
         self._table(middle)
@@ -126,6 +133,14 @@ class DevicesDialog:
         ))  # fmt: skip
         last.pack_configure(pady=(w.px(12), 0))
         self._button(last, text("ui_close"), "plain", box.destroy).pack(side=w.end)
+        self.live = tk.BooleanVar(box, w.settings.live)
+        self.auto = tk.Frame(box, bg=card)
+        often = text("choice_" + w.settings.live_seconds)
+        self.switch = w._check(self.auto, None, self.live, self._switch_live, text("ui_live", often=often))
+        self.switch.pack(side=w.start)
+        self.often_width = tkfont.Font(box, w.font(12)).measure(text("live_waits")) + w.px(12)
+        self.fresh = w._label(self.auto, "", 12, "dim")
+        self.fresh.pack(side=w.start, padx=w._before(12))
         self.known = self._button(last, text("ui_know_them"), "main", self.greet)
         self.copied = w._label(last, "", 12, "good")
         self.copied.pack(side=w.start)
@@ -181,10 +196,20 @@ class DevicesDialog:
         beside = needed + 2 * w.px(20) <= w.space[0]
         self.who.pack(side=w.start if beside else "top", anchor=w.anchor)
         self.where.pack(side=w.end if beside else "top", anchor=w.anchor, pady=(0 if beside else w.px(4), 0))
+        self.auto.pack_forget()
+        self.filters.update_idletasks()
+        room = w.space[0] - 2 * w.px(20) - self.filters.winfo_reqwidth()
+        beside = self.switch.winfo_reqwidth() + self.often_width + w.px(20) <= room
+        if beside:
+            self.auto.pack(in_=self.filters, side=w.start, padx=w._before(8))
+        else:
+            self.auto.pack(in_=self.own_place, before=self.strip, fill="x", pady=(w.px(6), 0))
+        self.auto.lift()
 
-    def _fit(self):
+    def _fit(self, still=False):
         """Room for every device and its whole name, as far as the screen allows. Too many rows
-        would push the buttons at the bottom off a small screen."""
+        would push the buttons at the bottom off a small screen. `still` changes nothing while all
+        that can be read fits as it is."""
         w, rows = self.window, self.home.rows if self.home else ()
         people = self.home.people if self.home else ()
         names = [self.directed(row.name) for row in rows]
@@ -197,7 +222,11 @@ class DevicesDialog:
         fitting = names, links, states, cards, ages, self.status["text"].count("\n"), self.own_name["text"], *self.own.values()
         if self.fitted == fitting:
             return  # the user may have moved the dialog or changed its size
-        self.fitted = fitting
+        before, self.fitted = self.fitted, fitting
+        same = still and before and [part for n, part in enumerate(before) if n not in (1, 2, 3, 4)] == [
+            part for n, part in enumerate(fitting) if n not in (1, 2, 3, 4)]  # fmt: skip
+        if same and self._readable(names, links, ages, states, cards):
+            return
         self._place_own()
         wanted = self.widths | {"name": max(map(self.measure, [*names, "M" * 14])) + w.px(24)}
         wanted["via"] = max(wanted["via"], *(self.measure(link) + w.px(24) for link in links), 0)
@@ -234,6 +263,14 @@ class DevicesDialog:
         if not self.covers:
             w._place(self.box)
 
+    def _readable(self, names, links, ages, states, cards):
+        """Does all this fit in the columns as they are?"""
+        said = {"name": map(self.measure, names), "via": map(self.measure, links), "last": map(self.measure, ages),
+                "state": [*map(self.measure, states), *map(self.measure_title, cards)]}  # fmt: skip
+        shown = set(map(str, self.table["displaycolumns"]))
+        return all(max(sizes, default=0) + self.window.px(10) <= self.table.column(name, "width")
+                   for name, sizes in said.items() if name in shown)  # fmt: skip
+
     def _button(self, parent, label, color, action):
         return self.window._button(parent, self.directed(label), color, action)
 
@@ -268,7 +305,8 @@ class DevicesDialog:
         longest = (text("device_cut_until", time=text("time_date", time="00:00", date="00/00")),
                    text("device_protected"), text("device_made_up"))  # fmt: skip
         via = max(text("via_wifi") + " 0", text("via_cable", port="LAN4"), key=font.measure)
-        ago = max((text("glance_" + kind, age=measures.age(59)) for kind in ("idle", "over", "left", "last")), key=font.measure)
+        spans = [gui_home.span(minutes * 60) for minutes in (59, 90, 150, 690, 59 * 1440)]
+        ago = max((text("glance_" + kind, age=age) for kind in ("idle", "over", "left", "last") for age in spans), key=font.measure)
         samples = "M" * 14, via, "000.000.000.000", "DD:DD:DD:DD:DD:DD", ago, " · ".join(longest)
         self.table = ttk.Treeview(
             parent, columns=names, displaycolumns=_in_order(names), show=("tree", "headings"),
@@ -280,7 +318,7 @@ class DevicesDialog:
         size = font.metrics("linespace") * 9 // 10
         self.pictures = {
             names: icons.picture(parent, names, size, w.px(8))
-            for names in itertools.product(("wifi", "cable", "people", "me", ""), ("busy", ""), ("s", "m", "h", "d", "mo", ""))
+            for names in itertools.product(("wifi", "cable", "people", "me", ""), ("busy", "shared", ""), ("s", "m", "h", "d", "mo", ""))
         }
         self.signs = self.pictures["", "", ""].width() + w.px(8)
         self.table.column("#0", width=self.signs, minwidth=self.signs, stretch=False)
@@ -332,7 +370,8 @@ class DevicesDialog:
         active = [row for row in rows if row.device.active]
         way = "" if not active else "cable" if rows[0].device.wired else "wifi"
         way = "me" if any(row.mine for row in rows) else "people" if len(rows) > 1 else way
-        return self.pictures[way, "busy" if any(map(self._busy, active)) else "", self._last(rows)[1]]
+        use = "busy" if any(map(self._busy, active)) else "shared" if any(shared_way(self.home, r) for r in active) else ""
+        return self.pictures[way, use, self._last(rows)[1]]
 
     def _busy(self, row):
         return self.home.busy(row) is not None
@@ -372,31 +411,40 @@ class DevicesDialog:
             use = self.home.use(row) if row.device.active else None
             if self._busy(row):
                 yield text("device_busy")
+            elif way := shared_way(self.home, row):
+                yield text("device_shared", way=way)
             elif use and use.busy is False:
                 yield text("device_quiet")
             else:
                 yield text("device_online" if row.device.active else "device_away")
 
-    def _fill(self, breaks=0):
-        """With at least so many line breaks above the table, which then stays where it is."""
-        chosen = self.table.selection()
-        self.table.delete(*self.table.get_children())
+    def _fill(self, breaks=0, still=False):
+        """With at least so many line breaks above the table, which then stays where it is. `still`
+        keeps the size of the dialog too, as long as everything can be read in it."""
+        chosen, lines = self.table.selection(), []
         for rows in self.home.people:
             # One device that fits is enough to show the person with all the others.
             if not any(map(FILTERS[self.window.settings.devices_shown], rows)):
                 continue
             if len(rows) > 1:
                 shown = self._name(rows[0], len(rows)), self._links(rows), "", "", self._last(rows)[0], self._person_state(rows)
-                self.table.insert("", "end", iid=CARD + rows[0].device.key, tags=(self._color(rows) + "_card",),
-                                  image=self._picture(rows), values=shown)  # fmt: skip
+                lines.append((CARD + rows[0].device.key, self._color(rows) + "_card", self._picture(rows), shown))
             for row in rows:
                 d = row.device
                 name = self._inside(row) if len(rows) > 1 else self.directed(row.name)
                 state = self.directed(" · ".join(self._state(row)))
                 place = "_inside" if len(rows) > 1 else ""
-                self.table.insert("", "end", iid=d.key, tags=(self._color((row,)) + place,),
-                                  image=self._picture((row,)),
-                                  values=(name, self._via(d), d.ip or "—", d.key, self._last((row,))[0], state))  # fmt: skip
+                shown = name, self._via(d), d.ip or "—", d.key, self._last((row,))[0], state
+                lines.append((d.key, self._color((row,)) + place, self._picture((row,)), shown))
+        if tuple(line[0] for line in lines) == self.table.get_children():  # nothing jumps
+            for key, look, picture, shown in lines:
+                self.table.item(key, tags=(look,), image=picture, values=shown)
+        else:
+            place = self.table.yview()[0]
+            self.table.delete(*self.table.get_children())
+            for key, look, picture, shown in lines:
+                self.table.insert("", "end", iid=key, tags=(look,), image=picture, values=shown)
+            self.table.yview_moveto(place)
         if chosen and self.table.exists(chosen[0]):
             self.table.selection_set(chosen[0])
         self.status.configure(fg=self.colors["warn" if self.home.wifi_off or self.home.strangers else "text"])
@@ -408,7 +456,7 @@ class DevicesDialog:
         self._show_own()
         shown = self.status["text"]
         self.status.configure(text=shown + "\n" * (breaks - shown.count("\n")))
-        self._fit()  # new devices make the lines above the table longer
+        self._fit(still)  # new devices make the lines above the table longer
         self._selected()
 
     def _color(self, rows):
@@ -444,7 +492,8 @@ class DevicesDialog:
         states = [part for row in rows for part in self._state(row)]
         states = [part for part in dict.fromkeys(states) if part != text("device_made_up")]
         # Only the strongest of these is said about all of them together.
-        about = [text("device_" + state) for state in ("busy", "online", "quiet", "away")]
+        shared = [text("device_shared", way=way) for way in dict.fromkeys(shared_way(self.home, row) for row in rows) if way]
+        about = [text("device_busy"), *shared, *(text("device_" + state) for state in ("online", "quiet", "away"))]
         there = [state for state in about if state in states]
         states = [state for state in states if state not in there[1:]]
         return self.directed(" · ".join(states))
@@ -610,6 +659,8 @@ class DevicesDialog:
 
         if self.window.worker:  # the timer of the window ends a cut right now
             return self.problem.say(text("router_busy"))
+        self.turn += 1
+        self.window.stop_aside.set()  # it logs out and makes room
         self.problem.say("")
         self.window.run(lambda service: action(Control(service)), finished, quiet=True, failed=failed)
         self.status.say(text("ui_working"))
@@ -619,7 +670,60 @@ class DevicesDialog:
     def _show(self, home):
         self.home, self.counting = home, bool(home.usage)
         self._fill()
-        self._measure_later(usage.WAIT)
+        self._say_fresh()
+        self._measure_later(min(usage.WAIT, self._pause) if self.window.settings.live else usage.WAIT)
+
+    # --- by itself ------------------------------------------------------------------
+
+    @property
+    def _pause(self):
+        return int(self.window.settings.live_seconds)
+
+    def _switch_live(self):
+        try:
+            self.window.settings = config.update({"live": self.live.get()})
+        except (AppError, OSError) as e:
+            self.live.set(not self.live.get())
+            return self.problem.say(e)
+        if self.live.get():
+            return self._measure_later(0)
+        self.window.stop_aside.set()
+        return self._stop_timer()
+
+    def _say_fresh(self, problem=None):
+        now = f"{datetime.now():%H:%M:%S}"
+        self.fresh.configure(text=self.directed(text("live_waits") if problem else text("live_at", time=now)))
+
+    def _gone(self):
+        self._stop_timer()
+        self.window.stop_aside.set()
+
+    def _follow(self):
+        """Read the list again without a button being pressed. What the user does meanwhile comes
+        first: the answer is then thrown away, and the next one is asked for later."""
+        turn, home = self.turn, self.home
+
+        def finished(found, problem):
+            if not self.window.is_open(self.box):
+                return
+            waited, self.counting = self.counting, False
+            if problem and problem.code not in PASSING:
+                self.live.set(False)  # only in this dialog: the setting stays as it is
+                self.fresh.configure(text="")
+                return self.problem.say(problem)
+            free = turn == self.turn and not self.window.worker and self.box.grab_current() is self.box
+            if self.window.settings.live and not self.timer:
+                self._measure_later(self._pause)
+            if found and free:
+                with contextlib.suppress(AppError):  # a name may have changed since
+                    found = found.with_book(household.book())
+                self.home = found
+            if free and (found or waited):
+                self._fill(self.status["text"].count("\n"), still=True)
+            if free and (found or problem.code != "cancelled"):
+                self._say_fresh(problem)
+
+        self.window.look_aside(lambda service: Control(service).follow(home), finished)
 
     def _measure_later(self, seconds):
         self._stop_timer()
@@ -636,8 +740,11 @@ class DevicesDialog:
         self.timer = None
         if not self.window.is_open(self.box):
             return
-        if self.window.worker or self.box.grab_current() is not self.box:
+        away = self.window.root.state() == "iconic"
+        if self.window.worker or self.window.aside or away or self.box.grab_current() is not self.box:
             return self._measure_later(2)
+        if self.window.settings.live and self.home:
+            return self._follow()
 
         def finished(found):
             self.counting = False

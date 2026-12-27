@@ -497,7 +497,7 @@ def test_the_window_opens_at_full_size_unless_told_otherwise(monkeypatch):
             action(*values)
 
     class Stub:
-        worker = None
+        worker = aside = None
 
         def __init__(self, root):
             self.settings = config.load()

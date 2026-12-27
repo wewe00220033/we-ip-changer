@@ -11,11 +11,11 @@ from test_gui import window  # noqa: F401
 from test_gui_devices import devices  # noqa: F401
 from test_gui_home import badge, look
 
-from we_ip_changer import gui_devices, gui_home, household, i18n, icons, measures, network, usage
+from we_ip_changer import config, gui_devices, gui_home, household, i18n, icons, measures, network, usage
 from we_ip_changer.devices import Device
 from we_ip_changer.errors import AppError
 from we_ip_changer.routers.huawei_hg630 import parse_devices, parse_traffic
-from we_ip_changer.usage import BUSY, WIFI, Count, Use, flow, judge
+from we_ip_changer.usage import WIFI, Count, Use, busy_from, flow, judge
 
 MB = 1_000_000
 
@@ -24,9 +24,9 @@ def device(key, port="SSID1", active=True):
     return Device(key, key, "", active, "DHCP", 0, port)
 
 
-def counts(ways, own=None, seconds=10, own_before=(0, 0)):
+def counts(ways, own=None, seconds=10, own_before=(0, 0), size=1000):
     """Two counts, with these (bytes to the devices, bytes from them) in between."""
-    full = {name: (down, up, down // 1000, up // 1000) for name, (down, up) in ways.items()}
+    full = {name: (down, up, down // size, up // size) for name, (down, up) in ways.items()}
     old = Count(1000, dict.fromkeys(ways, (0, 0, 0, 0)), {PC: own_before} if own else {})
     return old, Count(1000 + seconds, full, {PC: own} if own else {})
 
@@ -53,7 +53,7 @@ def test_the_only_one_on_a_busy_way_is_busy():
 def test_what_this_computer_moved_is_taken_off():
     two = [device(PC), device(PHONE)]
     assert states(judge(*counts({WIFI: (5 * MB, 0)}, own=(1000, 0)), two, {PC})) == {PC: False, PHONE: True}
-    assert states(judge(*counts({WIFI: (50_000, 0)}, own=(20_000, 0)), two, {PC})) == {PC: False, PHONE: False}
+    assert states(judge(*counts({WIFI: (40_000, 0)}, own=(20_000, 0)), two, {PC})) == {PC: False, PHONE: False}
     # Both count a little differently, so a small rest beside a lot of its own says nothing.
     assert states(judge(*counts({WIFI: (10 * MB, 0)}, own=(9 * MB, 0)), two, {PC})) == {PC: True}
     assert states(judge(*counts({WIFI: (9 * MB, 0)}, own=(9 * MB, 0)), two, {PC})) == {PC: True}
@@ -74,8 +74,44 @@ def test_a_card_that_cannot_be_trusted_is_one_of_the_devices(own, before):
 
 
 def test_the_limit():
-    for speed, busy in ((BUSY - 1, False), (BUSY, True)):
+    for speed, busy in ((busy_from(1) - 1, False), (busy_from(1), True)):
         assert states(judge(*counts({WIFI: (speed * 10, 0)}), [device(PHONE)], set())) == {PHONE: busy}
+
+
+# Measured on a real HG630 V2 at night: bytes in a second on a cable port with four devices, and on
+# the Wi-Fi with this computer (its own count, the router's count, packets) and one phone.
+IDLE = 176, 182, 1371, 1283, 721, 521, 182, 171, 720, 912, 593, 1060, 2981, 418, 853
+BESIDE = ((66864, 77068, 198), (85444, 100652, 235), (141550, 161017, 367), (92878, 107888, 249), (62012, 71977, 204),
+          (70919, 84010, 229), (122958, 134579, 237), (109683, 123926, 216), (169689, 181686, 337), (116869, 138953, 260),
+          (102302, 118664, 246), (148707, 162003, 270), (81894, 91255, 185), (40913, 49133, 144), (42798, 51983, 145))
+
+
+@pytest.mark.parametrize("speed", IDLE)
+def test_real_idle_devices_are_quiet(speed):
+    four = [device(key, "LAN4") for key in (PC, PHONE, TV, GUEST)]
+    assert set(states(judge(*counts({"LAN4": (speed * 10, 0)}), four, set())).values()) == {False}
+
+
+@pytest.mark.parametrize("own, total, packets", BESIDE)
+def test_the_own_traffic_of_a_real_evening_is_not_taken_for_the_phone(own, total, packets):
+    old, new = Count(0, {WIFI: (0,) * 4}, {PC: (0, 0)}), Count(10, {WIFI: (total * 10, 0, packets * 10, 0)}, {PC: (own * 10, 0)})
+    assert states(judge(old, new, [device(PC), device(PHONE)], {PC})).get(PHONE) is not True
+
+
+def test_ordinary_use_shows_beside_a_busy_computer():
+    """The router counts about 60 bytes more for each packet, and not a share of everything. So a
+    phone with a small video is seen while this computer downloads."""
+    own, packets, phone = 2_500_000, 2000, 250_000
+    old = Count(0, {WIFI: (0,) * 4}, {PC: (0, 0)})
+    new = Count(10, {WIFI: ((own + packets * 60 + phone) * 10, 0, packets * 10, 0)}, {PC: (own * 10, 0)})
+    assert states(judge(old, new, [device(PC), device(PHONE)], {PC})) == {PC: True, PHONE: True}
+
+
+def test_light_use_counts():
+    """It took 8000 bytes in a second before."""
+    assert states(judge(*counts({WIFI: (50_000, 0)}), [device(PHONE)], set())) == {PHONE: True}
+    found = judge(*counts({WIFI: (60_000, 0)}), [device(PHONE), device(TV)], set())
+    assert states(found) == {PHONE: None, TV: None} and found[PHONE].among == 2
 
 
 # --- the counters -------------------------------------------------------------------------------
@@ -84,14 +120,14 @@ def test_the_limit():
 def test_a_counter_that_begins_again():
     old = Count(0, {WIFI: (2**32 - 1000, 10, 5000, 10)}, {})
     new = Count(10, {WIFI: (4000, 60, 5005, 11)}, {})
-    assert flow(old, new, WIFI) == usage.Flow(5000, 50, 10, True)
+    assert flow(old, new, WIFI) == usage.Flow(5000, 50, 10, True, 6)
 
 
 def test_a_restart_of_the_router_and_hours_with_many_packets_are_only_a_minimum():
     old = Count(0, {WIFI: (5000, 10, 5000, 10)}, {})
-    assert flow(old, Count(10, {WIFI: (700, 60, 7, 1)}, {}), WIFI) == usage.Flow(700, 60, 10, False)
+    assert flow(old, Count(10, {WIFI: (700, 60, 7, 1)}, {}), WIFI) == usage.Flow(700, 60, 10, False, 8)
     many = Count(18000, {WIFI: (6000, 10, 5000 + 2**32 // 1000, 10)}, {})
-    assert flow(old, many, WIFI) == usage.Flow(1000, 0, 18000, False), "it may have turned once unseen"
+    assert flow(old, many, WIFI) == usage.Flow(1000, 0, 18000, False, 2**32 // 1000), "it may have turned once unseen"
 
 
 def test_ways_that_come_and_go():
@@ -273,7 +309,10 @@ def test_a_person_is_busy_when_one_of_the_devices_is(devices, counted, fake):  #
 
 def test_nobody_is_blamed_when_several_share_a_busy_way(devices, counted):  # noqa: F811
     counted(WIFI=3 * MB)
-    assert {look(devices, key) for key in (PHONE, TV)} == {"on"} and badge(devices, PHONE, "device_online")
+    assert {look(devices, key) for key in (PHONE, TV)} == {"on"} and not badge(devices, PHONE, "device_busy")
+    assert badge(devices, PHONE, "device_shared", way=i18n.text("way_wifi"))
+    names = {str(image): name for name, image in devices.pictures.items()}
+    assert names[str(devices.table.item(PHONE, "image")[0])][:2] == ("wifi", "shared")
     devices.choose(PHONE)
     assert plain(i18n.text("use_among", speed=measures.speed(300_000), count=3)) in plain(devices.details["text"])
 
@@ -312,6 +351,7 @@ def test_the_place_of_the_numbers_is_taken_from_the_beginning(devices, window, c
 
 
 def test_a_problem_with_the_second_count_leaves_the_list_alone(devices, window, counted, fake):  # noqa: F811
+    window.settings = config.update({"live": False})
     devices.choose(TV)
     fake.other_admin = True
     devices._measure()
@@ -352,5 +392,5 @@ def test_the_pictures():
     pixels = zlib.decompress(data[data.index(b"IDAT") + 4 : data.index(b"IEND") - 8])
     assert (width, height) == (36, 16) and len(pixels) == 16 * (1 + 4 * 36)
     drawn = {name: icons.png((name,), 24) for name in icons.SHAPES}
-    assert len(set(drawn.values())) == 10
+    assert len(set(drawn.values())) == 11
     assert PC_IP not in str(data)

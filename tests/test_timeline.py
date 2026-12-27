@@ -329,7 +329,7 @@ def known(devices, window, fake, pace):  # noqa: F811
 
 def test_the_line_shows_how_long_ago(known):
     names = {str(image): name for name, image in known.pictures.items()}
-    assert plain(known.table.set(PHONE, "last")) == plain(text("glance_on", age="2h"))
+    assert plain(known.table.set(PHONE, "last")) == plain(text("glance_on", age=text("span_hour_2")))
     assert names[str(known.table.item(PHONE, "image")[0])][2] == "h"
     assert plain(known.table.set(TV, "last")) == text("glance_here") and names[str(known.table.item(TV, "image")[0])][2] == "s"
     known._filter("all")

@@ -30,6 +30,8 @@ def computed_keys():
     yield from ("group_" + group for group in config.GROUPS)
     yield from ("choice_" + method for method in METHODS)
     yield from ("choice_" + name for name in gui_devices.FILTERS)
+    yield from ("choice_" + name for name in config.FIELDS["live_seconds"].metadata["options"]())
+    yield from (key for key in KEYS if re.fullmatch(r"span_(minute|hour|day|month)_(\d+|few|many)", key))
     yield from (f"ui_watcher_{now}_{later}" for now in ("running", "stopped") for later in ("auto", "manual"))
     yield from ("hint_" + name for name in config.FIELDS if i18n.has("hint_" + name))
     yield from LOGIN_ERRORS.values()

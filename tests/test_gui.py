@@ -49,7 +49,7 @@ def window(monkeypatch, pace):
 
 def settle(w):
     deadline = time.time() + 15
-    while w.worker or not w.inbox.empty():
+    while w.worker or w.aside or not w.inbox.empty():
         assert time.time() < deadline, "the window is stuck"
         w.root.update()
         time.sleep(0.01)

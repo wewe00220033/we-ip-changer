@@ -336,7 +336,7 @@ def test_a_narrow_screen_loses_other_columns_before_names(devices, window, fake)
     fake.hosts.append(host("00:00:5E:00:53:20", "Somebodys-Very-Long-Phone-Name-Wireless", "192.168.1.20"))
     widths = devices.widths
     # Enough only for short names, and no more than the screen really has.
-    window.space = min(sum(widths.values()) - widths["mac"], window.root.winfo_screenwidth()), 5000
+    window.space = min(sum(widths.values()) - widths["mac"] + window.px(40), window.root.winfo_screenwidth()), 5000
     devices.refresh()
     window.settle()
     font = tkfont.Font(window.root, window.font(12))

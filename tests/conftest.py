@@ -1,3 +1,5 @@
+import gc
+import sys
 from datetime import datetime
 
 import pytest
@@ -17,6 +19,14 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("WE_IP_HOME", str(tmp_path / "home"))
     i18n.set_language("en")
     return tmp_path / "home"
+
+
+@pytest.fixture(autouse=True)
+def no_old_windows():
+    """What is left of closed windows is freed here. In the thread of a pretend router each of
+    their pictures would take a second, and the router would seem to be gone."""
+    if "tkinter" in sys.modules:
+        gc.collect()
 
 
 @pytest.fixture(autouse=True)

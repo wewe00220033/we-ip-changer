@@ -850,7 +850,14 @@ class Window:
         box.resizable(resizable, resizable)  # before the dark title bar, which this would undo
         _dress(box)
         box.bind("<Escape>", lambda _: box.destroy())
+        box.bind("<Destroy>", lambda event: self._closed(event.widget is box))
         return box, self._paragraph(box, 460, color)
+
+    def _closed(self, whole):
+        """Free the pictures of a dialog that was closed during work. If the worker's thread did
+        that, each picture would hold it up for a second."""
+        if whole and self.worker and not self.closed:
+            self.root.after_idle(gc.collect)
 
     def _place(self, box):
         """Centre a dialog over the window and make it the only active one."""

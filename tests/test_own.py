@@ -1,5 +1,10 @@
 """This computer in the list of devices: the strip above it, its place, its colour and its sign."""
 
+import gc
+import sys
+import threading
+import weakref
+
 import pytest
 from fake_router import MADE_UP, PC, PC_IP, PHONE, TV, host
 from test_gui import one_line, pump, walk, window  # noqa: F401
@@ -157,7 +162,9 @@ def test_nothing_in_the_strip_is_cut_off(window, linked, fake, monkeypatch, lang
     assert dialog.where.winfo_width() == wide, "nothing moves"
     dialog.strip.update_idletasks()
     assert dialog.strip.winfo_reqwidth() + 2 * window.px(20) <= window.space[0], "no wider than the screen"
-    for part in walk(dialog.strip):
+    seen = dialog.box.winfo_viewable()
+    assert seen or sys.platform != "win32"  # other systems show no dialog of a hidden window
+    for part in walk(dialog.strip) if seen else ():
         if isinstance(part, (gui.tk.Label, gui.tk.Button)):
             assert part.winfo_ismapped() and part.winfo_reqwidth() <= part.winfo_width() + 1, part["text"]
             assert part.winfo_reqheight() <= part.winfo_height() + 1, part["text"]
@@ -165,6 +172,24 @@ def test_nothing_in_the_strip_is_cut_off(window, linked, fake, monkeypatch, lang
         wide = dialog.measure_title(dialog.table.set(CARD + PC, "state"))
         assert wide <= dialog.table.column("state", "width") or dialog.wanted["name"] <= dialog.widths["name"]
     dialog.box.destroy()
+
+
+def test_a_window_closed_during_work_leaves_nothing_to_the_worker(window, linked):
+    """Its pictures are freed by the window, because each takes a second in another thread."""
+    dialog = gui_devices.DevicesDialog(window, gui.directed, gui.COLORS)
+    window.settle()
+    go, left = threading.Event(), [weakref.ref(p) for p in dialog.pictures.values()]
+    window.run(lambda service: go.wait(20), lambda result: None, quiet=True)
+    gc.disable()  # not by chance
+    try:
+        dialog.box.destroy()
+        del dialog
+        window.root.update()
+        assert window.worker and not any(p() for p in left)
+    finally:
+        gc.enable()
+        go.set()
+        window.settle()
 
 
 def test_a_name_wider_than_a_line_is_divided(window):

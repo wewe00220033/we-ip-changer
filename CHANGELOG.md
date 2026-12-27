@@ -8,6 +8,7 @@ Tested against a fake router only.
 - The MAC address is the one that the router lists for the address in use. While the router does not list it, the strip shows the IP address alone and says so. It never shows the MAC of another network card.
 - **Your own card is easy to find:** this computer, and everything that belongs to the same person, is magenta with a yellow sign that nothing else has. Before, a person with this computer was almost as blue as any other person. It keeps this colour when it is cut, and is the first in the list as before.
 - With large text, the state of a person with several devices is no longer cut off while other columns have room.
+- Closing the list of devices during work can no longer hold that work up.
 - Update the Android app to 0.10.0 for the same there.
 
 ## 0.14.0

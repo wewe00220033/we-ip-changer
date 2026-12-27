@@ -62,6 +62,7 @@ class DevicesDialog:
         self.box, self.problem = window._dialog("ui_devices", resizable=True)
         self.box.reopen = lambda: DevicesDialog(window, directed, colors, self.home)
         self.timer = None  # until the second count
+        self.box.bind("<Destroy>", lambda event: event.widget is self.box and self._stop_timer(), add="+")
         self.counting = False  # is it still to come?
         self.covers = False  # as large as the maximised window behind it
         self._draw()
@@ -621,10 +622,13 @@ class DevicesDialog:
         self._measure_later(usage.WAIT)
 
     def _measure_later(self, seconds):
-        root = self.window.root
+        self._stop_timer()
+        self.timer = self.window.root.after(seconds * 1000, self._measure)
+
+    def _stop_timer(self):
         if self.timer:
-            root.after_cancel(self.timer)
-        self.timer = root.after(seconds * 1000, self._measure)
+            self.window.root.after_cancel(self.timer)
+        self.timer = None
 
     def _measure(self):
         """The second count, which tells who is busy now. It waits while the user is answering a

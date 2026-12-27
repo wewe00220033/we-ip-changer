@@ -336,7 +336,7 @@ def test_a_narrow_screen_loses_other_columns_before_names(devices, window, fake)
     fake.hosts.append(host("00:00:5E:00:53:20", "Somebodys-Very-Long-Phone-Name-Wireless", "192.168.1.20"))
     widths = devices.widths
     # Enough only for short names, and no more than the screen really has.
-    window.space = min(sum(widths.values()) + window.px(60), window.root.winfo_screenwidth()), 5000
+    window.space = min(sum(widths.values()) - widths["mac"], window.root.winfo_screenwidth()), 5000
     devices.refresh()
     window.settle()
     font = tkfont.Font(window.root, window.font(12))
@@ -349,18 +349,34 @@ def test_a_narrow_screen_loses_other_columns_before_names(devices, window, fake)
     assert devices.box.winfo_reqwidth() <= window.space[0]
 
 
+def test_empty_room_goes_before_a_whole_column(devices, window):
+    window.space = 9000, 5000
+    devices.fitted = None
+    devices.refresh()
+    window.settle()
+    enough = sum(devices.wanted.values()) + devices.bar.winfo_reqwidth() + window.px(48) + devices.signs
+    devices.widths["state"] += 400  # room for words that nothing says now
+    window.space = enough, 5000
+    devices.fitted = None
+    devices.refresh()
+    window.settle()
+    assert "mac" in devices.table["displaycolumns"]
+    assert sum(devices.wanted.values()) <= enough
+
+
 def test_empty_room_goes_before_a_part_of_a_name(devices, window, fake):  # noqa: F811
     fake.hosts.append(host("00:00:5E:00:53:20", "Somebodys-Very-Long-Phone-Name-Wireless", "192.168.1.20"))
     font, widths = tkfont.Font(window.root, window.font(12)), devices.widths
     name = font.measure(devices.directed("Somebodys-Very-Long-Phone-Name-Wireless"))
-    # The other columns are gone, and the state may not have all the room for its longest words.
+    # The state may not have all the room for its longest words, so some columns are gone.
     window.space = name + widths["state"] + widths["last"] + devices.signs + window.px(40), 5000
     devices.refresh()
     window.settle()
     table = devices.table
-    assert list(table["displaycolumns"]) and set(table["displaycolumns"]) == {"name", "state", "last"}
+    shown = set(map(str, table["displaycolumns"]))
+    assert shown >= {"name", "state", "last"} and "mac" not in shown
     for key in table.get_children():
-        for column in ("name", "state", "last"):
+        for column in shown:
             assert font.measure(table.set(key, column)) < devices.wanted[column], column
 
 

@@ -309,7 +309,9 @@ def test_a_refused_login_is_never_tried_again(devices, window, fake):  # noqa: F
 
 
 def test_nothing_moves_while_all_fits(devices, window, fake, pace, monkeypatch):  # noqa: F811
-    moved = []
+    moved, devices.fitted, window.space = [], None, (3000, 2000)  # on a small screen it may not fit
+    devices.refresh()
+    window.settle()
     monkeypatch.setattr(type(window), "_place", lambda self, box: moved.append(box))
     monkeypatch.setattr(devices, "_place_own", lambda: moved.append("own"))
     lines = devices.table.get_children()

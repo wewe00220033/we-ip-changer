@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.16.0
+
+The limit between quiet and busy was measured on a real HG630 V2, which was not changed. Everything else was tested against a fake router only.
+
+- **The list refreshes by itself** every 15 seconds while it is open, so whoever joins, leaves or begins to use the internet shows without a button. A switch above the list turns it off, and the settings have 10, 15 or 30 seconds. It stops when the list is closed, while a question is open and during any action, and a button that you press always comes first. The router takes one login at a time, so each look logs in for about 3 seconds and out again. A password that the router refuses is not tried again.
+- **Light use counts:** a device is busy from about 3.5 kB in a second, and no longer from 8. What this computer moved itself is taken off more exactly, so a phone with a small video is seen while the computer downloads.
+- **Shared activity:** when several devices share a busy connection, each one says so, for example "shared activity on the Wi-Fi". Nobody is guessed, as before.
+- **Last activity in words:** "active 5 minutes ago" or "online for 2 hours and a half".
+- **Cut now or later:** in 5 minutes, 15 minutes, an hour or any other time.
+- **Longer cuts,** up to 30 days for a device or a person. The router can only count six days, so the program, its watcher or the Android app has to be opened once in the last six days of the cut. The question before the cut says so. Then the router ends it by itself.
+- **Several periods in a day** for a device or a person, up to six, on every day or on days that you choose, also in the middle of the day.
+- **Repeated cuts:** so many times in an hour or a day, regular or at random times, each for as long as you choose and with at least five minutes between them, for this round only or until you stop them. This computer and protected devices cannot have them.
+- Cuts for later, periods and repeats are started by the watcher, so **the computer must be on** when they begin. Each one is given to the router with its end, so the internet comes back on time even when the computer is turned off in the middle. One list shows all of them, each with a button that stops it at once.
+- **Three themes:** dark blue as before, calm charcoal and dark green. The colours that say something are the same in all of them.
+- Update the Android app to 0.11.0. An older one shows a long cut correctly, but cannot tell the router its end.
+
 ## 0.15.0
 
 Tested against a fake router only.

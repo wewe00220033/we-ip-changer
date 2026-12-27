@@ -94,6 +94,7 @@ class DevicesDialog:
         self.buttons = {}
         self.filters = tk.Frame(box, bg=card)
         self.filters.pack(fill="x", pady=(w.px(8), 0))
+        self.gaps = [(self.filters, 8)]
         for name in FILTERS:
             button = self._button(self.filters, text("choice_" + name), "plain", lambda n=name: self._filter(n))
             button.pack(side=w.start, padx=w._after(8))
@@ -107,6 +108,7 @@ class DevicesDialog:
         self._own_strip(self.own_place)
         middle = tk.Frame(box, bg=card)
         middle.pack(fill="both", expand=True, pady=(w.px(8), 0))
+        self.gaps.append((middle, 8))
         self._table(middle)
         self.details = w._paragraph(box, 800)
         self.details.pack(anchor=w.anchor, pady=(w.px(6), 0))
@@ -131,12 +133,12 @@ class DevicesDialog:
             )),
         ):  # fmt: skip
             row = self._buttons(actions, title)
-            row.pack_configure(pady=(w.px(8), 0))
+            self.gaps.append((row, 8))
         last = self._buttons((
             ("ui_refresh", "plain", self.refresh), ("ui_report", "plain", self.report),
             ("ui_guest_wifi", "plain", self.guest_network), ("ui_dns", "plain", self.home_dns),
         ))  # fmt: skip
-        last.pack_configure(pady=(w.px(12), 0))
+        self.gaps.append((last, 12))
         self._button(last, text("ui_close"), "plain", box.destroy).pack(side=w.end)
         self.live = tk.BooleanVar(box, w.settings.live)
         self.auto = tk.Frame(box, bg=card)
@@ -239,13 +241,14 @@ class DevicesDialog:
         wanted["state"] = max(wanted["state"], *(size + w.px(24) for size in said["state"]), 0)
         wanted["last"] = max(wanted["last"], *(self.measure(age) + w.px(24) for age in ages), 0)
         edges = self.bar.winfo_reqwidth() + 2 * w.px(20) + w.px(8) + self.signs
+        # These two can give up what they do not need now, before a whole column has to go.
+        spared = {name: wanted[name] - w.px(24) - max(self.measure_title(self.directed(text("column_" + name))), *sizes, 0)
+                  for name, sizes in said.items()}  # fmt: skip
         for spare in ("mac", "via", "ip"):  # the explanation and the copy buttons still have these
-            if sum(wanted.values()) + edges > w.space[0]:
+            if sum(wanted.values()) - sum(spared.values()) + edges > w.space[0]:
                 del wanted[spare]
-        for name, sizes in said.items():  # no more than they need now
-            over = max(sum(wanted.values()) + edges - w.space[0], 0)
-            title = self.measure_title(self.directed(text("column_" + name)))
-            wanted[name] -= min(over, wanted[name] - max([title, *sizes]) - w.px(24))
+        for name, most in spared.items():
+            wanted[name] -= min(max(sum(wanted.values()) + edges - w.space[0], 0), most)
         wanted["name"] -= max(sum(wanted.values()) + edges - w.space[0], 0)
         self.wanted = wanted
         self.table.configure(displaycolumns=_in_order(wanted))
@@ -259,11 +262,17 @@ class DevicesDialog:
         self.details.say(longest)
         self.details.configure(text=self.details["text"] + "\n" * 2)  # a cut adds a sentence
         lines = len(rows) + sum(len(rows) > 1 for rows in people)
-        for height in range(min(max(lines, USUAL_ROWS), MOST_ROWS), FEWEST_ROWS - 1, -1):
-            self.table.configure(height=height)
-            self.box.update_idletasks()
-            if self.box.winfo_reqheight() <= w.space[1]:
-                break
+        for part in (1, 0.4):  # a low screen gets smaller gaps before the buttons leave it
+            for widget, gap in self.gaps:
+                widget.pack_configure(pady=(w.px(gap * part), 0))
+            for height in range(min(max(lines, USUAL_ROWS), MOST_ROWS), FEWEST_ROWS - 1, -1):
+                self.table.configure(height=height)
+                self.box.update_idletasks()
+                if self.box.winfo_reqheight() <= w.space[1]:
+                    break
+            else:
+                continue
+            break
         self.details.configure(text=shown)
         if not self.covers:
             w._place(self.box)

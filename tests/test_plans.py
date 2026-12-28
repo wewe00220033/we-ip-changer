@@ -564,3 +564,19 @@ def test_whoever_comes_second_changes_nothing(control, fake, pace, ahead):
     assert control.cut_until((PHONE,), end) == ""
     assert json.dumps(fake.rules) == before
     assert {path for method, path, _ in fake.log[asked:] if method == "POST"} == {"/api/system/user_login", "/api/system/user_logout"}
+
+
+def test_what_is_over_does_not_come_back_from_the_phone():
+    plans.add(Plan(REPEAT, (PHONE,), at=in_the_future(), length=5, times=2, gap=5, again=False))
+    plans.add(Plan(ONCE, (PHONE,), at=in_the_future(), length=5))
+    found = given()
+    for one in found["plans"]:
+        one |= {"at": 1_772_474_400, "id": "old" + one["kind"]}
+    assert plans.news(*plans.read_given(found)) == ((), ())
+
+
+@pytest.mark.parametrize("change", [{"at": float("nan")}, {"at": 1e300}, {"last": -1}, {"periods": [[0, 99999]]}, {"periods": [[-1, 5]]}])
+def test_numbers_that_cannot_be_are_refused(change):
+    plans.add(Plan(HOURS, (PHONE,), periods=((600, 660),)))
+    one = given()["plans"][0]
+    assert code(lambda: plans.read_given({"plans": [one | change], "stopped": []})) == "plans_damaged"

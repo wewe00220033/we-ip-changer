@@ -90,7 +90,7 @@ class Plan:
             return self
         size = ROUNDS[self.per] * MINUTE
         begin = self.at + (now - self.at) // size * size
-        if self.round and not self.again and (begin != self.round or not self.coming(now)):
+        if not self.again and (begin != self.at or self.round and not self.coming(now)):
             return None
         if begin == self.round:
             return self
@@ -159,6 +159,8 @@ def _read(saved):
     pairs = {name: tuple(tuple(map(kind, pair)) for pair in saved[name]) for name, kind in (("periods", int), ("cuts", float))}
     plan = Plan(**{**saved, **pairs, "keys": tuple(map(str, saved["keys"])), "days": tuple(map(bool, saved["days"]))})
     if plan.kind not in (ONCE, HOURS, REPEAT) or len(plan.days) != 7 or any(len(p) != 2 for p in (*plan.periods, *plan.cuts)):
+        raise ValueError
+    if not all(0 <= minute < DAY for pair in plan.periods for minute in pair) or not all(0 <= t < 2**32 for t in (plan.at, plan.last)):
         raise ValueError
     try:
         check(plan)
@@ -253,8 +255,9 @@ def read_given(found):
 
 def news(new, gone):
     """What of it would change anything here: (plans to add, plans to stop)."""
-    here, over = {plan.id: plan for plan in load()}, {*stopped(), *gone}
-    return tuple(p for p in new if p.id not in here and p.id not in over), tuple(p for id, p in here.items() if id in gone)
+    here, over, now = {plan.id: plan for plan in load()}, {*stopped(), *gone}, time.time()
+    more = tuple(p for p in new if p.id not in here and p.id not in over and p.at_round(now))
+    return more, tuple(p for id, p in here.items() if id in gone)
 
 
 def take(new, gone):

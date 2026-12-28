@@ -398,6 +398,16 @@ def test_nobody_is_blamed_when_several_share_a_busy_way(devices, counted):  # no
     assert plain(i18n.text("use_among", speed=measures.speed(300_000), count=3)) in plain(devices.details["text"])
 
 
+def test_a_shared_way_is_still_told_when_it_is_quiet_again(devices, window, counted, pace):  # noqa: F811
+    counted(WIFI=3 * MB)
+    pace.time += 600
+    counted()
+    devices.choose(PHONE)
+    assert not badge(devices, PHONE, "device_shared", way=i18n.text("way_wifi")) and badge(devices, PHONE, "device_quiet")
+    said = plain(i18n.text("last_shared", time="|", age="|"))
+    assert all(part.strip() in plain(devices.details["text"]) for part in said.split("|"))
+
+
 def test_an_access_point_is_marked_and_taken_out(devices, counted, fake):  # noqa: F811
     for host in fake.hosts[1:3]:
         host["Layer2Interface"] = "LAN4"

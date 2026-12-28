@@ -281,7 +281,7 @@ class PlansTest {
         val link = Handover.back("http://192.168.1.5:8080", agenda, setOf(KID))
         assertTrue(link, Regex("http://192\\.168\\.1\\.5:8080/#take=[\\w-]+").matches(link))
         val sent = JSONObject(String(Base64.getUrlDecoder().decode(link.substringAfter("take="))))
-        assertEquals(setOf("plans", "stopped", "hubs"), sent.keySet())
+        assertEquals(setOf("plans", "stopped", "hubs", "prayers"), sent.keySet())
         val fields = JSONObject(given).keySet()
         assertEquals("only what the computer knows", fields, sent.getJSONArray("plans").getJSONObject(0).keySet())
     }

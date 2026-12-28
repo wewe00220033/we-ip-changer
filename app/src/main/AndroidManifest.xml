@@ -48,6 +48,12 @@
 
         <activity android:name=".DevicesActivity" android:exported="false" android:launchMode="singleTop" />
 
+        <!-- What is being chosen stays when the phone is turned. -->
+        <activity android:name=".PrayerActivity" android:exported="false" android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
+        <activity android:name=".PrayerEditActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
+
         <service
             android:name=".WorkService"
             android:exported="false"

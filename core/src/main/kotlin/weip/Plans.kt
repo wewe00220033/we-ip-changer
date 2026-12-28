@@ -317,14 +317,12 @@ class PlanRunner(
         done()
         return if (names.isEmpty()) null else PlanNews(Text.PLAN_CUT, names, window.to)
     }
-
-    private companion object {
-        /** What may be over in some minutes, such as a phone that is not at home, where another
-         * router may answer. That is noticed before the password is sent. After anything else the
-         * cut is given up, above all after a refused login: three of them lock the router. */
-        val PASSING = setOf(
-            Text.NO_WIFI, Text.ROUTER_UNREACHABLE, Text.CERTIFICATE_CHANGED, Text.LOGIN_DUPLICATE, Text.LOGIN_CROWDED, Text.SESSION_EXPIRED,
-            Text.REPLY_UNREADABLE, Text.CUT_UNCONFIRMED, Text.RESTORE_UNCONFIRMED, Text.ROUTER_CLOCK_WRONG,
-        )
-    }
 }
+
+/** What may be over in some minutes, such as a phone that is not at home, where another router may
+ * answer. That is noticed before the password is sent. After anything else the cut is given up,
+ * above all after a refused login: three of them lock the router. */
+internal val PASSING = setOf(
+    Text.NO_WIFI, Text.ROUTER_UNREACHABLE, Text.CERTIFICATE_CHANGED, Text.LOGIN_DUPLICATE, Text.LOGIN_CROWDED, Text.SESSION_EXPIRED,
+    Text.REPLY_UNREADABLE, Text.CUT_UNCONFIRMED, Text.RESTORE_UNCONFIRMED, Text.ROUTER_CLOCK_WRONG,
+)

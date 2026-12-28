@@ -11,6 +11,7 @@ import java.io.IOException
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.Inet4Address
+import java.net.Socket
 import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -69,6 +70,8 @@ class WifiNet(context: Context) : Net, AutoCloseable {
         (network ?: throw IOException("no Wi-Fi")).openConnection(url) as HttpURLConnection
 
     override fun datagram() = DatagramSocket().also { (network ?: throw IOException("no Wi-Fi")).bindSocket(it) }
+
+    override fun socket(): Socket = (network ?: throw IOException("no Wi-Fi")).socketFactory.createSocket()
 
     override fun close() = manager.unregisterNetworkCallback(callback)
 }

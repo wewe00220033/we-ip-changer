@@ -20,6 +20,9 @@ fun interface Net {
 
     /** For questions to a DNS server. */
     fun datagram(): DatagramSocket = DatagramSocket()
+
+    /** For the computer at home. */
+    fun socket(): Socket = Socket()
 }
 
 fun sha256(data: ByteArray): String =

@@ -8,6 +8,7 @@ import java.security.KeyStore
 import java.security.Security
 import java.time.DayOfWeek
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.Base64
 import java.util.Locale
@@ -478,6 +479,7 @@ class FakePace(var onSleep: (FakePace) -> Unit = {}) : Pace() {
 
     override fun now() = time
     override fun clock(): LocalDateTime = start.plusSeconds(time.toLong())
+    override fun moment() = clock().atZone(ZoneId.systemDefault()).toEpochSecond()
 
     override fun sleep(seconds: Int) {
         if (seconds > 0) onSleep(this)

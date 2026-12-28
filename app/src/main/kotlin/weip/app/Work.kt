@@ -15,6 +15,7 @@ import weip.Cancelled
 import weip.Changer
 import weip.Clock
 import weip.Control
+import weip.Done
 import weip.Home
 import weip.Kind
 import weip.Limits
@@ -26,11 +27,15 @@ import weip.Net
 import weip.Pace
 import weip.PlanNews
 import weip.PlanRunner
+import weip.PrayerNews
+import weip.PrayerRunner
 import weip.PublicLookup
 import weip.Sessions
 import weip.Text
 import weip.Updates
+import weip.Wish
 import weip.answers
+import weip.edit
 import weip.isNewer
 
 enum class Tone { PLAIN, GOOD, WARN, BAD }
@@ -418,12 +423,104 @@ object Work {
         }
     }
 
+    private fun prayers(app: Context, cut: (List<Wish>, List<Pair<List<String>, Long>>) -> Pair<List<Done>, Home> = { _, _ -> throw AppError(Text.NO_WIFI) }): PrayerRunner {
+        val settings = Settings(app)
+        // While the last talk with the computer went well, it gets a moment to come first.
+        val both = settings.prayerComputer != null && settings.prayerProblem == null && settings.prayerReady
+        return PrayerRunner(PrayerShelf(app), { System.currentTimeMillis() / 1000 }, { both }, cut)
+    }
+
+    /** When an alarm has to ring for the prayers. While the computer lacks a change, it should hear of
+     * it at the latest when the next cut would begin there. */
+    fun nextPrayer(context: Context, now: Long): Long? {
+        val change = if (Settings(context).prayerWaits) PrayerShelf(context).load().nextStart(now) else null
+        return listOfNotNull(prayers(context).next(now), change).minOrNull()
+    }
+
+    private fun announce(app: Context) = try {
+        prayers(app).announce().let { if (it.isNotEmpty()) Notices(app).soon(it) }
+    } catch (e: AppError) {
+        // It cannot be saved that it was said, so it would be said again and again.
+    }
+
+    /** What was changed here or there is the same on both afterwards. That the computer does not
+     * answer is no reason to stop: it is noted, and the screen says it. */
+    private fun meet(app: Context, net: Net?) {
+        val settings = Settings(app)
+        val computer = settings.prayerComputer ?: return
+        val changes = settings.prayerChanges
+        try {
+            val answer = computer.together(PrayerShelf(app).load(), net ?: throw AppError(Text.COMPUTER_SILENT))
+            PrayerShelf(app).edit { it.merge(answer.book, prefer = true) }
+            settings.met(answer.ready, changes)
+        } catch (e: AppError) {
+            settings.notMet(e.problem.text)
+        }
+    }
+
+    /** Everything about the prayers in one go. `show` gets the devices as they are afterwards. */
+    private fun pray(app: Context, pace: Pace, hand: Boolean, show: (Home) -> Unit): List<PrayerNews> {
+        var why: AppError? = null
+        val line = try {
+            connect(app)
+        } catch (e: AppError) {
+            why = e
+            null
+        } catch (e: Exception) {
+            why = AppError(Text.UNEXPECTED, e.javaClass.simpleName)
+            null
+        }
+        try {
+            meet(app, line?.net)
+            return prayers(app) { wishes, free ->
+                try {
+                    control(app, line ?: throw why!!, pace, Limits()) {}.cutBatch(wishes, free).also { show(it.second) }
+                } catch (e: AppError) {
+                    throw e
+                } catch (e: Exception) {
+                    throw AppError(Text.UNEXPECTED, e.javaClass.simpleName)
+                }
+            }.run(hand)
+        } finally {
+            line?.close()
+        }
+    }
+
+    /** What the user reads after a change by hand. */
+    private fun summary(app: Context, news: List<PrayerNews>, found: Home?): Result {
+        val now = System.currentTimeMillis() / 1000
+        val words = Settings(app).apply(app)
+        val one = news.firstOrNull { it.problem != null } ?: news.firstOrNull { it.text == Text.PRAYER_GUARDED } ?: news.firstOrNull { it.text == Text.PRAYER_CUT } ?: news.firstOrNull()
+        val still = found?.rows.orEmpty().filter { it.resting && it.cut == null }.map { it.name }.distinct()
+        fun said(tone: Tone, vararg args: String) = Result(Message(one!!.text, *args), tone)
+        return when {
+            one == null -> Result(Message(Text.PRAYER_SAVED), Tone.GOOD)
+            one.problem != null -> said(Tone.BAD, words.words(one.problem!!))
+            one.text == Text.PRAYER_FREED && still.isNotEmpty() -> Result(Message(Text.PRAYER_STILL_HOURS, still.joinToString(words.getString(R.string.comma))), Tone.WARN)
+            one.names.isEmpty() -> said(Tone.GOOD)
+            else -> said(
+                if (one.text == Text.PRAYER_GUARDED) Tone.WARN else Tone.GOOD,
+                words.moment(PrayerShelf(app).load().place, one.until, now), one.names.joinToString(words.getString(R.string.comma)),
+            )
+        }
+    }
+
     /** Carries out the cuts that are due now. An alarm calls this, so there may be no screen at all.
+     * With `hand` the user has just changed something about the prayers, and waits for it.
+     * `say` is for when nothing had to be done.
      * `done` is called when Android may let the phone sleep again. */
-    fun plans(context: Context, done: () -> Unit) {
+    fun plans(context: Context, hand: Boolean = false, say: Boolean = true, done: () -> Unit = {}) {
         val app = context.applicationContext
         if (busy) {
             PlanAlarm.arm(app, wait = 30_000)
+            return done()
+        }
+        announce(app)
+        val settings = Settings(app)
+        val prayers = prayers(app).waits(hand) || settings.prayerComputer != null && (hand || settings.prayerWaits)
+        if (!prayers && PlanShelf(app).load().plans.isEmpty()) {
+            PlanAlarm.arm(app)
+            if (hand && say) tell(Message(Text.PRAYER_SAVED), Tone.GOOD)
             return done()
         }
         val awake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "weip:plan")
@@ -449,11 +546,26 @@ object Work {
                 pause = 15 * 60_000L
                 listOf(PlanNews(Text.PLAN_PROBLEM, problem = e.problem))
             }
+            var found: Home? = null
+            val more = if (!prayers) emptyList() else try {
+                pray(app, now, hand) { found = it }
+            } catch (e: AppError) {
+                pause = 15 * 60_000L
+                listOf(PrayerNews(Text.PRAYER_PROBLEM, problem = e.problem))
+            }
             main.post {
                 busy = false
                 rested = SystemClock.elapsedRealtime()
                 endService(app)
-                Notices(app).run { news.forEach(::plan) }
+                Notices(app).run {
+                    news.forEach(::plan)
+                    if (!hand || onChange == null) more.forEach(::prayer)
+                }
+                found?.let {
+                    home = it
+                    looked = LocalTime.now()
+                }
+                if (hand && (say || more.isNotEmpty())) homeResult = summary(app, more, found)
                 PlanAlarm.arm(app, wait = pause)
                 onChange?.invoke()
                 awake.release()

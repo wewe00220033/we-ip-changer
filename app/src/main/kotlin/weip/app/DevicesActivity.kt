@@ -1,5 +1,6 @@
 package weip.app
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
@@ -24,6 +25,7 @@ import weip.NameAt
 import weip.Protective
 import weip.Row
 import weip.Text
+import weip.Who
 import weip.clockText
 import weip.edit
 import weip.endOf
@@ -39,6 +41,7 @@ class DevicesActivity : PlanScreen() {
     private var touched = false
     private var late = false // there is something new to draw
     private var agenda = Agenda() // as it was when the list was drawn
+    private var prayers = emptyMap<String, String>() // when the next prayer cut of each address is
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -52,6 +55,7 @@ class DevicesActivity : PlanScreen() {
         onClick(R.id.own_copy_ip) { copy(Work.home?.here ?: return@onClick) }
         onClick(R.id.own_copy_mac) { copy(Work.home?.own?.device?.key ?: return@onClick) }
         onClick(R.id.usage) { Work.home?.let(::openUsage) }
+        onClick(R.id.prayers) { startActivity(Intent(this, PrayerActivity::class.java)) }
         onClick(R.id.know_them) { edit { it.greet() } }
         onClick(R.id.cut_others) { if (othersCut) restoreHome() else cutHome(all = false) }
         onClick(R.id.cut_all) { if (Work.home?.allCut == true) restoreHome() else cutHome(all = true) }
@@ -155,6 +159,7 @@ class DevicesActivity : PlanScreen() {
         val list = findViewById<LinearLayout>(R.id.list)
         list.removeAllViews()
         agenda = agendas.load()
+        prayers = nextPrayers()
         val people = home?.people.orEmpty().filter { it.any(filter.takes) }
         for (rows in people) list.addView(card(home!!, rows))
         findViewById<View>(R.id.empty).visibility = if (home != null && people.isEmpty()) View.VISIBLE else View.GONE
@@ -314,6 +319,15 @@ class DevicesActivity : PlanScreen() {
     private fun planned(row: Row) =
         agenda.nextOf(row.device.key, System.currentTimeMillis() / 1000)?.let { Pill(getString(R.string.device_planned, moment(it)), Look.HOURS) }
 
+    private fun nextPrayers(): Map<String, String> {
+        val book = PrayerShelf(this).load()
+        val now = System.currentTimeMillis() / 1000
+        val found = book.plans.mapNotNull { plan -> book.coming(plan, now)?.let { plan to it.start } }.filter { (plan, _) -> plan.who == Who.THESE }
+        return found.sortedByDescending { it.second }.flatMap { (plan, at) -> (plan.keys + plan.people).map { it to moment(book.place, at, now) } }.toMap()
+    }
+
+    private fun prayer(row: Row) = (row.mates + row.device.key).firstNotNullOfOrNull(prayers::get)?.let { Pill(getString(R.string.device_prayer, it), Look.HOURS) }
+
     /** What there is to say about a device, the most important first. */
     private fun states(home: Home, row: Row): List<Pill> {
         fun said(words: Int, look: Look, condition: Boolean) = if (condition) Pill(getString(words), look) else null
@@ -335,6 +349,7 @@ class DevicesActivity : PlanScreen() {
             },
             hours.takeIf { !row.resting },
             planned(row),
+            prayer(row),
             said(R.string.device_hub, Look.HINT, row.hub),
             said(R.string.device_made_up, Look.HINT, row.device.madeUpMac),
             said(R.string.device_wifi_out, Look.NOTICE, home.wifiOff.isEmpty() && home.letsIn(row.device.key) == false && row.device.port.isEmpty()),

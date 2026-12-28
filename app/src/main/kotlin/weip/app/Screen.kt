@@ -197,7 +197,7 @@ abstract class Screen : Activity() {
         val agendas = PlanShelf(this)
         try {
             agendas.edit { it.shared() }
-            browse(Handover.back(to, agendas.load(), Shelf(this).load().hubs))
+            browse(Handover.back(to, agendas.load(), Shelf(this).load().hubs, PrayerShelf(this).load()))
         } catch (e: AppError) {
             Work.tell(e.problem, Tone.BAD)
         }
@@ -221,7 +221,12 @@ abstract class Screen : Activity() {
             text = note
             visibility = if (note.isEmpty()) View.GONE else View.VISIBLE
         }
-        val column = form.findViewById<LinearLayout>(R.id.choices)
+        addTo(form.findViewById(R.id.choices), choices)
+        show(title) { setView(form) }
+        return form
+    }
+
+    protected fun addTo(column: LinearLayout, choices: List<Choice>) {
         val waiting = ArrayDeque(choices)
         while (waiting.isNotEmpty()) {
             val one = waiting.removeFirst()
@@ -236,8 +241,6 @@ abstract class Screen : Activity() {
                 column.addView((layoutInflater.inflate(R.layout.action, column, false) as Button).also { fill(it, one) })
             }
         }
-        show(title) { setView(form) }
-        return form
     }
 
     private fun fill(button: Button, choice: Choice) = button.run {

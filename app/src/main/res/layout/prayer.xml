@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="18dp">
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+            <TextView style="@style/Words" android:layout_width="0dp" android:layout_weight="1" android:text="@string/ui_prayer"
+                android:textColor="@color/text" android:textSize="28sp" android:textStyle="bold" />
+            <Button android:id="@+id/back" style="@style/Action" android:layout_width="wrap_content"
+                android:layout_marginTop="0dp" android:paddingHorizontal="24dp" android:text="@string/back" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card">
+            <TextView android:id="@+id/headline" style="@style/Words" android:accessibilityLiveRegion="polite" />
+            <ProgressBar android:id="@+id/progress" style="@android:style/Widget.Material.ProgressBar.Horizontal"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:indeterminate="true" android:visibility="invisible" />
+            <TextView android:id="@+id/city" style="@style/Words" android:textColor="@color/text" android:textStyle="bold" />
+            <LinearLayout android:id="@+id/times" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical" />
+            <TextView android:id="@+id/warnings" style="@style/Words" android:layout_marginTop="8dp" android:textSize="17sp" />
+        </LinearLayout>
+
+        <Button android:id="@+id/new_cut" style="@style/Action" android:backgroundTint="@color/main" android:text="@string/ui_prayer_new" />
+        <LinearLayout android:id="@+id/list" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" />
+        <TextView android:id="@+id/empty" style="@style/Words" android:layout_marginTop="14dp" android:text="@string/prayer_none" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp"
+            android:baselineAligned="false">
+            <Button android:id="@+id/place" style="@style/Action.Half" android:text="@string/ui_prayer_place" />
+            <Space android:layout_width="12dp" android:layout_height="match_parent" />
+            <Button android:id="@+id/pause" style="@style/Action.Half" android:text="@string/ui_prayer_pause" />
+        </LinearLayout>
+        <LinearLayout style="@style/Card">
+            <TextView android:id="@+id/notes" style="@style/Words" android:textSize="17sp" />
+            <LinearLayout android:id="@+id/reliable" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

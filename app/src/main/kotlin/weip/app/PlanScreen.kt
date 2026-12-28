@@ -53,9 +53,9 @@ abstract class PlanScreen : Screen() {
         fun plan(kind: PlanKind) = Plan(kind, keys, person, sure = guarded)
     }
 
-    private fun chosen(on: Boolean) = if (on) R.color.main else R.color.plain
+    protected fun chosen(on: Boolean) = if (on) R.color.main else R.color.plain
 
-    private fun pick(minute: Int, chosen: (Int) -> Unit) {
+    protected fun pick(minute: Int, chosen: (Int) -> Unit) {
         clock = TimePickerDialog(this, { _, hour, rest -> chosen(hour * 60 + rest) }, minute / 60, minute % 60, true).also { it.show() }
     }
 
@@ -182,10 +182,7 @@ abstract class PlanScreen : Screen() {
         )
         if (!whom.guest) choices += Choice(getString(R.string.periods), R.color.main) { askPeriods(whom) }
         if (!whom.guest && !whom.guarded) choices += Choice(getString(R.string.repeat), R.color.main) { askRepeat(whom) }
-        if (!PlanAlarm.exact(this)) choices += Choice(getString(R.string.plans_exact)) { openExact() }
-        if (!getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) {
-            choices += Choice(getString(R.string.plans_battery)) { openBattery() }
-        }
+        choices += reliable()
         settings.computer?.let { choices += Choice(getString(R.string.plans_send)) { sendPlans(it) } }
         choices += Choice(getString(R.string.close))
         menu(getString(R.string.plans_of, isolated(whom.name)), note, choices)
@@ -193,6 +190,12 @@ abstract class PlanScreen : Screen() {
 
     @SuppressLint("InlinedApi") // only Android 12 and later say that alarms are not exact
     private fun openExact() = openSystem(ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", packageName, null))
+
+    /** What Android itself still needs for alarms that ring on time. */
+    protected fun reliable() = listOfNotNull(
+        if (PlanAlarm.exact(this)) null else Choice(getString(R.string.plans_exact)) { openExact() },
+        if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) null else Choice(getString(R.string.plans_battery)) { openBattery() },
+    )
 
     private fun openBattery() = ask(R.string.plans_battery, R.string.plans_battery_note, R.color.main) {
         openSystem(ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
@@ -304,53 +307,68 @@ abstract class PlanScreen : Screen() {
             plan = new
             follow()
         }
-        fun heading(words: Int) = (layoutInflater.inflate(R.layout.words, lines, false) as TextView).also {
-            it.setText(words)
+        Lines(lines).run {
+            either(R.string.repeat_per, R.string.repeat_per_hour, R.string.repeat_per_day) { change(plan.copy(per = if (it) Round.HOUR else Round.DAY)) }
+            number(R.string.repeat_times, plan.times, 1) { change(plan.copy(times = it)) }
+            number(R.string.repeat_length, plan.length, 5) { change(plan.copy(length = it)) }
+            number(R.string.repeat_gap, plan.gap, 5) { change(plan.copy(gap = it)) }
+            either(R.string.repeat_order, R.string.repeat_random, R.string.repeat_regular) { change(plan.copy(random = it)) }
+            either(R.string.repeat_until, R.string.repeat_until_stopped, R.string.repeat_until_round) { change(plan.copy(again = it)) }
+        }
+        follow()
+    }
+
+    /** Questions below each other, each with its answer in place. */
+    protected inner class Lines(private val lines: LinearLayout) {
+        fun heading(words: Int): TextView = heading(getString(words))
+
+        fun heading(words: String) = (layoutInflater.inflate(R.layout.words, lines, false) as TextView).also {
+            it.text = words
             lines.addView(it)
         }
-        fun either(words: Int, one: Int, two: Int, first: (Boolean) -> Plan) {
+
+        fun either(words: Int, one: Int, two: Int, now: Boolean = true, first: (Boolean) -> Unit) {
             heading(words)
             val pair = layoutInflater.inflate(R.layout.pair, lines, false)
             val buttons = listOf(R.id.one, R.id.two).map { pair.findViewById<Button>(it) }
             for ((button, label) in buttons.zip(listOf(one, two))) button.run {
                 setText(label)
-                backgroundTintList = getColorStateList(chosen(this === buttons[0]))
+                backgroundTintList = getColorStateList(chosen((this === buttons[0]) == now))
                 setOnClickListener {
                     for (each in buttons) each.backgroundTintList = getColorStateList(chosen(each === this))
-                    change(first(this === buttons[0]))
+                    first(this === buttons[0])
                 }
             }
             lines.addView(pair)
         }
-        fun number(words: Int, now: Int, step: Int, set: (Int) -> Plan) {
+
+        /** What is no number counts as 0. */
+        fun number(words: Int, now: Int, step: Int, least: Int = 1, set: (Int) -> Unit) = number(getString(words), now, step, least, set)
+
+        fun number(words: String, now: Int, step: Int, least: Int = 1, set: (Int) -> Unit): TextView {
             val label = heading(words)
             val line = layoutInflater.inflate(R.layout.number, lines, false)
             val field = line.findViewById<EditText>(R.id.number)
             field.id = View.generateViewId() // the same form is there several times
             label.labelFor = field.id
+            if (least < 0) field.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
             field.setText("$now")
             fun value() = field.text.toString().toIntOrNull() ?: 0
             for ((id, name) in listOf(R.id.less to R.string.less_of, R.id.more to R.string.more_of)) line.findViewById<Button>(id).run {
-                contentDescription = getString(name, getString(words))
+                contentDescription = getString(name, words)
                 setOnClickListener {
                     val old = value()
-                    field.setText("${if (id == R.id.more) (old / step + 1) * step else maxOf((old - 1) / step * step, 1)}")
+                    field.setText("${if (id == R.id.more) (old.floorDiv(step) + 1) * step else maxOf((old - 1).floorDiv(step) * step, least)}")
                 }
             }
             field.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {}
-                override fun afterTextChanged(text: Editable?) = change(set(value()))
+                override fun afterTextChanged(text: Editable?) = set(value())
             })
             lines.addView(line)
+            return label
         }
-        either(R.string.repeat_per, R.string.repeat_per_hour, R.string.repeat_per_day) { plan.copy(per = if (it) Round.HOUR else Round.DAY) }
-        number(R.string.repeat_times, plan.times, 1) { plan.copy(times = it) }
-        number(R.string.repeat_length, plan.length, 5) { plan.copy(length = it) }
-        number(R.string.repeat_gap, plan.gap, 5) { plan.copy(gap = it) }
-        either(R.string.repeat_order, R.string.repeat_random, R.string.repeat_regular) { plan.copy(random = it) }
-        either(R.string.repeat_until, R.string.repeat_until_stopped, R.string.repeat_until_round) { plan.copy(again = it) }
-        follow()
     }
 
     // --- hours that come back every week, which the router keeps -----------------------------------
@@ -415,7 +433,7 @@ abstract class PlanScreen : Screen() {
     }
 
     /** A box for each day, as a calendar has them. */
-    private fun week(week: LinearLayout, now: List<Boolean>, changed: (List<Boolean>) -> Unit) {
+    protected fun week(week: LinearLayout, now: List<Boolean>, changed: (List<Boolean>) -> Unit) {
         var days = now
         val names = resources.getStringArray(R.array.days)
         for (some in weekOrder().chunked(if (settings.textSize > 100) 2 else 3)) {

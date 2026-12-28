@@ -14,6 +14,8 @@ class Handover(
     val plans: List<Plan> = emptyList(),
     val stopped: List<String> = emptyList(), // the ids of plans that were stopped there
     val from: String? = null, // where the page is, such as http://192.168.1.5:8080
+    val prayers: PrayerBook? = null, // null from a program before 0.18.0, or when the link had no room
+    val key: String? = null, // for `Computer`
 ) {
 
     /** What it changes, in words for the user, sorted: the list itself has no order. */
@@ -54,6 +56,8 @@ class Handover(
                 if (saved.has("plans")) saved.getJSONArray("plans").objects().map { Plan.read(it) ?: throw AppError(Text.HANDOVER_DAMAGED) } else emptyList(),
                 if (saved.has("stopped")) saved.getJSONArray("stopped").let { list -> (0 until list.length()).map { id(list.get(it)) } } else emptyList(),
                 saved.optString("from").takeIf { it.startsWith(HTTP) && isHome(it.removePrefix(HTTP)) },
+                saved.optJSONObject("prayers")?.let(PrayerBook::read),
+                saved.optString("pass").takeIf { KEY.matches(it) },
             )
         } catch (e: JSONException) {
             throw AppError(Text.HANDOVER_DAMAGED)
@@ -62,12 +66,15 @@ class Handover(
         }
 
         /** Opens the page of the computer with what this phone has. No server sees what is behind the #. */
-        fun back(from: String, agenda: Agenda, hubs: Set<String>): String {
-            val text = toJson(mapOf("plans" to agenda.plans.map { it.toMap() }, "stopped" to agenda.stopped, "hubs" to hubs))
+        fun back(from: String, agenda: Agenda, hubs: Set<String>, prayers: PrayerBook = PrayerBook()): String {
+            val text = toJson(
+                mapOf("plans" to agenda.plans.map { it.toMap() }, "stopped" to agenda.stopped, "hubs" to hubs, "prayers" to prayers.toMap()),
+            )
             return "$from/#take=" + Base64.getUrlEncoder().withoutPadding().encodeToString(text.toByteArray())
         }
 
         private const val HTTP = "http://"
+        private val KEY = Regex("[0-9a-f]{64}")
 
         private fun addresses(list: org.json.JSONArray) = (0 until list.length()).map { address(list.get(it)) }.toSet()
 

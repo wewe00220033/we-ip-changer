@@ -26,9 +26,8 @@ fun Context.words(message: Message): String =
     getString(id(message.text), *message.args.map(::isolated).toTypedArray())
 
 /** A time as people say it: "today 21:30". */
-fun Context.moment(at: LocalDateTime): String {
+fun Context.moment(at: LocalDateTime, today: LocalDate = LocalDate.now()): String {
     val time = isolated(String.format(Locale.ROOT, "%02d:%02d", at.hour, at.minute))
-    val today = LocalDate.now()
     return when (at.toLocalDate()) {
         today -> getString(R.string.today, time)
         today.plusDays(1) -> getString(R.string.tomorrow, time)
@@ -215,6 +214,18 @@ private fun id(text: Text) = when (text) {
     Text.PLAN_MISSED -> R.string.plan_missed
     Text.PLAN_WAITS -> R.string.plan_waits
     Text.PLAN_PROBLEM -> R.string.plan_problem
+    Text.PRAYER_NOBODY -> R.string.prayer_nobody
+    Text.PRAYER_NOTHING -> R.string.prayer_nothing
+    Text.PRAYER_LENGTH -> R.string.prayer_length
+    Text.PRAYER_CUT -> R.string.prayer_cut
+    Text.PRAYER_ASLEEP -> R.string.prayer_asleep
+    Text.PRAYER_GUARDED -> R.string.prayer_guarded
+    Text.PRAYER_FREED -> R.string.prayer_freed
+    Text.PRAYER_PROBLEM -> R.string.prayer_problem
+    Text.PRAYER_SAVED -> R.string.prayer_saved
+    Text.PRAYER_STILL_HOURS -> R.string.prayer_still_hours
+    Text.COMPUTER_SILENT -> R.string.computer_silent
+    Text.COMPUTER_KEY -> R.string.computer_key
     Text.DONE_PLAN -> R.string.done_plan
     Text.DONE_PLAN_STOPPED -> R.string.done_plan_stopped
     Text.DONE_PLAN_STOPPED_BOTH -> R.string.done_plan_stopped_both

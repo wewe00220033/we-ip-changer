@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/buttons" style="@style/Card">
+    <TextView android:id="@+id/name" style="@style/Words" android:textColor="@color/text" android:textSize="19sp" android:textStyle="bold" />
+    <TextView android:id="@+id/details" style="@style/Words" android:layout_marginTop="4dp" android:textColor="@color/dim" android:textSize="17sp" />
+    <TextView android:id="@+id/state" style="@style/Words" android:layout_marginTop="4dp" />
+</LinearLayout>

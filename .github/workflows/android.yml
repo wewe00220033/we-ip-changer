@@ -103,6 +103,7 @@ jobs:
             adb shell settings put global hide_error_dialogs 1
             adb shell settings put system font_scale 1.1 && sleep 3
             adb shell settings put system font_scale 1.0 && sleep 3
+            adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS
             bash .github/gradle.sh :app:connectedReleaseAndroidTest
             adb pull /sdcard/weip pictures || { sleep 5; rm -rf pictures; adb pull /sdcard/weip pictures; } || echo "::warning::the tests passed, but their pictures are missing"
       - if: failure()

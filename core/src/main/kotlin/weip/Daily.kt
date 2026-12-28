@@ -1,6 +1,7 @@
 package weip
 
 import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
 
 private const val DAY = 24 * 60
 
@@ -38,6 +39,11 @@ data class Daily(val start: Int, val end: Int, val days: List<Boolean> = List(7)
         if (start == 0) return days[day] && minute < end
         return days[day] && minute >= start || days[(day + 6) % 7] && minute < end
     }
+
+    /** Is there a whole minute between these moments that the hours do not cover? */
+    fun leaves(start: LocalDateTime, end: LocalDateTime): Boolean =
+        generateSequence(start.plusSeconds(59).truncatedTo(ChronoUnit.MINUTES)) { it.plusMinutes(1) }
+            .takeWhile { !it.isAfter(end.minusMinutes(1)) }.any { !offAt(it) }
 
     /** The same hours on a clock that is this much ahead, perhaps on another day. */
     fun shifted(minutes: Int): Daily {

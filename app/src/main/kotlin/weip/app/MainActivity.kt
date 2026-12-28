@@ -19,6 +19,7 @@ import weip.AppError
 import weip.Event
 import weip.Handover
 import weip.Plan
+import weip.PrayerPlan
 import weip.ROUTERS
 import weip.Report
 import weip.Updates
@@ -220,8 +221,19 @@ class MainActivity : Screen() {
         }
         val agendas = PlanShelf(this)
         val (more, less) = agendas.load().news(gift, System.currentTimeMillis() / 1000)
+        val shelf = PrayerShelf(this)
+        val seconds = System.currentTimeMillis() / 1000
+        val here = shelf.load().tidy(seconds)
+        val there = try {
+            gift.prayers?.let { here.merge(it, prefer = true).tidy(seconds) } ?: here
+        } catch (e: AppError) {
+            return tell(R.string.handover, words(e.problem))
+        }
+        val prayers = here.news(there)
+        // Asked about even when nothing else is new: from then on the two talk by themselves.
+        val pair = gift.from?.takeIf { gift.key != null && settings.prayerComputer?.same(it, gift.key!!) != true }
         settings.computer = gift.from ?: settings.computer
-        if (news.isEmpty && more.isEmpty() && less.isEmpty()) {
+        if (news.isEmpty && more.isEmpty() && less.isEmpty() && prayers.isEmpty && pair == null) {
             try {
                 agendas.edit { it.take(gift, System.currentTimeMillis() / 1000) } // what the computer has dealt with
             } catch (e: AppError) {
@@ -238,6 +250,9 @@ class MainActivity : Screen() {
                 "• " + getString(R.string.handover_plan, plan.keys.map { isolated(names[it] ?: it) }.distinct().joinToString(getString(R.string.comma)), describe(plan))
             },
         )
+        fun cuts(words: Int, all: List<PrayerPlan>) = if (all.isEmpty()) null else getString(
+            words, all.joinToString("\n") { "• " + getString(R.string.handover_plan, whom(it, names), rules(it)) + if (it.enabled) "" else " " + getString(R.string.prayer_off) },
+        )
         val note = listOfNotNull(
             listed(R.string.handover_named, news.named.map(::isolated)),
             listed(R.string.handover_renamed, news.renamed.map { (old, new) -> getString(R.string.handover_one, isolated(old), isolated(new)) }),
@@ -245,20 +260,28 @@ class MainActivity : Screen() {
             listed(R.string.handover_hubs, news.hubs.map(::isolated)),
             plans(R.string.handover_plans, more),
             plans(R.string.handover_stopped, less),
-            getString(if (more.isEmpty()) R.string.handover_note else R.string.handover_note_plans),
+            cuts(R.string.handover_prayers, prayers.more),
+            cuts(R.string.handover_prayers_gone, prayers.less),
+            if (prayers.place) getString(R.string.prayer_news_place) else null,
+            if (prayers.marks) getString(R.string.prayer_news_marks) else null,
+            pair?.let { getString(R.string.handover_computer, isolated(it.removePrefix("http://"))) },
+            getString(if (more.isEmpty() && prayers.more.isEmpty()) R.string.handover_note else R.string.handover_note_plans),
         ).joinToString("\n\n")
         val save = Choice(getString(R.string.save), R.color.main, half = true) {
             val done = try {
                 agendas.edit { it.take(gift, System.currentTimeMillis() / 1000) }
                 books.edit { it.take(gift) }
                 Work.home = Work.home?.with(books.load())
+                gift.prayers?.let { given -> shelf.edit(seconds) { it.merge(given, prefer = true) } }
+                if (pair != null) settings.share(pair, gift.key)
                 getString(R.string.handover_done)
             } catch (e: AppError) {
                 words(e.problem)
             }
             draw()
             handedOver(gift, done)
-            if (more.isNotEmpty()) askForNotices()
+            if (more.isNotEmpty() || prayers.more.isNotEmpty()) askForNotices()
+            if (pair != null || !prayers.isEmpty) Work.plans(this, hand = true)
         }
         menu(getString(R.string.handover), note, listOf(save, Choice(getString(R.string.cancel), half = true)))
     }

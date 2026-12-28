@@ -15,12 +15,16 @@ import weip.Agendas
 import weip.AppError
 import weip.Book
 import weip.Books
+import weip.Computer
 import weip.Event
 import weip.Limits
 import weip.Outcome
+import weip.PrayerBook
+import weip.PrayerBooks
 import weip.Text
 import weip.WifiList
 import weip.WifiOpen
+import weip.edit
 import weip.isNewer
 import weip.readServers
 import weip.since
@@ -87,6 +91,33 @@ class Settings(context: Context) {
         get() = store.getString("computer", null)
         set(value) = store.edit().putString("computer", value).apply()
 
+    /** The computer that has the same cuts around the prayers, once the user has agreed to that. */
+    val prayerComputer: Computer?
+        get() = store.getString("prayer_computer", null)?.let { at -> store.getString("prayer_key", null)?.let { Computer(at, it) } }
+
+    fun share(at: String?, key: String?) =
+        store.edit().putString("prayer_computer", at).putString("prayer_key", key).remove("prayer_problem").putLong("prayer_met", 0).apply()
+
+    /** Counts what the user has changed here. The computer does not know all of it while the two differ. */
+    var prayerChanges: Int
+        get() = store.getInt("prayer_changes", 0)
+        set(value) = store.edit().putInt("prayer_changes", value).apply()
+
+    val prayerWaits get() = prayerComputer != null && prayerChanges != store.getInt("prayer_sent", 0)
+
+    /** When both last talked, in seconds since 1970, or 0, and whether the computer can cut anybody. */
+    val prayerMet get() = store.getLong("prayer_met", 0)
+    val prayerReady get() = store.getBoolean("prayer_ready", false)
+
+    /** Why the last try did not work, or null. */
+    val prayerProblem get() = Text.entries.firstOrNull { it.name == store.getString("prayer_problem", null) }
+
+    /** `changes` is what `prayerChanges` was when it was sent. */
+    fun met(ready: Boolean, changes: Int) = store.edit().putLong("prayer_met", System.currentTimeMillis() / 1000)
+        .putBoolean("prayer_ready", ready).putInt("prayer_sent", changes).remove("prayer_problem").apply()
+
+    fun notMet(problem: Text) = store.edit().putString("prayer_problem", problem.name).apply()
+
     /** Remembers what the last look for a new version found. */
     fun found(newest: String?) =
         store.edit().putString("newest", newest).putLong("looked_at", System.currentTimeMillis()).apply()
@@ -123,7 +154,7 @@ class Shelf(private val context: Context) : Books {
     private val traffic = AtomicFile(File(context.filesDir, "traffic.json"))
     private val presence = AtomicFile(File(context.filesDir, "presence.json"))
 
-    override fun load() = if (file.baseFile.exists()) Book.of(String(file.readFully())) else Book()
+    override fun load() = read(file)?.let { Book.of(it) } ?: Book()
 
     override fun save(book: Book) = write(file, book.toText())
 
@@ -132,23 +163,23 @@ class Shelf(private val context: Context) : Books {
         toJson(lists.map { mapOf("id" to it.id, "band" to it.band, "enabled" to it.enabled, "policy" to it.policy, "macs" to it.macs) }),
     )
 
-    override fun wifiOpen() = if (open.baseFile.exists()) WifiOpen.of(String(open.readFully())) else null
+    override fun wifiOpen() = read(open)?.let { WifiOpen.of(it) }
 
     override fun noteWifiOpen(open: WifiOpen) {
-        if (open.lists.isEmpty()) this.open.delete() else write(this.open, open.toText())
+        if (open.lists.isEmpty()) synchronized(oneAtATime) { this.open.delete() } else write(this.open, open.toText())
         // One that is over has already been shown.
         Reminder.set(context, open.until?.takeIf { open.lists.isNotEmpty() && it.isAfter(LocalDateTime.now()) })
     }
 
-    override fun dnsBefore() = if (dns.baseFile.exists()) readServers(String(dns.readFully())) else null
+    override fun dnsBefore() = read(dns)?.let { readServers(it) }
 
     override fun noteDnsBefore(servers: List<String>) = write(dns, toJson(servers))
 
-    override fun traffic() = if (traffic.baseFile.exists()) String(traffic.readFully()) else null
+    override fun traffic() = read(traffic)
 
     override fun noteTraffic(text: String) = write(traffic, text)
 
-    override fun presence() = if (presence.baseFile.exists()) String(presence.readFully()) else null
+    override fun presence() = read(presence)
 
     override fun notePresence(text: String) = write(presence, text)
 
@@ -158,15 +189,38 @@ class Shelf(private val context: Context) : Books {
 class PlanShelf(private val context: Context) : Agendas {
     private val file = AtomicFile(File(context.filesDir, "plans.json"))
 
-    override fun load() = if (file.baseFile.exists()) Agenda.of(String(file.readFully())) else Agenda()
+    override fun load() = read(file)?.let { Agenda.of(it) } ?: Agenda()
 
     override fun save(agenda: Agenda) {
         write(file, agenda.toText())
-        PlanAlarm.arm(context, agenda)
+        PlanAlarm.arm(context)
     }
 }
 
-private fun write(target: AtomicFile, text: String) {
+/** The cuts around the prayers. Here, too, the alarm follows what is saved. */
+class PrayerShelf(private val context: Context) : PrayerBooks {
+    private val file = AtomicFile(File(context.filesDir, "prayers.json"))
+
+    override fun load() = read(file)?.let { PrayerBook.of(it) } ?: PrayerBook()
+
+    override fun save(book: PrayerBook) {
+        write(file, book.toText())
+        PlanAlarm.arm(context)
+    }
+
+    /** What the user does. The computer hears of it. */
+    fun change(action: (PrayerBook) -> PrayerBook) {
+        edit { action(it) }
+        Settings(context).run { prayerChanges++ }
+    }
+}
+
+/** An AtomicFile that is read while it is written forgets what is new, without a word. */
+private val oneAtATime = Any()
+
+private fun read(source: AtomicFile) = synchronized(oneAtATime) { if (source.baseFile.exists()) String(source.readFully()) else null }
+
+private fun write(target: AtomicFile, text: String): Unit = synchronized(oneAtATime) {
     val stream = target.startWrite()
     try {
         stream.write(text.toByteArray())

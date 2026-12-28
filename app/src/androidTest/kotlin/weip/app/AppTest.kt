@@ -64,6 +64,14 @@ import weip.Outcome
 import weip.Plan
 import weip.PlanKind
 import weip.PlanNews
+import weip.PrayerBook
+import weip.PrayerPlan
+import weip.Place
+import weip.Sky
+import weip.Slot
+import weip.Who
+import weip.City
+import weip.Mark
 import weip.Presence
 import weip.PublicIp
 import weip.PublicLookup
@@ -105,13 +113,15 @@ class AppTest {
         Shelf(context).noteWifiOpen(WifiOpen(emptyList()))
         PlanAlarm.ring = true
         PlanShelf(context).save(Agenda())
-        Settings(context).computer = null
+        PrayerShelf(context).save(PrayerBook())
+        Settings(context).run { computer = null; share(null, null); prayerChanges = 0 }
         context.getSystemService(NotificationManager::class.java).cancelAll()
         onScreen { Work.clear() }
     }
 
     @After fun close() {
         PlanShelf(context).save(Agenda()) // or an alarm would come in the middle of another test
+        PrayerShelf(context).save(PrayerBook())
         if (onScreen { Work.busy }) onScreen { Work.stop() }
         waitForWork()
         Work.connect = realConnect
@@ -1753,6 +1763,340 @@ class AppTest {
         assertTrue("$page", "$page".startsWith("http://192.168.1.7:8080/#take="))
         assertTrue(plans.load().plans.all { it.both })
         onScreen { app.finish() }
+    }
+
+    // --- around the prayers ------------------------------------------------------------------
+
+    private val cuts get() = PrayerShelf(context)
+    private val moment: Long get() = System.currentTimeMillis() / 1000
+
+    private fun plain(text: CharSequence) = text.toString().replace(Regex("[\u2066-\u2069]"), "")
+
+    /** Everything that can be read on the screen itself. */
+    private fun Screen.shown() = onScreen { inside(window.decorView).filterIsInstance<TextView>().filter { it.isShown }.map { plain(it.text) } }
+
+    /** Presses what has this text on the screen itself, after a look at all of its buttons. */
+    private fun Screen.push(label: String) = onScreen {
+        val buttons = inside(window.decorView).filterIsInstance<Button>().filter { it.isShown }
+        buttons.forEach { if (it !is CheckBox) check(it) }
+        val button = buttons.firstOrNull { plain(it.text).startsWith(label) }
+        assertTrue("$label is not in ${buttons.map { it.text }}", button != null && button.isEnabled && (button.performClick() || button is CheckBox))
+    }
+
+    private fun Screen.push(label: Int) = push(getString(label))
+
+    private fun Screen.offersHere(label: Int) = getString(label) in shown()
+
+    private fun <T : Activity> next(screen: Class<T>, action: () -> Unit): T {
+        val opened = tests.addMonitor(screen.name, null, false)
+        action()
+        val app = opened.waitForActivityWithTimeout(15_000)
+        tests.removeMonitor(opened)
+        assertTrue("${screen.simpleName} did not open", app != null)
+        waitForWork()
+        @Suppress("UNCHECKED_CAST")
+        return app as T
+    }
+
+    private fun Screen.scrollTo(id: Int) = onScreen { findViewById<View>(id).run { requestRectangleOnScreen(Rect(0, 0, width, height), true) } }
+
+    private fun aroundPrayers(language: String, name: String = "$language-g") = atHome(language) {
+        PlanAlarm.ring = false
+        val list = next(PrayerActivity::class.java) { press(R.id.prayers) }
+        assertTrue(list.offersHere(R.string.prayer_none))
+        for (sky in Sky.entries) assertTrue(sky.name, list.nameOf(sky) in list.shown())
+        picture("$name-1-times")
+        val edit = next(PrayerEditActivity::class.java) { list.press(R.id.new_cut) }
+        assertEquals(getString(R.string.prayer_nobody), edit.read(R.id.result))
+        assertFalse(onScreen { edit.findViewById<View>(R.id.save).isEnabled })
+        edit.push("tv")
+        assertEquals("all five at first", 5, edit.plan.slots.count { it.on })
+        picture("$name-2-new")
+        edit.push(R.string.ui_prayer_each)
+        edit.scrollTo(R.id.slots)
+        picture("$name-3-each")
+        // Asr begins at the adhan, and ends 20 minutes after it.
+        onScreen { inside(edit.window.decorView).filterIsInstance<Button>().first { it.contentDescription?.startsWith(edit.nameOf(Sky.ASR)) == true }.performClick() }
+        fun numbers() = onScreen { inside(edit.dialog!!.window!!.decorView).filterIsInstance<EditText>().filter { it.isShown } }
+        picture("$name-4-slot")
+        edit.nothingIsCut()
+        numbers()[0].let { onScreen { it.setText("0") } }
+        edit.choose(R.string.prayer_slot_by_adhan)
+        numbers()[1].let { onScreen { it.setText("0") } }
+        assertFalse("nothing is left of it", onScreen { inside(edit.dialog!!.window!!.decorView).filterIsInstance<Button>().first { it.text == getString(R.string.save) }.isEnabled })
+        numbers()[1].let { onScreen { it.setText("20") } }
+        edit.choose(R.string.save)
+        assertEquals(Slot("asr", anchor = Sky.ASR, before = 0, after = true, minutes = 20), edit.plan.slots.first { it.id == "asr" })
+        edit.push(edit.nameOf(Sky.FAJR)) // off
+        edit.scrollTo(R.id.result)
+        picture("$name-5-result")
+        val whole = PrayerBook().copy(plans = listOf(edit.plan.copy(id = "x", keys = listOf(FakeRouter.TV))))
+        edit.press(R.id.save)
+        waitForWork()
+        waitFor { list.offersHere(R.string.ui_prayer_edit) }
+        val plan = cuts.load().plans.single()
+        assertEquals(listOf(FakeRouter.TV) to 4, plan.keys to plan.slots.count { it.on })
+        assertEquals("tv", plan.name)
+        assertEquals("this phone is known", listOf(FakeRouter.PHONE), cuts.load().own)
+
+        // It may be the time of one of them right now.
+        val already = whole.running(whole.plans[0], moment) != null
+        assertEquals(list.shown().joinToString(), if (already) setOf(FakeRouter.TV) else emptySet<String>(), router.offline())
+        if (already) {
+            list.push(R.string.ui_prayer_release)
+            waitForWork()
+        }
+        picture("$name-6-plan")
+        list.push(R.string.ui_prayer_cut_now)
+        picture("$name-7-now")
+        list.choose(spanText(30 * 60))
+        waitForWork()
+        assertEquals("${list.shown()} ${router.problems}", setOf(FakeRouter.TV), router.offline())
+        assertTrue("${list.shown()}", "tv" in list.read(R.id.headline))
+        picture("$name-8-cut")
+        list.push(R.string.ui_prayer_more)
+        waitForWork()
+        assertEquals("longer", setOf(FakeRouter.TV), router.offline(LocalDateTime.now().plusMinutes(37)))
+        list.push(R.string.ui_prayer_release)
+        waitForWork()
+        assertEquals(emptySet<String>(), router.offline())
+        assertTrue("${router.rules}", router.rules.isEmpty())
+
+        list.push(R.string.ui_prayer_stop)
+        picture("$name-9-stop")
+        val coming = cuts.load().run { comingPart(plans[0], moment)!! }
+        onScreen { inside(list.dialog!!.window!!.decorView).filterIsInstance<Button>().first { it.isShown }.performClick() }
+        waitForWork()
+        assertTrue(cuts.load().run { parts(plans[0], moment, 8) }.first { it.key == coming.key }.skipped)
+        list.push(R.string.ui_prayer_stop)
+        list.choose(R.string.prayer_stop_always)
+        waitForWork()
+        assertFalse(cuts.load().plans.single().enabled)
+        assertTrue(list.offersHere(R.string.prayer_off))
+        list.push(R.string.ui_prayer_on)
+        waitForWork()
+        assertTrue(cuts.load().plans.single().enabled)
+
+        list.press(R.id.place)
+        picture("$name-10-place")
+        list.nothingIsCut()
+        fun setting(words: Int) = onScreen { inside(list.dialog!!.window!!.decorView).filterIsInstance<Button>().first { plain(it.text).startsWith(getString(words)) }.performClick() }
+        setting(R.string.prayer_city)
+        picture("$name-11-city")
+        list.choose(R.string.city_aswan)
+        waitForWork()
+        setting(R.string.prayer_setting_adjust)
+        onScreen { inside(list.dialog!!.window!!.decorView).filterIsInstance<EditText>().first { it.isShown }.setText("-3") }
+        picture("$name-12-adjust")
+        list.nothingIsCut()
+        list.choose(R.string.save)
+        waitForWork()
+        list.choose(R.string.close)
+        assertEquals(Place(City.ASWAN, adjust = listOf(-3, 0, 0, 0, 0)), cuts.load().place)
+        list.press(R.id.pause)
+        list.choose(R.string.prayer_days_3)
+        waitForWork()
+        assertTrue(cuts.load().paused > moment + 2 * 86400 - 3600)
+        picture("$name-13-holiday")
+        assertTrue(list.offersHere(R.string.ui_prayer_resume))
+        list.press(R.id.pause)
+        waitForWork()
+        assertEquals(0L, cuts.load().paused)
+        onScreen { list.finish() }
+    }
+
+    @Test fun aroundPrayersInArabic() = aroundPrayers("ar")
+
+    @Test fun aroundPrayersInEnglish() = aroundPrayers("en")
+
+    @Test fun aroundPrayersWithTheBiggestText() {
+        val settings = Settings(context)
+        settings.textSize = Settings.TEXT_SIZES.last()
+        try {
+            aroundPrayers("ar", "ar-g-biggest")
+        } finally {
+            settings.textSize = 100
+        }
+    }
+
+    @Test fun everyoneNeedsTwoMoreAnswers() = atHome {
+        PlanAlarm.ring = false
+        val list = next(PrayerActivity::class.java) { press(R.id.prayers) }
+        val edit = next(PrayerEditActivity::class.java) { list.press(R.id.new_cut) }
+        edit.press(R.id.who_all)
+        assertTrue(getString(R.string.prayer_all_note) in edit.read(R.id.result))
+        edit.push(R.string.prayer_template_ramadan)
+        assertEquals(listOf("maghrib", "taraweeh"), edit.plan.slots.filter { it.on }.map { it.id })
+        edit.press(R.id.save)
+        edit.answerAndGoOn()
+        assertEquals(getString(R.string.prayer_sure_all_again), onScreen { edit.dialog!!.findViewById<TextView>(R.id.question).text.toString() })
+        onScreen { edit.dialog!!.findViewById<View>(R.id.no).performClick() }
+        assertEquals("only after two answers", 0, cuts.load().plans.size)
+        edit.press(R.id.who_others)
+        edit.press(R.id.save)
+        waitForWork()
+        assertEquals(Who.OTHERS to false, cuts.load().plans.single().run { who to sure })
+        onScreen { list.finish() }
+    }
+
+    /** A cut by the clock of the place, which begins in this minute. */
+    private fun soonCut(minutes: Int = 0) = Place().wall(moment + minutes * 60).let {
+        PrayerPlan(listOf(Slot("x1", anchor = null, clock = it.hour * 60 + it.minute, before = 0, minutes = 60)), keys = listOf(FakeRouter.TV), name = "tv", updated = 1)
+    }
+
+    @Test fun anAlarmCutsAndTells() {
+        open("ar").run {
+            link()
+            onScreen { finish() }
+        }
+        cuts.edit { it.set(it.place, 0, 1).keep(soonCut(), 1) }
+        waitFor(60) { ruleNames().values.flatten() == listOf(FakeRouter.TV) }
+        waitForWork()
+        waitFor { told(Notices.PRAYER) != null }
+        assertTrue(told(Notices.PRAYER), "tv" in told(Notices.PRAYER)!!)
+        assertNull(told(Notices.PRAYER_PROBLEM))
+        assertTrue("tomorrow again", alarms() > 0)
+        waitFor(20) { !WorkService.up }
+    }
+
+    @Test fun nothingIsLostWhileAnotherThreadReads() {
+        PlanAlarm.ring = false
+        val shelf = Shelf(context)
+        var over = false
+        val reader = kotlin.concurrent.thread { while (!over) listOf(Shelf(context).load(), PrayerShelf(context).load()) }
+        try {
+            for (n in 1..300) {
+                shelf.edit { it.copy(names = mapOf(FakeRouter.TV to "tv $n")) }
+                assertEquals("tv $n", shelf.load().names[FakeRouter.TV])
+                cuts.edit { it.set(it.place, n % 20, n.toLong()) }
+                assertEquals(n.toLong(), cuts.load().placeAt)
+            }
+        } finally {
+            over = true
+            reader.join()
+        }
+    }
+
+    @Test fun theNoticeBeforeCanSkipIt() {
+        open("ar").run {
+            link()
+            onScreen { finish() }
+        }
+        val logins = router.count(FakeRouter.LOGIN)
+        cuts.edit { it.set(it.place, 10, 1).keep(soonCut(6), 1) }
+        waitFor(60) { told(Notices.SOON) != null }
+        Thread.sleep(8_000) // at first it hangs over the other windows
+        shell("cmd statusbar expand-notifications")
+        Thread.sleep(1_000)
+        picture("ar-g-14-notice")
+        shell("cmd statusbar collapse")
+        val notice = context.getSystemService(NotificationManager::class.java).activeNotifications.single { it.id == Notices.SOON }.notification
+        val said = "${notice.extras.getCharSequence("android.text")}"
+        assertTrue("$said: nobody has asked the router for its name", "tv" in said && FakeRouter.TV !in said)
+        notice.actions.single().actionIntent.send()
+        waitFor { cuts.load().marks.values.any(Mark::skip) }
+        waitFor { told(Notices.SOON) == null }
+        waitForWork()
+        assertTrue(cuts.load().run { parts(plans[0], moment) }.first { it.start > moment }.skipped)
+        assertEquals("nothing had to be asked", logins, router.count(FakeRouter.LOGIN))
+        assertTrue(router.rules.isEmpty())
+    }
+
+    /** What the computer does with the plans, without its program. */
+    private class Pc(@Volatile var book: PrayerBook) : AutoCloseable {
+        private val server = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+        val at = "http://127.0.0.1:${server.localPort}"
+        val keys = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+        init {
+            kotlin.concurrent.thread {
+                while (true) {
+                    val line = try {
+                        server.accept()
+                    } catch (e: java.io.IOException) {
+                        break
+                    }
+                    line.use {
+                        val input = it.getInputStream().buffered()
+                        val head = StringBuilder()
+                        while (!head.endsWith("\r\n\r\n")) head.append(input.read().toChar())
+                        val body = ByteArray(Regex("Content-Length: (\\d+)").find(head)!!.groupValues[1].toInt()) { input.read().toByte() }
+                        keys += Regex("X-WE-IP-Key: (\\S+)").find(head)!!.groupValues[1]
+                        book = book.merge(PrayerBook.read(JSONObject(String(body))))
+                        it.getOutputStream().write("HTTP/1.0 200 OK\r\n\r\n${toJson(mapOf("prayers" to book.toMap(), "ready" to true))}".toByteArray())
+                    }
+                }
+            }
+        }
+
+        override fun close() = server.close()
+    }
+
+    @Test fun phoneAndComputerKeepTheSamePlans() {
+        PlanAlarm.ring = false
+        Settings(context).language = "ar"
+        val key = "ab12".repeat(16)
+        fun plan(id: String, vararg devices: String) = PrayerPlan(listOf(Slot("asr", anchor = Sky.ASR)), keys = devices.toList(), id = id, updated = 5)
+        Pc(PrayerBook(plans = listOf(plan("pc", FakeRouter.KID)))).use { pc ->
+            val sent = mapOf(
+                "v" to 1, "names" to mapOf(FakeRouter.KID to "ابني"), "protected" to emptyList<String>(),
+                "from" to pc.at, "pass" to key, "prayers" to pc.book.toMap(),
+            )
+            val book = Base64.getUrlEncoder().withoutPadding().encodeToString(toJson(sent).toByteArray())
+            val app = follow("intent://names?book=$book#Intent;scheme=weip;package=${context.packageName};end")
+            for (words in listOf("ابني", app.getString(R.string.handover_computer, isolated(pc.at.removePrefix("http://"))))) assertTrue(app.asked(), words in app.asked())
+            picture("ar-g-15-handover")
+            assertTrue("only after a yes", cuts.load().plans.isEmpty() && Settings(context).prayerComputer == null)
+            app.choose(R.string.save)
+            waitForWork()
+            assertEquals(listOf("pc"), cuts.load().plans.map { it.id })
+            assertEquals(listOf(key), pc.keys.toList())
+            assertTrue(Settings(context).run { prayerReady && prayerMet > 0 && prayerProblem == null })
+            onScreen { app.dialog?.dismiss() }
+
+            // Something new on both sides.
+            cuts.change { it.keep(plan("phone", FakeRouter.TV), 6) }
+            pc.book = pc.book.keep(plan("later", FakeRouter.PC), 7)
+            assertTrue(Settings(context).prayerWaits)
+            onScreen { Work.plans(context, hand = true) }
+            waitForWork()
+            assertEquals(setOf("pc", "phone", "later"), cuts.load().plans.map { it.id }.toSet())
+            assertEquals(cuts.load().plans.toSet(), pc.book.plans.toSet())
+            assertFalse(Settings(context).prayerWaits)
+
+            // It is turned off, and that is said.
+            pc.close()
+            cuts.change { it.remove("later", 8) }
+            onScreen { Work.plans(context, hand = true) }
+            waitForWork()
+            assertTrue(Settings(context).prayerWaits)
+            val list = next(PrayerActivity::class.java) { onScreen { app.startActivity(Intent(app, PrayerActivity::class.java)) } }
+            assertTrue("${list.shown()}", list.shown().any { list.getString(R.string.computer_silent) in it })
+            picture("ar-g-16-computer-off")
+            onScreen { list.finish(); app.finish() }
+        }
+    }
+
+    @Test fun plansGoIntoAFileAndComeBack() {
+        PlanAlarm.ring = false
+        val book = PrayerBook().set(Place(City.LUXOR), 5, 3).keep(soonCut(120), 4)
+        cuts.save(book)
+        val file = File(context.cacheDir, "plans.json")
+        Settings(context).language = "en"
+        val list = tests.startActivitySync(Intent(context, PrayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as PrayerActivity
+        onScreen { list.export(Uri.fromFile(file)) }
+        assertEquals(list.getString(R.string.prayer_exported), list.asked())
+        cuts.save(PrayerBook())
+        onScreen { list.take(Uri.fromFile(file)) }
+        waitForWork()
+        assertEquals(book.place to book.plans, cuts.load().run { place to plans })
+        file.writeText("[1]")
+        onScreen { list.take(Uri.fromFile(file)) }
+        assertEquals(list.getString(R.string.prayer_file_damaged), list.asked())
+        file.delete()
+        onScreen { list.take(Uri.fromFile(file)) }
+        assertEquals(list.getString(R.string.prayer_file_failed), list.asked())
+        onScreen { list.finish() }
     }
 
     /** The launcher draws it, which knows nothing of the themes of the app. */

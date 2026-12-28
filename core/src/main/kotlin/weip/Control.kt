@@ -40,10 +40,34 @@ data class Row(
 /** On the router, so that the computer shows it too, or why not, the most important first. */
 enum class NameAt { REFUSED, RULE, UNSEEN, SOON, SHARED }
 
+enum class Who { THESE, OTHERS, ALL }
+
+/** Who should be offline until a moment, in seconds since 1970. */
+class Wish(
+    val until: Long,
+    val keys: List<String> = emptyList(), // these addresses
+    val people: List<String> = emptyList(), // and everything that the persons with these addresses have
+    val who: Who = Who.THESE, // or everyone but this phone and the protected devices, or really everyone
+    val keep: List<String> = emptyList(), // these are never among the OTHERS
+    val sure: Boolean = false, // the user has said twice that protected devices are meant
+)
+
+/** What became of a `Wish`: names, and the addresses that are offline until its end. */
+class Done(
+    val names: List<String> = emptyList(), // cut now
+    val asleep: List<String> = emptyList(), // offline all that time anyway, because of the daily hours
+    val guarded: List<String> = emptyList(), // protected, and not agreed to
+    val keys: List<String> = emptyList(),
+    val problem: Message? = null,
+)
+
+private fun wholeMinute(time: LocalDateTime) = time.plusSeconds(30).truncatedTo(ChronoUnit.MINUTES)
+
 data class Home(
     val rows: List<Row>,
     val clock: Clock,
     val offset: Duration, // this phone's time minus the router's
+    val readAt: Long, // when `clock` was read, in seconds since 1970
     val wifi: List<WifiList> = emptyList(), // those that keep strangers out
     val wifiOff: List<WifiList> = emptyList(), // those that would, but are not in use: everybody may join
     val wifiUntil: LocalDateTime? = null, // when to use them again, on this phone's clock
@@ -117,7 +141,14 @@ data class Home(
     val shutOut get() = if (wifiOff.isEmpty()) emptyList() else rows.filter { it.device.active && !it.device.wired && letsIn(it.device.key) == false }
 
     /** The end of a rule on this phone's clock, in whole minutes. */
-    fun end(rule: Rule): LocalDateTime? = rule.until?.plus(offset)?.plusSeconds(30)?.truncatedTo(ChronoUnit.MINUTES)
+    fun end(rule: Rule): LocalDateTime? = rule.until?.let { wholeMinute(LocalDateTime.ofInstant(Instant.ofEpochSecond(moment(it)), ZoneId.systemDefault())) }
+
+    /** A time on the router's clock in seconds since 1970. Only what passes between the two is
+     * counted, so the night when the clocks here change does not matter. */
+    fun moment(there: LocalDateTime): Long = readAt + Duration.between(clock.now, there).seconds
+
+    /** The other way round, in whole minutes. */
+    fun there(moment: Long): LocalDateTime = wholeMinute(clock.now.plusSeconds(moment - readAt))
 
     /** Minutes to add to the router's daily hours for this phone's clock. A few minutes of
      * difference are only a clock that is not exact. */
@@ -241,6 +272,7 @@ class Control(
         fun goOn() { if (before != null) pace.stopIfCancelled() }
         books.load() // damage is noticed before anything is done
         val clock = session.ask(Router::clock)
+        val readAt = pace.moment()
         val rules = tidy(session, clock)
         goOn()
         val listed = session.ask(Router::devices).associateBy { it.key }
@@ -269,7 +301,7 @@ class Control(
             )
         }
         val book = books.load()
-        val home = Home(Home.named(Home.listed(rows, book), book), clock, Duration.between(clock.now, pace.clock()), here = own?.takeIf { it.isNotEmpty() })
+        val home = Home(Home.named(Home.listed(rows, book), book), clock, Duration.between(clock.now, LocalDateTime.ofInstant(Instant.ofEpochSecond(readAt), ZoneId.systemDefault())), readAt, here = own?.takeIf { it.isNotEmpty() })
         val whole = before?.run { home.copy(wifi = wifi, wifiOff = wifiOff, wifiUntil = wifiUntil, wifiBlocks = wifiBlocks) } ?: withWifi(session, home)
         val counted = whole.copy(usage = count(session, devices.values, mine, still(rows)))
         goOn()
@@ -325,7 +357,7 @@ class Control(
     /** Those that can use nothing now. */
     private fun still(rows: List<Row>) = rows.filter { it.cut != null || it.resting }.map { it.device.key }.toSet()
 
-    private fun seconds() = pace.clock().atZone(ZoneId.systemDefault()).toEpochSecond()
+    private fun seconds() = pace.moment()
 
     /** Adds who is here to what is known from before, with the router's own log when it is read.
      * Like the counts it is only worth knowing. */
@@ -419,36 +451,72 @@ class Control(
     }
 
     /** For a plan (`Plans.kt`): offline until this moment, in seconds since 1970, which the router
-     * follows by itself from now on. Who is cut for longer already stays so, and a guest or a device
-     * with a rule from the router's own page is left alone. Returns the names. */
-    fun cutUntil(keys: Collection<String>, until: Long, person: Boolean = false, sure: Boolean = false): List<String> = sessions.open { session ->
-        val home = look(session)
-        if (!home.clock.right) throw AppError(Text.ROUTER_CLOCK_WRONG)
-        val end = moment(until).minus(home.offset).plusSeconds(30).truncatedTo(ChronoUnit.MINUTES)
-        val left = Duration.between(home.clock.now, end)
-        if (left.seconds < 30) return@open emptyList() // as good as over
-        val rows = planned(home, keys, person).filterNot { row ->
-            row.otherRule != null || row.guest != null || row.cut != null && (near(row.cut.until, end) || outlasts(row.cut, end))
+     * follows by itself from now on. Returns the names of those that were not yet. */
+    fun cutUntil(keys: Collection<String>, until: Long, person: Boolean = false, sure: Boolean = false): List<String> {
+        val wish = Wish(until, if (person) emptyList() else keys.toList(), if (person) keys.toList() else emptyList(), sure = sure)
+        val done = cutBatch(listOf(wish)).first.single()
+        if (done.keys.isEmpty()) done.guarded.firstOrNull()?.let { throw AppError(Text.DEVICE_GUARDED, it) }
+        return done.names
+    }
+
+    /** Everything that is due now, in one login and with as few rules as possible: first ends the
+     * cuts of `free`, each addresses and the moment until which they were cut, then carries out the
+     * wishes. Who is cut for longer already stays so, and a guest or a device with a rule from the
+     * router's own page is left alone. A protected device that was not agreed to never keeps the
+     * others from being cut. Returns what became of each wish, and the devices as they are then. */
+    fun cutBatch(wishes: List<Wish>, free: List<Pair<List<String>, Long>> = emptyList()): Pair<List<Done>, Home> = sessions.open { session ->
+        var home = look(session)
+        if (!home.clock.right && wishes.isNotEmpty()) throw AppError(Text.ROUTER_CLOCK_WRONG)
+        for ((keys, until) in free) home = endPlanned(session, home, planned(home, keys, false), until)
+        val last = mutableMapOf<String, Pair<LocalDateTime, Row>>() // one that is wanted twice is offline until the later end
+        val done = wishes.map { wish ->
+            try {
+                val (end, rows, result) = sort(home, wish)
+                for (row in rows) if (last[row.device.key]?.first?.isBefore(end) != false) last[row.device.key] = end to row
+                result
+            } catch (e: AppError) {
+                Done(problem = e.problem)
+            }
         }
-        rows.firstOrNull { it.guarded && !sure }?.let { throw AppError(Text.DEVICE_GUARDED, it.name) }
-        if (rows.isNotEmpty()) {
-            cut(session, Use.DEVICE, rows, endOf(home.clock.now, left), home)
-            look(session)
+        for ((end, rows) in last.values.groupBy({ it.first }, { it.second }).toSortedMap()) cut(session, Use.DEVICE, rows, end, home)
+        done to if (last.isEmpty()) home else look(session)
+    }
+
+    /** Who of a wish has to be cut, and until when on the router's clock. */
+    private fun sort(home: Home, wish: Wish): Triple<LocalDateTime, List<Row>, Done> {
+        val (guarded, open) = wanted(home, wish).partition { it.guarded && !wish.sure }
+        val left = Duration.between(home.clock.now, home.there(wish.until))
+        val end = endOf(home.clock.now, left)
+        val rows = open.filter { left.seconds >= 30 && it.otherRule == null && it.guest == null } // less is as good as over
+        val there = rows.filter { it.cut != null && near(it.cut.until, end) }
+        val asleep = rows.filter { it.cut == null && it.daily?.leaves(home.clock.now, end) == false }
+        val cut = rows.filter { it !in there && it !in asleep && !(it.cut != null && outlasts(it.cut, end)) }
+        fun names(some: List<Row>) = some.map { it.name }.distinct()
+        return Triple(end, cut, Done(names(cut), names(asleep), names(guarded), (cut + there).map { it.device.key }))
+    }
+
+    private fun wanted(home: Home, wish: Wish): List<Row> = when (wish.who) {
+        Who.THESE -> (planned(home, wish.keys, false) + planned(home, wish.people, true)).distinctBy { it.device.key }
+        Who.ALL -> home.rows
+        Who.OTHERS -> {
+            if (home.rows.none { it.mine }) throw AppError(Text.OWN_DEVICE_UNKNOWN)
+            home.rows.filter { !it.guarded && it.device.key !in wish.keep }
         }
-        rows.map { it.name }.distinct()
     }
 
     /** Brings back whom a plan has cut until this moment. Every other cut stays. */
     fun endPlanned(keys: Collection<String>, until: Long, person: Boolean = false): Home = sessions.open { session ->
         val home = look(session)
-        val end = moment(until).plusSeconds(30).truncatedTo(ChronoUnit.MINUTES)
-        val mine = planned(home, keys, person).filter { it.cut != null && it.cut.use == Use.DEVICE && near(home.end(it.cut), end) }.map { it.device.key }
-        if (mine.isEmpty()) return@open home
-        free(session, mine.toSet(), setOf(Use.DEVICE))
-        look(session)
+        endPlanned(session, home, planned(home, keys, person), until)
     }
 
-    private fun moment(seconds: Long) = LocalDateTime.ofInstant(Instant.ofEpochSecond(seconds), ZoneId.systemDefault())
+    private fun endPlanned(session: Session, home: Home, rows: List<Row>, until: Long): Home {
+        val end = home.there(until)
+        val mine = rows.filter { it.cut != null && it.cut.use == Use.DEVICE && near(it.cut.until, end) }.map { it.device.key }
+        if (mine.isEmpty()) return home
+        free(session, mine.toSet(), setOf(Use.DEVICE))
+        return look(session)
+    }
 
     /** The clocks of the phone and of the computer are not the same. */
     private fun near(one: LocalDateTime?, two: LocalDateTime) = one != null && Duration.between(one, two).abs() <= Duration.ofMinutes(2)

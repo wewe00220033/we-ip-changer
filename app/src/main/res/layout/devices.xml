@@ -44,6 +44,8 @@
             <Button android:id="@+id/usage" style="@style/Action.Half" android:text="@string/usage" />
         </LinearLayout>
 
+        <Button android:id="@+id/prayers" style="@style/Action" android:text="@string/ui_prayer" />
+
         <LinearLayout android:id="@+id/own" style="@style/Card" android:background="@drawable/card_own"
             android:paddingStart="22dp" android:visibility="gone">
             <TextView android:id="@+id/own_title" style="@style/Words" android:text="@string/own_title"

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="18dp">
+
+        <TextView android:id="@+id/title" style="@style/Words" android:text="@string/ui_prayer_new"
+            android:textColor="@color/text" android:textSize="28sp" android:textStyle="bold" />
+
+        <LinearLayout style="@style/Card">
+            <TextView style="@style/Words" android:text="@string/prayer_who" android:textColor="@color/title" android:textStyle="bold" />
+            <Button android:id="@+id/who_these" style="@style/Action" android:text="@string/prayer_who_these" />
+            <Button android:id="@+id/who_others" style="@style/Action" android:text="@string/prayer_who_others_short" />
+            <Button android:id="@+id/who_all" style="@style/Action" android:text="@string/prayer_who_all_short" />
+            <LinearLayout android:id="@+id/list" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:orientation="vertical" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card">
+            <TextView style="@style/Words" android:text="@string/prayer_when" android:textColor="@color/title" android:textStyle="bold" />
+            <LinearLayout android:id="@+id/ways" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical" />
+            <Button android:id="@+id/each" style="@style/Action" android:text="@string/ui_prayer_each" />
+            <LinearLayout android:id="@+id/slots" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical" android:visibility="gone" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card">
+            <TextView android:id="@+id/result" style="@style/Words" android:accessibilityLiveRegion="polite" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:baselineAligned="false">
+                <Button android:id="@+id/save" style="@style/Action.Half" android:backgroundTint="@color/main" android:text="@string/save" />
+                <Space android:layout_width="12dp" android:layout_height="match_parent" />
+                <Button android:id="@+id/cancel" style="@style/Action.Half" android:text="@string/cancel" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

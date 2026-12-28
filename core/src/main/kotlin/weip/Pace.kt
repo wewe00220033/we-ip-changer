@@ -13,6 +13,9 @@ open class Pace {
     /** The time on the phone's own clock. */
     open fun clock(): LocalDateTime = LocalDateTime.now()
 
+    /** The same in seconds since 1970, which no change of the clocks can disturb. */
+    open fun moment(): Long = System.currentTimeMillis() / 1000
+
     open fun sleep(seconds: Int) {
         val end = now() + seconds
         synchronized(lock) {

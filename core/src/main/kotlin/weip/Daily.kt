@@ -18,6 +18,9 @@ data class Daily(val start: Int, val end: Int, val days: List<Boolean> = List(7)
     val possible get() = start in 0 until DAY && end in 0 until LAST_MINUTE && days.size == 7 && days.any { it } &&
         start != end && (end < start || start == 0)
 
+    /** Fine hours, but the router alone cannot keep them: they do not reach midnight. */
+    val daytime get() = start in 1 until end && end < DAY && days.any { it }
+
     val everyDay get() = days.all { it }
 
     /** The allowed minutes of each day. */

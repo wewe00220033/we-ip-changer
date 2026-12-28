@@ -46,7 +46,7 @@ class FakeRouter : AutoCloseable {
     val problems: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
 
     /** The fields of a real HG630 V2 that matter here. The addresses are reserved for examples. */
-    class Host(val mac: String, val name: String, val ip: String, @Volatile var active: Boolean = true, val port: String = "SSID1", val signal: Int? = null) {
+    class Host(val mac: String, val name: String, val ip: String, @Volatile var active: Boolean = true, @Volatile var port: String = "SSID1", val signal: Int? = null) {
         @Volatile var label = "" // its name on the router's own page
         @Volatile var ruled = false
     }

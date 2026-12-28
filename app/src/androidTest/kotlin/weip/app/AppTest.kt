@@ -33,6 +33,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
 import javax.crypto.Cipher
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -47,16 +48,22 @@ import org.junit.Test
 import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import java.time.LocalDateTime
+import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import weip.Agenda
 import weip.AppError
 import weip.Book
 import weip.FakeRouter
 import weip.FakeWeb
+import weip.Handover
 import weip.Login
 import weip.NEXT_COUNT
 import weip.Net
 import weip.Outcome
+import weip.Plan
+import weip.PlanKind
+import weip.PlanNews
 import weip.Presence
 import weip.PublicIp
 import weip.PublicLookup
@@ -96,10 +103,15 @@ class AppTest {
         History(context).clear()
         Shelf(context).save(Book())
         Shelf(context).noteWifiOpen(WifiOpen(emptyList()))
+        PlanAlarm.ring = true
+        PlanShelf(context).save(Agenda())
+        Settings(context).computer = null
+        context.getSystemService(NotificationManager::class.java).cancelAll()
         onScreen { Work.clear() }
     }
 
     @After fun close() {
+        PlanShelf(context).save(Agenda()) // or an alarm would come in the middle of another test
         if (onScreen { Work.busy }) onScreen { Work.stop() }
         waitForWork()
         Work.connect = realConnect
@@ -1403,7 +1415,7 @@ class AppTest {
         choose(R.string.daily)
         choose(getString(R.string.which_all, "2"))
         picture("$language-d30-daily")
-        setTime(R.id.daily_start, 14, "$language-d31-clock")
+        setTime(R.id.daily_start, 17, "$language-d31-clock")
         setTime(R.id.daily_end, 17)
         assertEquals(getString(R.string.daily_midnight), onScreen { dialog!!.findViewById<TextView>(R.id.daily_result).text.toString() })
         picture("$language-d32-refused")
@@ -1445,6 +1457,316 @@ class AppTest {
         checkQuestion(R.color.stop)
         answer(R.id.no)
         assertEquals(2, router.rules.size)
+    }
+
+    // --- cuts that this phone begins -----------------------------------------------------------
+
+    private val plans = PlanShelf(context)
+
+    private fun alarms() = shell("dumpsys alarm").lines().count { "Alarm{" in it && context.packageName in it }
+
+    private fun told(id: Int) = context.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == id }
+        ?.notification?.extras?.getCharSequence("android.title")?.toString()
+
+    private fun Screen.result() = onScreen { dialog!!.findViewById<TextView>(R.id.plan_result).text.toString() }
+
+    /** Is there a button with these words, and can it be pressed? */
+    private fun Screen.offers(label: Int) = onScreen {
+        inside(dialog!!.window!!.decorView).filterIsInstance<Button>().any { it.isShown && it.isEnabled && it.text.toString() == getString(label) }
+    }
+
+    private fun Screen.lookFor(label: Int) = onScreen {
+        inside(dialog!!.window!!.decorView).filterIsInstance<Button>().first { it.text.toString() == getString(label) }.run { requestRectangleOnScreen(Rect(0, 0, width, height), true) }
+    }
+
+    /** Planned with the buttons, begun by a real alarm of Android, and stopped again. */
+    private fun later(language: String, name: String = "$language-e1") = atHome(language) {
+        assertEquals("nothing wakes the phone without a plan", 0, alarms())
+        tap("tv")
+        picture("$name-menu")
+        choose(R.string.cut)
+        assertTrue(asked(), getString(R.string.later_now_note) in asked())
+        assertTrue("open end", offers(R.string.until_i_restore) && offers(R.string.length_30d))
+        picture("$name-now")
+        choose(R.string.later_15)
+        assertTrue(asked(), getString(R.string.later_note) in asked())
+        assertFalse("it needs an end that the router keeps", offers(R.string.until_i_restore) || offers(R.string.length_30d))
+        picture("$name-later")
+        choose(R.string.later_other)
+        type(R.id.second, "7")
+        choose(R.string.days)
+        assertTrue("too far away", onScreen { dialog!!.findViewById<EditText>(R.id.second).error != null })
+        choose(R.string.hours)
+        assertFalse(offers(R.string.later_other))
+        choose(R.string.length_5m)
+        val began = System.currentTimeMillis() / 1000
+        agree(R.color.main, "$name-ask")
+        val plan = plans.load().plans.single()
+        assertEquals(listOf(FakeRouter.TV) to 5, plan.keys to plan.length)
+        assertTrue("$plan", plan.at % 60 == 0L && plan.at - began in 7 * 3600 - 5L..7 * 3600 + 65L)
+        assertEquals(words(weip.Message(Text.DONE_PLAN, "tv")), read(R.id.headline))
+        assertTrue(state("tv"), getString(R.string.device_planned, moment(plan.at)) in state("tv"))
+        assertTrue("set", alarms() > 0)
+        checkPills()
+        picture("$name-planned")
+        assertTrue("nothing was sent", router.rules.isEmpty())
+        // Seven hours later.
+        plans.edit { agenda -> agenda.copy(plans = agenda.plans.map { it.copy(at = System.currentTimeMillis() / 1000 / 60 * 60, length = 60) }) }
+        waitFor(60) { ruleNames().values.flatten() == listOf(FakeRouter.TV) }
+        waitForWork()
+        waitFor { told(Notices.PLAN) != null }
+        assertTrue(told(Notices.PLAN), "tv" in told(Notices.PLAN)!!)
+        assertNull(told(Notices.PLAN_PROBLEM))
+        assertEquals("nothing is left to do", 0, alarms())
+        waitFor(20) { !WorkService.up }
+    }
+
+    @Test fun laterInArabic() = later("ar")
+
+    @Test fun laterInEnglish() = later("en")
+
+    @Test fun laterWithTheBiggestText() {
+        val settings = Settings(context)
+        settings.textSize = Settings.TEXT_SIZES.last()
+        try {
+            later("ar", "ar-e2-biggest")
+            repeated("ar", "ar-e4-biggest")
+        } finally {
+            settings.textSize = 100
+        }
+    }
+
+    private fun repeated(language: String, name: String = "$language-e3") = atHome(language) {
+        PlanAlarm.ring = false // it may be 18:00 right now
+        tap("tv")
+        choose(R.string.plans)
+        assertTrue(asked(), getString(R.string.plans_none) in asked())
+        choose(R.string.periods)
+        picture("$name-periods")
+        choose(R.string.more_periods)
+        assertTrue(result(), "18:00" in result() && "20:00" in result() && "21:00" in result())
+        fun side(line: Int, id: Int) = onScreen { (dialog!!.findViewById<ViewGroup>(R.id.plan_lines).getChildAt(line)).findViewById<View>(id).performClick() }
+        fun time(line: Int, id: Int, hour: Int) {
+            side(line, id)
+            onScreen { clock!!.updateTime(hour, 0); clock!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
+        }
+        time(1, R.id.one, 18)
+        assertEquals(getString(R.string.periods_overlap), result())
+        assertFalse(offers(R.string.start_plan))
+        picture("$name-overlap")
+        time(1, R.id.one, 10)
+        time(1, R.id.two, 11)
+        repeat(4) { choose(R.string.more_periods) }
+        assertFalse("six are enough", offers(R.string.more_periods))
+        for (line in 5 downTo 2) side(line, R.id.less)
+        lookFor(R.string.start_plan)
+        picture("$name-two")
+        choose(R.string.start_plan)
+        assertEquals(listOf(18 * 60 to 19 * 60, 10 * 60 to 11 * 60), plans.load().plans.single().periods)
+
+        tap("tv")
+        choose(R.string.plans)
+        choose(R.string.repeat)
+        picture("$name-repeat")
+        val times = onScreen { inside(dialog!!.window!!.decorView).filterIsInstance<EditText>().first { it.isShown } }
+        onScreen { times.setText("9") }
+        assertEquals(words(weip.Message(Text.REPEAT_FULL, 4)), result())
+        onScreen { times.setText("") }
+        assertFalse("no number", offers(R.string.start_plan))
+        onScreen { times.setText("3") }
+        onScreen { inside(dialog!!.window!!.decorView).first { it.contentDescription == getString(R.string.less_of, getString(R.string.repeat_gap)) }.performClick() }
+        choose(R.string.repeat_regular)
+        choose(R.string.repeat_until_round)
+        assertTrue(result(), getString(R.string.plan_regular, spanText(300)) in result())
+        lookFor(R.string.start_plan)
+        picture("$name-regular")
+        choose(R.string.start_plan)
+        val plan = plans.load().plans.last()
+        assertEquals(listOf(3, 5, 5) to listOf(false, false), listOf(plan.times, plan.length, plan.gap) to listOf(plan.random, plan.again))
+        tap("tv")
+        choose(R.string.plans)
+        val said = onScreen { inside(dialog!!.window!!.decorView).filterIsInstance<TextView>().map { it.text.toString() } }
+        for (one in plans.load().plans) assertTrue("$said", said.any { describe(one) in it })
+        picture("$name-list")
+        choose(R.string.stop_plan)
+        waitForWork()
+        assertEquals(listOf(plan.id), plans.load().plans.map { it.id })
+    }
+
+    @Test fun repeatedInArabic() = repeated("ar")
+
+    @Test fun repeatedInEnglish() = repeated("en")
+
+    @Test fun whoMayNotBeCutAgainAndAgain() = atHome {
+        PlanAlarm.ring = false
+        tap("my-phone")
+        choose(R.string.plans)
+        assertTrue(asked(), getString(R.string.repeat_guarded) in asked())
+        assertFalse(offers(R.string.repeat))
+        choose(R.string.periods)
+        choose(R.string.start_plan)
+        answerAndGoOn()
+        onScreen { dialog!!.findViewById<View>(R.id.no).performClick() }
+        assertEquals("only after two answers", Agenda(), plans.load())
+        tap("tv")
+        choose(R.string.guest)
+        choose(R.string.length_1h)
+        agree(R.color.main)
+        tap("tv")
+        choose(R.string.plans)
+        assertFalse("a guest", offers(R.string.periods) || offers(R.string.repeat))
+    }
+
+    private fun daytime(language: String) = atHome(language) {
+        PlanAlarm.ring = false
+        tap("tv")
+        choose(R.string.daily)
+        setTime(R.id.daily_start, 10)
+        setTime(R.id.daily_end, 11)
+        val said = onScreen { dialog!!.findViewById<TextView>(R.id.daily_result).text.toString() }
+        assertEquals(getString(R.string.daily_daytime, isolated("10:00"), isolated("11:00")), said)
+        assertTrue(offers(R.string.save_period))
+        lookFor(R.string.save_period)
+        picture("$language-e5-daytime")
+        choose(R.string.save_period)
+        waitForWork()
+        assertEquals(listOf(600 to 660), plans.load().plans.single().periods)
+        assertTrue("the router was not asked", router.rules.isEmpty())
+        // Hours that the router has are replaced.
+        plans.save(Agenda())
+        tap("tv")
+        choose(R.string.daily)
+        pressInside(R.id.usual_1)
+        choose(R.string.save)
+        waitForWork()
+        assertEquals(1, router.rules.size)
+        tap("tv")
+        choose(R.string.daily)
+        setTime(R.id.daily_start, 10)
+        setTime(R.id.daily_end, 11)
+        choose(R.string.save_period)
+        waitForWork()
+        assertTrue("${ruleNames()}", router.rules.isEmpty())
+        assertEquals(1, plans.load().plans.size)
+    }
+
+    @Test fun daytimeInArabic() = daytime("ar")
+
+    @Test fun daytimeInEnglish() = daytime("en")
+
+    /** As when the phone is out: told once, and tried again without a word. */
+    @Test fun aPhoneThatIsNotAtHomeTriesAgain() {
+        open("en").run {
+            link()
+            onScreen { finish() }
+        }
+        val logins = router.count(FakeRouter.LOGIN)
+        val home = Work.connect
+        Work.connect = { throw AppError(Text.NO_WIFI) }
+        val minute = System.currentTimeMillis() / 1000 / 60 * 60
+        plans.edit { it.add(Plan(PlanKind.ONCE, listOf(FakeRouter.TV), at = minute, length = 60)) }
+        val words = Settings(context).apply(context)
+        waitFor(60) { told(Notices.PLAN_PROBLEM) != null }
+        assertEquals(words.words(PlanNews(Text.PLAN_WAITS, problem = weip.Message(Text.NO_WIFI))), told(Notices.PLAN_PROBLEM))
+        waitForWork()
+        assertTrue("again later", alarms() > 0)
+        val next = plans.load().next(minute)!! - System.currentTimeMillis() / 1000
+        assertTrue("$next", next in 20..61)
+        assertEquals(logins, router.count(FakeRouter.LOGIN))
+        // After the phone was turned off and on, or the app was updated.
+        Work.connect = home
+        PlanAlarm.ring = false
+        plans.edit { it.copy(tries = emptyMap()) }
+        assertEquals("Android has forgotten it", 0, alarms())
+        PlanAlarm.ring = true
+        onScreen { PlanAlarm().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED)) }
+        waitFor(60) { router.rules.isNotEmpty() }
+        waitForWork()
+        waitFor(20) { !WorkService.up }
+    }
+
+    @Test fun anAccessPointIsNotCounted() {
+        Work.nextCount = 6
+        router.hosts.first { it.mac == FakeRouter.PC }.port = "LAN4"
+        atHome("ar") {
+            router.move("LAN4", down = 30_000_000, up = 900_000)
+            waitFor(20) { onScreen { Work.home!!.usage!!.now != null && !Work.uncounted } }
+            waitFor { !onScreen { Work.measuring } }
+            val shared = getString(R.string.device_shared, isolated("LAN4"))
+            assertTrue(state("desktop"), shared in state("desktop"))
+            picture("ar-e6-shared")
+            tap("desktop")
+            assertTrue(asked(), getString(R.string.hub_hint) in asked())
+            choose(R.string.close)
+            tap("Kid-Phone-Ethernet")
+            choose(R.string.hub)
+            waitForWork()
+            assertTrue(state("Kid-Phone-Ethernet"), getString(R.string.device_hub) in state("Kid-Phone-Ethernet"))
+            assertTrue(state("desktop"), getString(R.string.device_busy) in state("desktop"))
+            checkPills()
+            picture("ar-e6-hub")
+            tap("Kid-Phone-Ethernet")
+            assertTrue(asked(), getString(R.string.hub_note) in asked())
+            choose(R.string.not_hub)
+            waitForWork()
+            assertEquals(emptySet<String>(), Shelf(context).load().hubs)
+        }
+    }
+
+    @Test fun plansComeFromTheComputerAndGoBack() {
+        Settings(context).language = "ar"
+        PlanAlarm.ring = false
+        val theirs = Agenda().add(Plan(PlanKind.HOURS, listOf(FakeRouter.TV), periods = listOf(600 to 660))).plans.single()
+        plans.edit { it.add(Plan(PlanKind.HOURS, listOf(FakeRouter.KID), periods = listOf(60 to 120))) }
+        // What the computer writes, which is what this phone sends without the place.
+        val sent = JSONObject(String(Base64.getUrlDecoder().decode(Handover.back("", Agenda(listOf(theirs)), setOf(FakeRouter.PC)).substringAfter("take="))))
+        sent.put("v", 1).put("names", JSONObject(mapOf(FakeRouter.TV to "التليفزيون"))).put("protected", org.json.JSONArray()).put("from", "http://192.168.1.7:8080")
+        val book = Base64.getUrlEncoder().withoutPadding().encodeToString(sent.toString().toByteArray())
+        val app = follow("intent://names?book=$book#Intent;scheme=weip;package=${context.packageName};end")
+        for (words in listOf("التليفزيون", app.describe(theirs), app.getString(R.string.handover_note_plans))) assertTrue(app.asked(), words in app.asked())
+        picture("ar-e7-plans")
+        assertEquals("only after a yes", 1, plans.load().plans.size)
+        app.choose(R.string.save)
+        assertEquals(app.getString(R.string.handover_done), app.asked())
+        assertEquals(theirs.id to true, plans.load().plans.last().run { id to both })
+        assertEquals(setOf(FakeRouter.PC), Shelf(context).load().hubs)
+        assertEquals("http://192.168.1.7:8080", Settings(context).computer)
+        picture("ar-e7-kept")
+        var page: Uri? = null
+        val watch = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent) = if (intent.action == Intent.ACTION_VIEW) Instrumentation.ActivityResult(0, null).also { page = intent.data } else null
+        }
+        tests.addMonitor(watch)
+        app.choose(R.string.plans_send)
+        waitFor { page != null }
+        tests.removeMonitor(watch)
+        assertTrue("$page", "$page".startsWith("http://192.168.1.7:8080/#take="))
+        assertTrue(plans.load().plans.all { it.both })
+        onScreen { app.finish() }
+    }
+
+    /** The launcher draws it, which knows nothing of the themes of the app. */
+    @Test fun theIconIsBlackInEveryTheme() {
+        val black = 0xff0f1216.toInt()
+        val kind = android.util.TypedValue()
+        for (theme in Theme.entries) {
+            val look = ContextThemeWrapper(context, theme.style)
+            look.resources.getValue(R.color.icon_back, kind, true)
+            assertTrue("a colour and not a file or a question to the theme", kind.type in android.util.TypedValue.TYPE_FIRST_COLOR_INT..android.util.TypedValue.TYPE_LAST_COLOR_INT)
+            assertEquals(black, kind.data)
+        }
+        val icon = context.packageManager.getApplicationIcon(context.packageName) as android.graphics.drawable.AdaptiveIconDrawable
+        val image = android.graphics.Bitmap.createBitmap(432, 432, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(image)
+        icon.background.setBounds(0, 0, 432, 432)
+        icon.background.draw(canvas)
+        for (x in listOf(0, 200, 431)) for (y in listOf(0, 200, 431)) assertEquals(Integer.toHexString(image.getPixel(x, y)), black, image.getPixel(x, y))
+        icon.setBounds(0, 0, 432, 432)
+        image.eraseColor(0)
+        icon.draw(canvas)
+        val file = File(context.getExternalFilesDir(null), "icon.png")
+        file.outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        shell("cp ${file.path} /sdcard/weip/ar-e8-icon.png")
     }
 
     @Test fun dailyHoursInArabic() = dailyHours("ar")
@@ -1667,7 +1989,6 @@ class AppTest {
     @Test fun thePhoneRemindsThatTheWifiIsOpen() {
         val list = weip.WifiList("1", "2.4GHz", false, 1, listOf(FakeRouter.PHONE))
         val shelf = Shelf(context)
-        fun alarms() = shell("dumpsys alarm").lines().count { "Alarm{" in it && context.packageName in it }
         fun call() = tests.runOnMainSync { Reminder().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED)) }
         shelf.noteWifiOpen(WifiOpen(listOf(list), LocalDateTime.now().plusHours(1)))
         assertEquals(LocalDateTime.now().plusHours(1).hour, shelf.wifiOpen()!!.until!!.hour)

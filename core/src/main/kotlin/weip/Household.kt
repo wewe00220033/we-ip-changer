@@ -17,6 +17,7 @@ data class Book(
     val fresh: Set<String> = emptySet(), // seen for the first time, and the user has not said "I know them" yet
     val heard: Map<String, String> = emptyMap(), // address: its label on the router, last time
     val unsent: Set<String> = emptySet(), // the name changed here, and the router does not know yet
+    val hubs: Set<String> = emptySet(), // access points and the like, which only connect other devices
 ) {
     /** An empty name brings back the one from the router. */
     fun rename(keys: Collection<String>, name: String): Book {
@@ -30,9 +31,15 @@ data class Book(
     fun protect(keys: Collection<String>, on: Boolean) =
         copy(guarded = if (on) guarded + keys else guarded - keys.toSet())
 
+    /** These only connect others. */
+    fun markHub(keys: Collection<String>, on: Boolean) = copy(hubs = if (on) hubs + keys else hubs - keys.toSet())
+
     /** Takes devices off the list, with their names and protection. */
     fun forget(keys: Collection<String>) = keys.toSet().let {
-        copy(names = names - it, guarded = guarded - it, known = known - it, hidden = hidden + it, fresh = fresh - it, unsent = unsent + (names.keys intersect it))
+        copy(
+            names = names - it, guarded = guarded - it, known = known - it, hidden = hidden + it, fresh = fresh - it,
+            unsent = unsent + (names.keys intersect it), hubs = hubs - it,
+        )
     }
 
     /** With everyone who has the same name as one of these: they are one person. */
@@ -92,7 +99,7 @@ data class Book(
     fun toText() = toJson(
         mapOf(
             "names" to names, "protected" to guarded, "known" to known, "hidden" to hidden, "fresh" to fresh,
-            "heard" to heard, "unsent" to unsent,
+            "heard" to heard, "unsent" to unsent, "hubs" to hubs,
         ),
     )
 
@@ -105,7 +112,8 @@ data class Book(
             val fresh = if (saved.has("fresh")) set("fresh") else emptySet() // since 0.4.0
             val heard = if (saved.has("heard")) words("heard") else emptyMap() // since 0.9.0
             val unsent = if (saved.has("unsent")) set("unsent") else emptySet()
-            Book(words("names"), set("protected"), set("known"), set("hidden"), fresh, heard, unsent)
+            val hubs = if (saved.has("hubs")) set("hubs") else emptySet() // since 0.12.0
+            Book(words("names"), set("protected"), set("known"), set("hidden"), fresh, heard, unsent, hubs)
         } catch (e: JSONException) {
             throw AppError(Text.BOOK_DAMAGED)
         }

@@ -2,6 +2,7 @@ package weip
 
 import java.net.DatagramSocket
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -23,6 +24,7 @@ data class Row(
     val daily: Daily? = null, // hours without internet every week, on the router's clock
     val resting: Boolean = false, // these hours are now
     val unsent: Boolean = false, // the name changed here, and the router does not know yet
+    val hub: Boolean = false, // the user says that it only connects other devices
 ) {
     /** Where the user's name for it is. Null without such a name. */
     val nameAt get() = when {
@@ -84,9 +86,12 @@ data class Home(
     /** What is known about its traffic now. A device that is cut only talks to the router. */
     fun traffic(row: Row) = usage?.devices?.get(row.device.key).takeIf { row.device.active && row.cut == null && !row.resting }
 
+    /** The speed of its way while somebody uses that and nobody can tell who, or null. */
+    fun shared(row: Row) = traffic(row)?.takeIf { it.busy == null }?.speed
+
     /** What to know about it at first sight. */
     fun glance(row: Row) =
-        firstSight(row.device.key, row.device.active, traffic(row)?.takeIf { it.busy == true }?.speed, usage, presence)
+        firstSight(row.device.key, row.device.active, traffic(row)?.takeIf { it.busy == true }?.speed, shared(row), usage, presence)
 
     /** The same for a person, who was here when any of the devices was. */
     fun glance(rows: List<Row>): List<Glance> =
@@ -94,7 +99,7 @@ data class Home(
             .minWithOrNull(
                 compareBy<List<Glance>>(
                     { all -> all.first().hint.takeIf { it < Hint.LEFT } },
-                    { all -> all.first().run { if (hint == Hint.BUSY) -value else value } }, // the fastest, or the latest
+                    { all -> all.first().run { if (hint == Hint.BUSY || hint == Hint.AMONG) -value else value } }, // the fastest, or the latest
                 ),
             ).orEmpty()
 
@@ -181,7 +186,7 @@ data class Home(
             val named = rows.map {
                 val key = it.device.key
                 val name = book.names[key] ?: it.device.name.ifEmpty { key }
-                it.copy(name = name, named = key in book.names, guardedItself = key in book.guarded, new = key in book.fresh, unsent = key in book.unsent)
+                it.copy(name = name, named = key in book.names, guardedItself = key in book.guarded, new = key in book.fresh, unsent = key in book.unsent, hub = key in book.hubs)
             }
             val groups = named.groupBy { book.names[it.device.key]?.lowercase() ?: it.device.key }
             return groups.values.flatMap { group ->
@@ -266,7 +271,7 @@ class Control(
         val book = books.load()
         val home = Home(Home.named(Home.listed(rows, book), book), clock, Duration.between(clock.now, pace.clock()), here = own?.takeIf { it.isNotEmpty() })
         val whole = before?.run { home.copy(wifi = wifi, wifiOff = wifiOff, wifiUntil = wifiUntil, wifiBlocks = wifiBlocks) } ?: withWifi(session, home)
-        val counted = whole.copy(usage = count(session, devices.values, mine))
+        val counted = whole.copy(usage = count(session, devices.values, mine, still(rows)))
         goOn()
         val read = before == null || logIsOld(before, counted)
         return counted.copy(presence = watch(session, counted, read), logAt = if (read) seconds() else before!!.logAt)
@@ -312,10 +317,13 @@ class Control(
 
     /** The same home, counted again a little later, which tells what goes on now. Nothing else is asked. */
     fun measure(home: Home): Home = sessions.open { session ->
-        val usage = count(session, home.rows.map { it.device }, home.rows.filter { it.mine }.map { it.device.key }.toSet())
+        val usage = count(session, home.rows.map { it.device }, home.rows.filter { it.mine }.map { it.device.key }.toSet(), still(home.rows))
         val counted = home.copy(usage = usage ?: home.usage)
         counted.copy(presence = watch(session, counted) ?: home.presence)
     }
+
+    /** Those that can use nothing now. */
+    private fun still(rows: List<Row>) = rows.filter { it.cut != null || it.resting }.map { it.device.key }.toSet()
 
     private fun seconds() = pace.clock().atZone(ZoneId.systemDefault()).toEpochSecond()
 
@@ -347,12 +355,12 @@ class Control(
 
     /** Only worth knowing, so the list never fails because of it. Once is enough for a cut, which
      * reads the list before and after. */
-    private fun count(session: Session, devices: Collection<Device>, mine: Set<String>): Usage? {
+    private fun count(session: Session, devices: Collection<Device>, mine: Set<String>, still: Set<String>): Usage? {
         if (session.usage != null) return session.usage
         try {
             val ways = session.askOnce(Router::traffic).ifEmpty { return null }
             val count = Count(seconds(), ways, ownTraffic())
-            session.usage = Usage.of(books.traffic(), session.id).plus(count, devices, mine).also { books.noteTraffic(it.toText(session.id)) }
+            session.usage = Usage.of(books.traffic(), session.id).plus(count, devices, mine, still, books.load().hubs).also { books.noteTraffic(it.toText(session.id)) }
         } catch (e: AppError) {
             // The list shows everything else.
         }
@@ -408,6 +416,47 @@ class Control(
         val home = look(session)
         cut(session, Use.DEVICE, chosen(home, keys, sure), end(home, length, LONGEST), home)
         look(session)
+    }
+
+    /** For a plan (`Plans.kt`): offline until this moment, in seconds since 1970, which the router
+     * follows by itself from now on. Who is cut for longer already stays so, and a guest or a device
+     * with a rule from the router's own page is left alone. Returns the names. */
+    fun cutUntil(keys: Collection<String>, until: Long, person: Boolean = false, sure: Boolean = false): List<String> = sessions.open { session ->
+        val home = look(session)
+        if (!home.clock.right) throw AppError(Text.ROUTER_CLOCK_WRONG)
+        val end = moment(until).minus(home.offset).plusSeconds(30).truncatedTo(ChronoUnit.MINUTES)
+        val left = Duration.between(home.clock.now, end)
+        if (left.seconds < 30) return@open emptyList() // as good as over
+        val rows = planned(home, keys, person).filterNot { row ->
+            row.otherRule != null || row.guest != null || row.cut != null && (near(row.cut.until, end) || outlasts(row.cut, end))
+        }
+        rows.firstOrNull { it.guarded && !sure }?.let { throw AppError(Text.DEVICE_GUARDED, it.name) }
+        if (rows.isNotEmpty()) {
+            cut(session, Use.DEVICE, rows, endOf(home.clock.now, left), home)
+            look(session)
+        }
+        rows.map { it.name }.distinct()
+    }
+
+    /** Brings back whom a plan has cut until this moment. Every other cut stays. */
+    fun endPlanned(keys: Collection<String>, until: Long, person: Boolean = false): Home = sessions.open { session ->
+        val home = look(session)
+        val end = moment(until).plusSeconds(30).truncatedTo(ChronoUnit.MINUTES)
+        val mine = planned(home, keys, person).filter { it.cut != null && it.cut.use == Use.DEVICE && near(home.end(it.cut), end) }.map { it.device.key }
+        if (mine.isEmpty()) return@open home
+        free(session, mine.toSet(), setOf(Use.DEVICE))
+        look(session)
+    }
+
+    private fun moment(seconds: Long) = LocalDateTime.ofInstant(Instant.ofEpochSecond(seconds), ZoneId.systemDefault())
+
+    /** The clocks of the phone and of the computer are not the same. */
+    private fun near(one: LocalDateTime?, two: LocalDateTime) = one != null && Duration.between(one, two).abs() <= Duration.ofMinutes(2)
+
+    /** The rows for these addresses, also of a device that the router has forgotten. */
+    private fun planned(home: Home, keys: Collection<String>, person: Boolean): List<Row> {
+        val all = if (person) keys.flatMap { home.row(it)?.mates ?: listOf(it) } else keys
+        return all.distinct().map { home.row(it) ?: Row(Device(it), name = it) }
     }
 
     /** Guests: online for `length` and offline after it. The router ends it by itself. */

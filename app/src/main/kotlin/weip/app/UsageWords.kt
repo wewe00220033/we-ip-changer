@@ -29,8 +29,6 @@ import weip.way
 
 private fun at(moment: Long) = LocalDateTime.ofInstant(Instant.ofEpochSecond(moment), ZoneId.systemDefault())
 
-private fun Context.ago(moment: Long) = moment(at(moment))
-
 private fun Context.wayName(way: String) = if (way == AIR) getString(R.string.via_wifi) else getString(R.string.via_cable, isolated(way))
 
 /** Each way that somebody is on now, with their names. The Wi-Fi comes first. */
@@ -63,8 +61,8 @@ fun Context.spanText(seconds: Long): String {
 fun Context.trafficNow(home: Home): String? {
     val usage = home.usage ?: return null
     val said = ways(home).keys.mapNotNull { way ->
-        usage.flow(way, usage.now)?.let { flow ->
-            val there = home.rows.count { it.device.active && it.device.way == way }
+        val there = home.rows.count { it.device.active && it.device.way == way }
+        usage.lately(way, busyFrom(there))?.let { flow ->
             getString(R.string.usage_way, wayName(way), if (flow.speed >= busyFrom(there)) speedText(flow.speed) else getString(R.string.usage_quiet))
         }
     }
@@ -74,7 +72,7 @@ fun Context.trafficNow(home: Home): String? {
 /** The few things to know about a device at first sight, each with the colour of its age. */
 fun Context.hints(glances: List<Glance>): List<Pill> = glances.map { (hint, value) ->
     val seconds = value.toLong()
-    val (look, sign) = when (if (hint == Hint.BUSY) TimeUnit.SECONDS else TimeUnit.of(seconds)) {
+    val (look, sign) = when (if (hint == Hint.BUSY || hint == Hint.AMONG) TimeUnit.SECONDS else TimeUnit.of(seconds)) {
         TimeUnit.SECONDS -> Look.SECONDS to R.drawable.sign_seconds
         TimeUnit.MINUTES -> Look.MINUTES to R.drawable.sign_minutes
         TimeUnit.HOURS -> Look.HOURS_AGO to R.drawable.sign_hours
@@ -83,6 +81,8 @@ fun Context.hints(glances: List<Glance>): List<Pill> = glances.map { (hint, valu
     }
     val words = when (hint) {
         Hint.BUSY -> R.string.glance_busy
+        Hint.AMONG -> R.string.glance_among
+        Hint.MAYBE -> R.string.glance_maybe
         Hint.IDLE -> R.string.glance_idle
         Hint.ON -> R.string.glance_on
         Hint.OVER -> R.string.glance_over
@@ -90,12 +90,12 @@ fun Context.hints(glances: List<Glance>): List<Pill> = glances.map { (hint, valu
         Hint.LEFT -> R.string.glance_left
         Hint.LAST -> R.string.glance_last
     }
-    Pill(getString(words, if (hint == Hint.BUSY) speedText(value) else spanText(seconds)), look, sign)
+    Pill(getString(words, if (hint == Hint.BUSY || hint == Hint.AMONG) speedText(value) else spanText(seconds)), look, sign)
 }
 
 private fun Context.since(words: Int, home: Home, moment: Long): String {
     val now = home.presence?.now ?: home.usage?.last?.at ?: moment
-    return getString(words, ago(moment), lastingText(now - moment))
+    return getString(words, moment(moment), lastingText(now - moment))
 }
 
 /** What is known about one device. */
@@ -104,15 +104,19 @@ fun Context.activity(home: Home, row: Row): List<String> {
     val presence = home.presence
     val traffic = home.traffic(row)
     val seen = usage?.seen?.get(row.device.key)
-    val period = usage?.now?.let { lastingText(usage.last.at - it.at) }.orEmpty()
+    val period = lastingText(traffic?.seconds ?: 0)
+    val hub = home.rows.any { it.hub && it.device.active && it.device.way == row.device.way }
     val signal = row.device.signal?.takeIf { row.device.active }
     return listOfNotNull(
+        getString(R.string.hub_note).takeIf { row.hub },
         when (traffic?.busy) {
             true -> getString(R.string.use_busy, speedText(traffic.speed), period)
             false -> getString(R.string.use_quiet, period)
             null -> traffic?.let { getString(R.string.use_among, speedText(it.speed), "${it.among}") }
         },
+        getString(R.string.hub_hint).takeIf { traffic != null && traffic.busy == null && !hub },
         seen?.busy?.takeIf { traffic?.busy != true }?.let { since(R.string.last_busy, home, it) },
+        seen?.shared?.takeIf { it > (seen.busy ?: 0) && (traffic == null || traffic.busy != null) }?.let { since(R.string.last_shared, home, it) },
         presence?.takeIf { row.device.active }?.run {
             visit(row.device.key)?.let { since(if (earlier(it)) R.string.joined_before else R.string.joined_at, home, it.from) }
         },

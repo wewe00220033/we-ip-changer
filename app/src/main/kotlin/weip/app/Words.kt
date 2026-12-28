@@ -2,15 +2,22 @@ package weip.app
 
 import android.content.Context
 import android.view.View
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.Locale
 import weip.Daily
 import weip.Event
 import weip.Message
+import weip.Plan
+import weip.PlanKind
+import weip.PlanNews
+import weip.Round
 import weip.Text
 import weip.Try
 import weip.clockText
+import weip.lastingText
 
 /** Keeps an address or a name in one piece inside a right-to-left sentence. */
 fun isolated(value: String) = "\u2068$value\u2069"
@@ -26,6 +33,45 @@ fun Context.moment(at: LocalDateTime): String {
         today -> getString(R.string.today, time)
         today.plusDays(1) -> getString(R.string.tomorrow, time)
         else -> isolated(String.format(Locale.ROOT, "%02d/%02d", at.dayOfMonth, at.monthValue)) + " " + time
+    }
+}
+
+/** The same for seconds since 1970. */
+fun Context.moment(seconds: Long) = moment(LocalDateTime.ofInstant(Instant.ofEpochSecond(seconds), ZoneId.systemDefault()))
+
+/** How a planned cut went. */
+fun Context.words(news: PlanNews): String {
+    val problem = news.problem
+    return when {
+        problem != null -> words(Message(news.text, words(problem)))
+        news.names.isEmpty() -> words(Message(news.text))
+        else -> words(Message(news.text, moment(news.until), news.names.joinToString(getString(R.string.comma))))
+    }
+}
+
+/** A plan as a sentence. */
+fun Context.describe(plan: Plan): String {
+    fun length(minutes: Int) = if (minutes < 60 || minutes % 60 == 0 && minutes < 24 * 60) spanText(minutes * 60L) else lastingText(minutes * 60L)
+    fun list(all: List<String>) = all.joinToString(getString(R.string.comma))
+    return when (plan.kind) {
+        PlanKind.ONCE -> getString(R.string.plan_once, moment(plan.at), moment(plan.at + plan.length * 60L))
+        PlanKind.HOURS -> {
+            val times = list(plan.periods.sortedBy { it.first }.map { (start, end) -> getString(R.string.daily_times, isolated(clockText(start)), isolated(clockText(end))) })
+            val days = resources.getStringArray(R.array.days)
+            if (plan.days.all { it }) {
+                getString(R.string.plan_hours, times)
+            } else {
+                getString(R.string.plan_hours_some, times, list(weekOrder().filter { plan.days[it] }.map { days[it] }))
+            }
+        }
+        PlanKind.REPEAT -> {
+            val words = when (plan.per) {
+                Round.HOUR -> if (plan.again) R.string.plan_repeat_hour else R.string.plan_repeat_hour_once
+                Round.DAY -> if (plan.again) R.string.plan_repeat_day else R.string.plan_repeat_day_once
+            }
+            getString(words, isolated("${plan.times}"), length(plan.length)) + " " +
+                getString(if (plan.random) R.string.plan_random else R.string.plan_regular, length(plan.gap))
+        }
     }
 }
 
@@ -158,6 +204,20 @@ private fun id(text: Text) = when (text) {
     Text.WIFI_UNCONFIRMED -> R.string.wifi_unconfirmed
     Text.WIFI_NO_LIST -> R.string.wifi_no_list
     Text.WIFI_LOCKOUT -> R.string.wifi_lockout
+    Text.PLANS_MANY -> R.string.plans_many
+    Text.PERIODS_NONE -> R.string.periods_none
+    Text.PERIODS_EMPTY -> R.string.periods_empty
+    Text.PERIODS_OVERLAP -> R.string.periods_overlap
+    Text.REPEAT_GAP_SHORT -> R.string.repeat_gap_short
+    Text.REPEAT_FULL -> R.string.repeat_full
+    Text.DAILY_NO_DAY -> R.string.daily_no_day
+    Text.PLAN_CUT -> R.string.plan_cut
+    Text.PLAN_MISSED -> R.string.plan_missed
+    Text.PLAN_WAITS -> R.string.plan_waits
+    Text.PLAN_PROBLEM -> R.string.plan_problem
+    Text.DONE_PLAN -> R.string.done_plan
+    Text.DONE_PLAN_STOPPED -> R.string.done_plan_stopped
+    Text.DONE_PLAN_STOPPED_BOTH -> R.string.done_plan_stopped_both
     Text.DAILY_MIDNIGHT -> R.string.daily_midnight
     Text.DAILY_GUEST -> R.string.daily_guest
     Text.GUEST_DAILY -> R.string.guest_daily

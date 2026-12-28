@@ -333,15 +333,15 @@
     <string name="devices_new">Devices (new: %1$s)</string>
     <string name="strangers">New since last time: %1$s. Nothing was cut. If you do not know one of them, you can cut its internet or change the Wi-Fi password.</string>
     <string name="perhaps_known">%1$s may be %2$s with a new address. If so, link them with Same person.</string>
-    <string name="handover">Names from the computer</string>
+    <string name="handover">From the computer</string>
     <string name="handover_named">Names to add: %1$s</string>
     <string name="handover_renamed">Names to change: %1$s</string>
     <string name="handover_one">%1$s becomes %2$s</string>
     <string name="handover_guarded">Devices to protect from cuts: %1$s</string>
     <string name="handover_unnamed">a device without a name (%1$s)</string>
     <string name="handover_note">All other names and protection on this phone stay. The router only gets the new names, and no device is cut. If you did not send this from the computer’s page, cancel.</string>
-    <string name="handover_same">Every name and protected device of the computer is already here.</string>
-    <string name="handover_done">The names and protection are here now. See Devices.</string>
+    <string name="handover_same">Everything of the computer is already here.</string>
+    <string name="handover_done">Everything is here now. See Devices.</string>
     <string name="handover_damaged">The list from the computer cannot be read, so nothing was saved. Update the program and the app, and try again.</string>
     <string name="know_them">I know them</string>
 
@@ -508,4 +508,95 @@
         <item quantity="one">%1$s month</item>
         <item quantity="other">%1$s months</item>
     </plurals>
+    <string name="handover_hubs">Marked as access points: %1$s</string>
+    <string name="handover_plans">Planned cuts to add:\n%1$s</string>
+    <string name="handover_stopped">Planned cuts to stop:\n%1$s</string>
+    <string name="handover_plan">%1$s: %2$s</string>
+    <string name="handover_note_plans">This phone will cut the internet at these times. All other names and protection stay. If you did not send this from the computer’s page, cancel.</string>
+
+    <!-- Cuts that begin later -->
+    <string name="later_title">When should it begin?</string>
+    <string name="later_0">Now</string>
+    <string name="later_5">In 5 min</string>
+    <string name="later_15">In 15 min</string>
+    <string name="later_60">In 1 hour</string>
+    <string name="later_other">Other time</string>
+    <string name="later_at">Begins %1$s</string>
+    <string name="later_now_note">At once. The router ends it by itself, even when the phone is off.</string>
+    <string name="later_note">This phone begins it, so it must be at home on the Wi-Fi then. The router ends it by itself.</string>
+    <string name="ask_cut_later">Cut the internet of %1$s from %2$s until %3$s?\n\nThis phone must be at home on the Wi-Fi at the beginning. If it is not, it tries again now and then, and only cuts the rest. Once begun, the router ends it on time by itself.</string>
+    <string name="yes_later">Yes, plan it</string>
+    <string name="plans">Periods, repeats</string>
+    <string name="plans_of">Periods and repeats: %1$s</string>
+    <string name="which_plans">Periods for what?</string>
+    <string name="device_planned">will be cut %1$s</string>
+    <string name="plans_note">This phone begins each cut by itself while it is at home on the Wi-Fi, also with the screen off. Once a cut has begun, the router brings the internet back on time by itself. Without plans, nothing runs in the background.</string>
+    <string name="plans_none">Nothing is planned now.</string>
+    <string name="plans_many">There are %1$s already, which is the most. Stop one of them first.</string>
+    <string name="plans_exact">Allow alarms at the exact time</string>
+    <string name="plans_battery">Keep Android from pausing the app</string>
+    <string name="plans_battery_note">Android may delay the plans to save power. On the next screen choose “All apps”, then WE IP Changer, and set it to “Don’t optimize”. If your phone closes apps by itself (as Xiaomi, Oppo and Realme do), also allow it to start automatically in the settings of the app.</string>
+    <string name="plans_send">Send the plans to the computer</string>
+    <string name="plan_both">On the computer too.</string>
+    <string name="stop_plan">Stop it now</string>
+    <string name="periods">Periods every day</string>
+    <string name="repeat">Repeated or random</string>
+    <string name="more_periods">+ another period</string>
+    <string name="remove_period">Remove the period that begins at %1$s</string>
+    <string name="start_plan">Start</string>
+    <string name="plan_needs_phone">This phone must be at home on the Wi-Fi when each cut begins. The router ends it by itself.</string>
+    <string name="repeat_guarded">Repeated cuts are not possible for this phone and for protected devices. If you really need them, remove the protection first.</string>
+    <string name="plan_once">Cut from %1$s until %2$s.</string>
+    <string name="plan_hours">No internet every day at these times: %1$s.</string>
+    <string name="plan_hours_some">No internet at these times: %1$s. On: %2$s.</string>
+    <string name="plan_next">The next one: %1$s.</string>
+    <string name="plan_repeat_hour">Cuts in every hour: %1$s, each for %2$s.</string>
+    <string name="plan_repeat_day">Cuts in every day (24 hours): %1$s, each for %2$s.</string>
+    <string name="plan_repeat_hour_once">Cuts in the coming hour only: %1$s, each for %2$s.</string>
+    <string name="plan_repeat_day_once">Cuts in the coming 24 hours only: %1$s, each for %2$s.</string>
+    <string name="plan_random">At random times, with at least %1$s between two of them.</string>
+    <string name="plan_regular">The first begins at once, with %1$s between two of them.</string>
+    <string name="periods_none">Choose at least one period.</string>
+    <string name="periods_empty">One period ends when it begins.</string>
+    <string name="periods_overlap">Two periods overlap.</string>
+    <string name="repeat_per">How often?</string>
+    <string name="repeat_per_hour">Every hour</string>
+    <string name="repeat_per_day">Every day</string>
+    <string name="repeat_times">How many times?</string>
+    <string name="repeat_length">Minutes of each cut</string>
+    <string name="repeat_gap">Minutes between two cuts</string>
+    <string name="repeat_order">When?</string>
+    <string name="repeat_random">Random</string>
+    <string name="repeat_regular">Regular</string>
+    <string name="repeat_until">Until when?</string>
+    <string name="repeat_until_stopped">Until I stop it</string>
+    <string name="repeat_until_round">This round only</string>
+    <string name="repeat_gap_short">There must be at least %1$s minutes between two cuts.</string>
+    <string name="repeat_full">That does not fit. With this length and gap, %1$s is the most.</string>
+    <string name="less_of">Less: %1$s</string>
+    <string name="more_of">More: %1$s</string>
+    <string name="plan_cut">A planned cut has begun, until %1$s: %2$s</string>
+    <string name="plan_missed">A planned cut was over before this phone could begin it, so it was left out.</string>
+    <string name="plan_waits">A planned cut is due, but the phone cannot do it right now. It tries again by itself. The reason: %1$s</string>
+    <string name="plan_problem">A planned cut did not work: %1$s</string>
+    <string name="done_plan">Planned for %1$s. This phone begins it on time.</string>
+    <string name="done_plan_stopped">The plan for %1$s is stopped.</string>
+    <string name="done_plan_stopped_both">The plan for %1$s is stopped on this phone. The computer has it too, so send it the plans under “Periods, repeats”, or stop it there.</string>
+    <string name="daily_daytime">These hours are in the middle of the day, and the router alone only takes hours that pass midnight. Save them as a daily period from %1$s to %2$s: this phone begins it while it is at home on the Wi-Fi, and the router brings the internet back by itself.</string>
+    <string name="save_period">Save as a period</string>
+    <string name="notices_plans">Planned cuts</string>
+    <string name="notices_plan_problems">Problems with planned cuts</string>
+
+    <!-- Access points -->
+    <string name="hub">Access point</string>
+    <string name="not_hub">No access point</string>
+    <string name="device_hub">access point</string>
+    <string name="hub_note">Marked as an access point: it only connects other devices, so it is not counted with those that use its connection.</string>
+    <string name="hub_hint">If one of them is an access point, open it and press “Access point”, so that it is not counted.</string>
+    <string name="last_shared">Its connection was last used %1$s (%2$s ago), perhaps by this device and perhaps by another one.</string>
+    <string name="glance_among">its line: %1$s</string>
+    <string name="glance_maybe">its line moved %1$s ago</string>
+    <string name="sign_less" translatable="false">−</string>
+    <string name="sign_more" translatable="false">+</string>
+    <string name="sign_remove" translatable="false">×</string>
 </resources>

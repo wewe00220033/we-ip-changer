@@ -13,6 +13,9 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +26,8 @@ import android.widget.TextView
 import android.widget.Toast
 import weip.AppError
 import weip.Cleaner
+import weip.Handover
+import weip.edit
 
 /** What the screens share: the language, news from `Work`, and the one dialog that is open. */
 abstract class Screen : Activity() {
@@ -179,12 +184,33 @@ abstract class Screen : Activity() {
         }
     }
 
-    /** One button of a menu. Two halves in a row share a line. `stays` leaves the menu open. */
+    /** Paragraphs, each in its own colour. */
+    protected fun coloured(vararg parts: Pair<String, Int>, between: String = "\n\n") = SpannableStringBuilder().apply {
+        for ((words, colour) in parts) {
+            if (isNotEmpty()) append(between)
+            append(words, ForegroundColorSpan(getColor(colour)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    /** Gives the plans of this phone to the page that the computer has for phones. */
+    protected fun sendPlans(to: String) {
+        val agendas = PlanShelf(this)
+        try {
+            agendas.edit { it.shared() }
+            browse(Handover.back(to, agendas.load(), Shelf(this).load().hubs))
+        } catch (e: AppError) {
+            Work.tell(e.problem, Tone.BAD)
+        }
+    }
+
+    /** One button of a menu. Two halves in a row share a line. `stays` leaves the menu open. What
+     * is only `words` stands between the buttons. */
     protected class Choice(
         val label: String,
         val colour: Int = R.color.plain,
         val half: Boolean = false,
         val stays: Boolean = false,
+        val words: Boolean = false,
         val action: () -> Unit = {},
     )
 
@@ -204,6 +230,8 @@ abstract class Screen : Activity() {
                 fill(pair.findViewById(R.id.one), one)
                 fill(pair.findViewById(R.id.two), waiting.removeFirst())
                 column.addView(pair)
+            } else if (one.words) {
+                column.addView((layoutInflater.inflate(R.layout.words, column, false) as TextView).also { it.text = one.label })
             } else {
                 column.addView((layoutInflater.inflate(R.layout.action, column, false) as Button).also { fill(it, one) })
             }

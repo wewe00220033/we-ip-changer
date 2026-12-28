@@ -5,17 +5,25 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /** The user's choices on the computer. Its page for phones hands them over in a link, so any website
- * could make one up: it is read strictly, shown before it is kept, and can only add. */
-class Handover(val names: Map<String, String>, val guarded: Set<String>) {
-    val isEmpty get() = names.isEmpty() && guarded.isEmpty()
+ * could make one up: it is read strictly, shown before it is kept, and can only add. Only plans can
+ * also be stopped, which brings the internet back and never cuts it. */
+class Handover(
+    val names: Map<String, String>,
+    val guarded: Set<String>,
+    val hubs: Set<String> = emptySet(),
+    val plans: List<Plan> = emptyList(),
+    val stopped: List<String> = emptyList(), // the ids of plans that were stopped there
+    val from: String? = null, // where the page is, such as http://192.168.1.5:8080
+) {
 
     /** What it changes, in words for the user, sorted: the list itself has no order. */
     class News(
         val named: List<String>, // for addresses without a name so far
         val renamed: List<Pair<String, String>>, // the name so far, and the new one
         val guarded: List<String>, // names, or addresses without one
+        val hubs: List<String> = emptyList(),
     ) {
-        val isEmpty get() = named.isEmpty() && renamed.isEmpty() && guarded.isEmpty()
+        val isEmpty get() = named.isEmpty() && renamed.isEmpty() && guarded.isEmpty() && hubs.isEmpty()
     }
 
     fun news(old: Book): News {
@@ -25,6 +33,7 @@ class Handover(val names: Map<String, String>, val guarded: Set<String>) {
             changed.filter { it !in old.names }.map(book.names::getValue).distinct().sorted(),
             changed.filter { it in old.names }.map { old.names.getValue(it) to book.names.getValue(it) }.distinct().sortedBy { it.first },
             (guarded - old.guarded).map { book.names[it] ?: it }.distinct().sorted(),
+            (hubs - old.hubs).map { book.names[it] ?: it }.distinct().sorted(),
         )
     }
 
@@ -40,13 +49,29 @@ class Handover(val names: Map<String, String>, val guarded: Set<String>) {
             val guarded = saved.getJSONArray("protected")
             Handover(
                 names.keys().asSequence().associate { address(it) to name(names.get(it)) },
-                (0 until guarded.length()).map { address(guarded.get(it)) }.toSet(),
+                addresses(guarded),
+                if (saved.has("hubs")) addresses(saved.getJSONArray("hubs")) else emptySet(), // since 0.17.0 of the program
+                if (saved.has("plans")) saved.getJSONArray("plans").objects().map { Plan.read(it) ?: throw AppError(Text.HANDOVER_DAMAGED) } else emptyList(),
+                if (saved.has("stopped")) saved.getJSONArray("stopped").let { list -> (0 until list.length()).map { id(list.get(it)) } } else emptyList(),
+                saved.optString("from").takeIf { it.startsWith(HTTP) && isHome(it.removePrefix(HTTP)) },
             )
         } catch (e: JSONException) {
             throw AppError(Text.HANDOVER_DAMAGED)
         } catch (e: IllegalArgumentException) {
             throw AppError(Text.HANDOVER_DAMAGED)
         }
+
+        /** Opens the page of the computer with what this phone has. No server sees what is behind the #. */
+        fun back(from: String, agenda: Agenda, hubs: Set<String>): String {
+            val text = toJson(mapOf("plans" to agenda.plans.map { it.toMap() }, "stopped" to agenda.stopped, "hubs" to hubs))
+            return "$from/#take=" + Base64.getUrlEncoder().withoutPadding().encodeToString(text.toByteArray())
+        }
+
+        private const val HTTP = "http://"
+
+        private fun addresses(list: org.json.JSONArray) = (0 until list.length()).map { address(list.get(it)) }.toSet()
+
+        private fun id(value: Any) = (value as? String)?.takeIf { it.length in 1..40 } ?: throw AppError(Text.HANDOVER_DAMAGED)
 
         private fun address(value: Any) = macKey(value as? String).takeIf(::oneDevice) ?: throw AppError(Text.HANDOVER_DAMAGED)
 
@@ -57,5 +82,5 @@ class Handover(val names: Map<String, String>, val guarded: Set<String>) {
 /** With the names from the computer. Everything else here stays, and no protection is taken away. */
 fun Book.take(given: Handover): Book {
     val named = given.names.entries.groupBy({ it.value }, { it.key }).entries.fold(this) { book, (name, keys) -> book.rename(keys, name) }
-    return named.copy(guarded = guarded + given.guarded, fresh = named.fresh - given.guarded)
+    return named.copy(guarded = guarded + given.guarded, hubs = hubs + given.hubs, fresh = named.fresh - given.guarded)
 }

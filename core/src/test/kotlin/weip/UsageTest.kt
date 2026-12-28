@@ -136,7 +136,7 @@ class UsageTest {
         control.cut(listOf(PC), null)
         later(10, "LAN1" to 3 * MB)
         val home = control.look()
-        assertEquals(true, home.usage!!.devices[PC]!!.busy)
+        assertNull("somebody else, or nobody", home.usage!!.devices[PC])
         assertNull(home.traffic(home.row(PC)!!))
     }
 
@@ -157,6 +157,65 @@ class UsageTest {
         assertNull(seen[KID])
     }
 
+    // --- what was wrongly called quiet ---------------------------------------------------------
+
+    @Test fun `an access point and a cut device do not hide the only one that is left`() {
+        val there = listOf(device(PC, "LAN4"), device(TV, "LAN4"), device(KID, "LAN4"))
+        val (old, new) = Count(0, mapOf("LAN4" to Moved(0, 0))) to Count(10, mapOf("LAN4" to Moved(5 * MB, 0)))
+        fun found(cut: Set<String> = emptySet(), hubs: Set<String> = emptySet()) = judge(old, new, there, emptySet(), cut, hubs).mapValues { it.value.busy }
+        assertEquals(mapOf(PC to null, TV to null, KID to null), found())
+        assertEquals(mapOf(TV to null, KID to null), found(hubs = setOf(PC)))
+        assertEquals(mapOf(TV to true), found(setOf(KID), setOf(PC)))
+        assertEquals("nobody else is listed", mapOf(PC to true), found(setOf(KID, TV), setOf(PC)))
+        assertEquals(emptyMap<String, Boolean?>(), found(setOf(KID, TV, PC)))
+    }
+
+    @Test fun `a video that comes in portions`() {
+        control.look()
+        var home = control.look()
+        for (portion in listOf(4 * MB, 0, 0, 0, 0)) {
+            later(10, "LAN1" to portion)
+            home = control.look()
+            assertEquals(true, home.usage!!.devices[PC]!!.busy)
+        }
+        for (n in 1..4) {
+            later(10)
+            home = control.look()
+        }
+        assertEquals("quiet for longer than a minute", false, home.usage!!.devices[PC]!!.busy)
+    }
+
+    @Test fun `somebody who has left may have been the one`() {
+        router.hosts.first { it.mac == KID_CABLE }.port = "LAN1"
+        control.look()
+        later(10, "LAN1" to 4 * MB)
+        assertNull(control.look().usage!!.devices[PC]!!.busy)
+        router.hosts.first { it.mac == KID_CABLE }.active = false
+        later(10)
+        assertEquals(false, control.look().usage!!.devices[PC]!!.busy)
+    }
+
+    @Test fun `movement that may be of several devices is remembered`() {
+        router.hosts.first { it.mac == KID_CABLE }.port = "LAN1"
+        control.look()
+        later(10, "LAN1" to 4 * MB)
+        val home = control.look()
+        val row = home.row(PC)!!
+        assertEquals(400_000.0, home.shared(row)!!, 1.0)
+        assertEquals(Hint.AMONG, home.glance(row).first().hint)
+        later(300)
+        val then = control.look()
+        assertNull(then.shared(then.row(PC)!!))
+        assertEquals(Glance(Hint.MAYBE, 300.0), then.glance(then.row(PC)!!).first())
+        books.edit { it.markHub(listOf(KID_CABLE), true) }
+        later(10, "LAN1" to 4 * MB)
+        val marked = control.look()
+        assertEquals(true to true, marked.usage!!.devices[PC]!!.busy to marked.row(KID_CABLE)!!.hub)
+        assertEquals("only what is certain now", listOf(Hint.BUSY), marked.glance(marked.row(PC)!!).map { it.hint }.filter { it < Hint.ON })
+        assertEquals(books.book, Book.of(books.book.toText()))
+        assertTrue(books.book.forget(listOf(KID_CABLE)).hubs.isEmpty())
+    }
+
     @Test fun `the last minutes and the last hours`() {
         control.look()
         later(4 * 3600, "WIFI" to 900 * MB)
@@ -173,8 +232,11 @@ class UsageTest {
         var usage: Usage? = null
         for (n in 0L until 2000) usage = usage.plus(Count(n * 30, mapOf(AIR to Moved(n, n, n, n))), emptyList(), emptySet())
         assertTrue("${usage!!.counts.size}", usage.counts.size in 100..400)
-        val text = usage.copy(seen = mapOf(TV to Seen(5), PC to Seen(7, 6))).toText("one")
-        assertEquals(usage.counts to mapOf(TV to Seen(5), PC to Seen(7, 6)), Usage.of(text, "one")!!.run { counts to seen })
+        val seen = mapOf(TV to Seen(5), PC to Seen(7, 6), KID to Seen(9, null, 8), PHONE to Seen(9, 7, 8))
+        val text = usage.copy(seen = seen).toText("one")
+        assertEquals(usage.counts to seen, Usage.of(text, "one")!!.run { counts to this.seen })
+        val before = """{"router":"one","counts":[{"at":1,"ways":{},"own":[]}],"seen":{"$TV":[5],"$PC":[7,6]}}"""
+        assertEquals("as 0.11.0 wrote it", mapOf(TV to Seen(5), PC to Seen(7, 6)), Usage.of(before, "one")!!.seen)
         assertNull(Usage.of(text, "other"))
         val old = Usage(listOf(Count(1, mapOf(AIR to Moved(1, 2, 3, 4)), Moved(5, 6)))).toText("one")
         assertEquals(Moved(5, 6), Usage.of(old, "one")!!.last.own!!.copy(packetsDown = 0, packetsUp = 0))

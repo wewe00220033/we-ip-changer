@@ -18,6 +18,7 @@ import java.time.LocalDate
 import weip.AppError
 import weip.Event
 import weip.Handover
+import weip.Plan
 import weip.ROUTERS
 import weip.Report
 import weip.Updates
@@ -58,6 +59,7 @@ class MainActivity : Screen() {
     override fun onStart() {
         super.onStart()
         Notices(this).clear()
+        PlanAlarm.arm(this) // Android forgets it when the app was stopped by force
         Work.lookForUpdate(this)
     }
 
@@ -216,17 +218,38 @@ class MainActivity : Screen() {
         } catch (e: AppError) {
             return tell(R.string.handover, words(e.problem))
         }
-        if (news.isEmpty) return tell(R.string.handover, getString(R.string.handover_same))
+        val agendas = PlanShelf(this)
+        val (more, less) = agendas.load().news(gift, System.currentTimeMillis() / 1000)
+        settings.computer = gift.from ?: settings.computer
+        if (news.isEmpty && more.isEmpty() && less.isEmpty()) {
+            try {
+                agendas.edit { it.take(gift, System.currentTimeMillis() / 1000) } // what the computer has dealt with
+            } catch (e: AppError) {
+                return tell(R.string.handover, words(e.problem))
+            }
+            return handedOver(gift, getString(R.string.handover_same))
+        }
         fun listed(words: Int, names: List<String>) =
             if (names.isEmpty()) null else getString(words, names.joinToString(getString(R.string.comma)))
+        val names = books.load().names + gift.names
+        fun plans(words: Int, all: List<Plan>) = if (all.isEmpty()) null else getString(
+            words,
+            all.joinToString("\n") { plan ->
+                "• " + getString(R.string.handover_plan, plan.keys.map { isolated(names[it] ?: it) }.distinct().joinToString(getString(R.string.comma)), describe(plan))
+            },
+        )
         val note = listOfNotNull(
             listed(R.string.handover_named, news.named.map(::isolated)),
             listed(R.string.handover_renamed, news.renamed.map { (old, new) -> getString(R.string.handover_one, isolated(old), isolated(new)) }),
             listed(R.string.handover_guarded, news.guarded.map { if (macKey(it) == it) getString(R.string.handover_unnamed, isolated(it)) else isolated(it) }),
-            getString(R.string.handover_note),
+            listed(R.string.handover_hubs, news.hubs.map(::isolated)),
+            plans(R.string.handover_plans, more),
+            plans(R.string.handover_stopped, less),
+            getString(if (more.isEmpty()) R.string.handover_note else R.string.handover_note_plans),
         ).joinToString("\n\n")
         val save = Choice(getString(R.string.save), R.color.main, half = true) {
             val done = try {
+                agendas.edit { it.take(gift, System.currentTimeMillis() / 1000) }
                 books.edit { it.take(gift) }
                 Work.home = Work.home?.with(books.load())
                 getString(R.string.handover_done)
@@ -234,9 +257,19 @@ class MainActivity : Screen() {
                 words(e.problem)
             }
             draw()
-            tell(R.string.handover, done)
+            handedOver(gift, done)
+            if (more.isNotEmpty()) askForNotices()
         }
         menu(getString(R.string.handover), note, listOf(save, Choice(getString(R.string.cancel), half = true)))
+    }
+
+    /** The computer can have the plans of this phone too, when it lacks something. */
+    private fun handedOver(gift: Handover, words: String) {
+        val agenda = PlanShelf(this).load()
+        val there = gift.plans.map { it.id }.toSet()
+        val lacks = agenda.plans.any { it.id !in there } || agenda.stopped.any { it in there }
+        val back = gift.from?.takeIf { lacks }?.let { from -> Choice(getString(R.string.plans_send), R.color.main) { sendPlans(from) } }
+        menu(getString(R.string.handover), words, listOfNotNull(back, Choice(getString(R.string.close))))
     }
 
     private fun tell(title: Int, words: String) {

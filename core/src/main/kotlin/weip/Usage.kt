@@ -10,7 +10,9 @@ import org.json.JSONObject
  * It counts bytes for each way into the home, which is a cable port or the Wi-Fi as a whole, and
  * never for a single device. So a device is only called busy or quiet where that follows: on a
  * quiet way everybody is quiet, and on a busy one it must be the only device that is left. What
- * this phone moved itself is known here, and is taken off first. The Windows program works the same. */
+ * this phone moved itself is known here, and is taken off first. A device that is cut cannot be the
+ * one, and neither is an access point that only passes on what others use. The Windows program works
+ * the same. */
 
 const val AIR = "WIFI"
 private const val IDLE = 3000.0 // bytes in a second. Four idle devices together were measured at 170 to 1400, and once at 3000
@@ -20,6 +22,7 @@ val LAST_MINUTES = Span(300, 120, 1800)
 val LAST_HOURS = Span(18_000, 3600, 86_400)
 
 private val NOW = 5L..120L // seconds between two counts that say something about now
+private const val RECENT = 75L // a video comes in portions, so what is quiet for some seconds may be busy in a minute
 private const val HEADER = 40.0 // the router counts at least so many bytes more for each packet
 private const val HEADER_SLACK = 40.0 // and up to so many on top of that
 private const val SMALL = 60.0 // bytes in a small packet
@@ -54,17 +57,28 @@ data class Flow(val down: Long, val up: Long, val seconds: Long, val exact: Bool
     val speed get() = (down + up).toDouble() / seconds
 }
 
-/** `busy` is null when somebody on its way is, and nobody can tell who. Then `speed` is of all `among`. */
-data class Traffic(val busy: Boolean?, val speed: Double, val among: Int = 1)
+/** `busy` is null when somebody on its way is, and nobody can tell who. Then `speed` is of all `among`.
+ * It was measured for so many `seconds`. */
+data class Traffic(val busy: Boolean?, val speed: Double, val among: Int = 1, val seconds: Long = 0)
 
-/** When a device was last online, and last busy, in seconds since 1970. */
-data class Seen(val online: Long, val busy: Long? = null)
+/** When a device was last online, last busy, and last on a way that somebody unknown used, in seconds
+ * since 1970. */
+data class Seen(val online: Long, val busy: Long? = null, val shared: Long? = null)
 
 data class Usage(val counts: List<Count>, val devices: Map<String, Traffic> = emptyMap(), val seen: Map<String, Seen> = emptyMap()) {
     val last = counts.last()
 
     /** The count to compare the newest one with, for what goes on now. */
     val now = counts.dropLast(1).lastOrNull { last.at - it.at in NOW }
+
+    /** The counts to compare the newest one with, the latest first. */
+    val recent = counts.dropLast(1).asReversed().filter { last.at - it.at in NOW.first..RECENT }.ifEmpty { listOfNotNull(now) }
+
+    /** What goes on now: the shortest time in which it was at least this fast, or simply the shortest. */
+    fun lately(way: String, least: Double): Flow? {
+        val found = recent.mapNotNull { flow(it, last, way) }
+        return found.firstOrNull { it.speed >= least } ?: found.firstOrNull()
+    }
 
     /** The older count that comes closest to this. */
     fun since(span: Span) = counts.filter { last.at - it.at in span.least..span.most }.minByOrNull { abs(last.at - it.at - span.wanted) }
@@ -75,7 +89,7 @@ data class Usage(val counts: List<Count>, val devices: Map<String, Traffic> = em
         mapOf(
             "router" to router,
             "counts" to counts.map { mapOf("at" to it.at, "ways" to it.ways.mapValues { (_, moved) -> moved.list() }, "own" to it.own?.list().orEmpty()) },
-            "seen" to seen.mapValues { (_, one) -> listOfNotNull(one.online, one.busy) },
+            "seen" to seen.mapValues { (_, one) -> listOf(one.online, one.busy ?: JSONObject.NULL, one.shared ?: JSONObject.NULL) },
         ),
     )
 
@@ -88,7 +102,8 @@ data class Usage(val counts: List<Count>, val devices: Map<String, Traffic> = em
             val counts = saved.getJSONArray("counts").objects().map { one ->
                 Count(one.getLong("at"), one.getJSONObject("ways").lists().mapValues { moved(it.value) }, one.getJSONArray("own").takeIf { it.length() > 0 }?.let(::moved))
             }
-            val seen = saved.getJSONObject("seen").lists().mapValues { (_, one) -> Seen(one.getLong(0), if (one.length() > 1) one.getLong(1) else null) }
+            fun JSONArray.time(place: Int) = if (isNull(place)) null else getLong(place) // older versions wrote less
+            val seen = saved.getJSONObject("seen").lists().mapValues { (_, one) -> Seen(one.getLong(0), one.time(1), one.time(2)) }
             Usage(counts, seen = seen).takeIf { saved.getString("router") == router }
         } catch (e: JSONException) {
             null
@@ -126,8 +141,12 @@ private fun ownSpeed(old: Count, new: Count): Double? {
     return (after.down - before.down + after.up - before.up).toDouble() / (new.at - old.at)
 }
 
-/** What follows from the counts for each device that is online. */
-fun judge(old: Count, new: Count, devices: Collection<Device>, own: Set<String>): Map<String, Traffic> {
+/** What follows from the counts for each device that is online. Those that are `cut` use nothing.
+ * `hubs` connect others, and only count where nobody else is left: then the router does not see who
+ * is behind them. */
+fun judge(
+    old: Count, new: Count, devices: Collection<Device>, own: Set<String>, cut: Set<String> = emptySet(), hubs: Set<String> = emptySet(),
+): Map<String, Traffic> {
     val found = mutableMapOf<String, Traffic>()
     for ((way, there) in devices.filter { it.active && it.way.isNotEmpty() }.groupBy { it.way }) {
         val total = flow(old, new, way) ?: continue
@@ -140,14 +159,30 @@ fun judge(old: Count, new: Count, devices: Collection<Device>, own: Set<String>)
             mine = emptyList()
             known = 0.0
         }
-        for (key in mine) found[key] = Traffic(known >= busyFrom(1), known)
+        for (key in mine) found[key] = Traffic(known >= busyFrom(1), known, 1, total.seconds)
         val left = keys - mine.toSet()
+        val able = left.filter { it !in cut }.let { some -> some.filter { it !in hubs }.ifEmpty { some } }
+        // All of them say something now and then, also those that cannot be the one.
         val rest = maxOf(total.speed - known - packets() * HEADER, 0.0)
         val limit = busyFrom(left.size)
         if (rest >= limit + slack()) {
-            for (key in left) found[key] = Traffic(if (left.size == 1) true else null, rest, left.size)
+            for (key in able) found[key] = Traffic(if (able.size == 1) true else null, rest, able.size, total.seconds)
         } else if (rest < limit && slack() < limit) {
-            for (key in left) found[key] = Traffic(false, rest)
+            for (key in left) found[key] = Traffic(false, rest, 1, total.seconds)
+        }
+    }
+    return found
+}
+
+/** The same for the last minute: who was busy in any part of it up to now is. Somebody who has left
+ * meanwhile may have been the one, so then only the shortest time counts. */
+private fun Usage.judgeLately(devices: Collection<Device>, own: Set<String>, cut: Set<String>, hubs: Set<String>): Map<String, Traffic> {
+    val found = mutableMapOf<String, Traffic>()
+    val gone = devices.filter { !it.active }.mapNotNull { seen[it.key]?.online }.maxOrNull() ?: 0
+    for ((number, old) in recent.withIndex()) {
+        if (number > 0 && gone >= old.at) break
+        for ((key, one) in judge(old, last, devices, own, cut, hubs)) {
+            if (key !in found || found[key]?.busy == false && one.busy != false) found[key] = one
         }
     }
     return found
@@ -166,10 +201,15 @@ private fun thin(counts: List<Count>): List<Count> {
 }
 
 /** Adds a count to those from before, and says what follows for these devices. */
-fun Usage?.plus(count: Count, devices: Collection<Device>, own: Set<String>): Usage {
-    val now = Usage(thin(this?.counts.orEmpty() + count))
-    val uses = now.now?.let { judge(it, count, devices, own) }.orEmpty()
+fun Usage?.plus(
+    count: Count, devices: Collection<Device>, own: Set<String>, cut: Set<String> = emptySet(), hubs: Set<String> = emptySet(),
+): Usage {
     val before = this?.seen.orEmpty()
-    val here = devices.filter { it.active }.associate { it.key to Seen(count.at, if (uses[it.key]?.busy == true) count.at else before[it.key]?.busy) }
+    val now = Usage(thin(this?.counts.orEmpty() + count), seen = before)
+    val uses = now.judgeLately(devices, own, cut, hubs)
+    val here = devices.filter { it.active }.associate {
+        val (use, old) = uses[it.key] to before[it.key]
+        it.key to Seen(count.at, if (use?.busy == true) count.at else old?.busy, if (use != null && use.busy == null) count.at else old?.shared)
+    }
     return now.copy(devices = uses, seen = (before + here).filterValues { count.at - it.online < REMEMBERED })
 }

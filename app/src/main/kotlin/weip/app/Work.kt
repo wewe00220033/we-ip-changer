@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import java.io.File
 import java.time.LocalTime
@@ -23,6 +24,8 @@ import weip.Moved
 import weip.NEXT_COUNT
 import weip.Net
 import weip.Pace
+import weip.PlanNews
+import weip.PlanRunner
 import weip.PublicLookup
 import weip.Sessions
 import weip.Text
@@ -409,10 +412,74 @@ object Work {
                     result = found
                     lines.removeAll { it.text == found.message.text } // it is shown above them
                 }
-                app.stopService(Intent(app, WorkService::class.java))
+                endService(app)
                 onChange?.invoke() ?: Notices(app).show(found, if (atHome) DevicesActivity::class.java else MainActivity::class.java)
             }
         }
+    }
+
+    /** Carries out the cuts that are due now. An alarm calls this, so there may be no screen at all.
+     * `done` is called when Android may let the phone sleep again. */
+    fun plans(context: Context, done: () -> Unit) {
+        val app = context.applicationContext
+        if (busy) {
+            PlanAlarm.arm(app, wait = 30_000)
+            return done()
+        }
+        val awake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "weip:plan")
+        awake.setReferenceCounted(false)
+        awake.acquire(5 * 60_000L)
+        try {
+            app.startForegroundService(Intent(app, WorkService::class.java))
+        } catch (e: IllegalStateException) {
+            // Without exact alarms Android 12 does not allow it. The receiver has some seconds, too.
+        }
+        val now = Pace()
+        pace = now
+        busy = true
+        onChange?.invoke()
+        aside.cancel()
+        val before = counting
+        thread {
+            before?.join()
+            var pause = 3_000L
+            val news = try {
+                runner(app, now).run()
+            } catch (e: AppError) { // the plans cannot be saved, so do not try it all the time
+                pause = 15 * 60_000L
+                listOf(PlanNews(Text.PLAN_PROBLEM, problem = e.problem))
+            }
+            main.post {
+                busy = false
+                rested = SystemClock.elapsedRealtime()
+                endService(app)
+                Notices(app).run { news.forEach(::plan) }
+                PlanAlarm.arm(app, wait = pause)
+                onChange?.invoke()
+                awake.release()
+                done()
+            }
+        }
+    }
+
+    private fun runner(app: Context, pace: Pace): PlanRunner {
+        fun <T> ask(action: Control.() -> T): T = try {
+            connect(app).use { control(app, it, pace, Limits()) {}.action() }
+        } catch (e: AppError) {
+            throw e
+        } catch (e: Exception) {
+            throw AppError(Text.UNEXPECTED, e.javaClass.simpleName)
+        }
+        return PlanRunner(
+            PlanShelf(app), { System.currentTimeMillis() / 1000 },
+            cut = { plan, until -> ask { cutUntil(plan.keys, until, plan.person, plan.sure) } },
+            end = { plan, until -> ask { endPlanned(plan.keys, until, plan.person) } },
+        )
+    }
+
+    /** One that has not begun yet ends itself as soon as it has: Android insists on the beginning. */
+    private fun endService(app: Context) {
+        if (WorkService.up) app.stopService(Intent(app, WorkService::class.java))
     }
 
     private fun countDown(seconds: Int) {
@@ -436,6 +503,17 @@ class WorkService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(Notices.WORKING, Notices(this).working())
+        up = true
+        if (!Work.busy) stopSelf()
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        up = false
+    }
+
+    companion object {
+        var up = false
+            private set
     }
 }

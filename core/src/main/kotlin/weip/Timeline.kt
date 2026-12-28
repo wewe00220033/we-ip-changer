@@ -41,12 +41,13 @@ class Log(val covered: List<Visit>, val there: Map<String, List<Visit>>)
 /** `joined` is null for a time that nobody knows about. */
 data class Stay(val from: Long, val to: Long, val joined: Boolean?)
 
-enum class Hint { BUSY, IDLE, ON, OVER, HERE, LEFT, LAST }
+enum class Hint { BUSY, AMONG, IDLE, MAYBE, ON, OVER, HERE, LEFT, LAST }
 
 /** One thing to know about a device at first sight: `value` is a speed for `BUSY`, and otherwise how
  * many seconds ago it was last busy (`IDLE`), joined (`ON`, or `OVER` when that was even earlier), left
  * (`LEFT`, which the router has noted) or was last seen (`LAST`). `HERE` is online now, and nothing
- * else is known. */
+ * else is known. `AMONG` (a speed) and `MAYBE` (seconds ago) are about its way, which somebody uses
+ * or used, perhaps this device. */
 data class Glance(val hint: Hint, val value: Double)
 
 /** All lists have the oldest first. */
@@ -207,16 +208,21 @@ fun Presence.plus(now: Long, sights: Map<String, Sight>, log: Log? = null, onAir
 }
 
 /** The few things to know about a device at first sight, the most important one first. `speed` is
- * what it uses now, or null. */
-fun firstSight(key: String, active: Boolean, speed: Double?, usage: Usage?, presence: Presence?): List<Glance> {
+ * what it uses now, or null, and `shared` what its way carries while nobody can tell for whom. */
+fun firstSight(key: String, active: Boolean, speed: Double?, shared: Double?, usage: Usage?, presence: Presence?): List<Glance> {
     val now = presence?.now ?: return emptyList()
     fun ago(hint: Hint, at: Long) = Glance(hint, (now - at).toDouble())
     val seen = usage?.seen?.get(key)
     if (active) {
         val visit = presence.visit(key)
         val worked = if (speed != null) Glance(Hint.BUSY, speed) else seen?.busy?.let { ago(Hint.IDLE, it) }
+        val perhaps = when {
+            speed != null -> null
+            shared != null -> Glance(Hint.AMONG, shared)
+            else -> seen?.shared?.takeIf { it > (seen?.busy ?: 0) }?.let { ago(Hint.MAYBE, it) }
+        }
         val since = visit?.let { ago(if (presence.earlier(it)) Hint.OVER else Hint.ON, it.from) }
-        return listOfNotNull(worked, since).ifEmpty { listOf(Glance(Hint.HERE, 0.0)) }
+        return listOfNotNull(perhaps, worked, since).ifEmpty { listOf(Glance(Hint.HERE, 0.0)) }
     }
     val left = presence.left(key)
     val met = maxOf(seen?.online ?: 0, presence.met(key) ?: 0)

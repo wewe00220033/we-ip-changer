@@ -10,6 +10,8 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.Date
 import java.util.Locale
+import weip.Agenda
+import weip.Agendas
 import weip.AppError
 import weip.Book
 import weip.Books
@@ -80,6 +82,11 @@ class Settings(context: Context) {
         get() = store.getBoolean("asked_notices", false)
         set(value) = store.edit().putBoolean("asked_notices", value).apply()
 
+    /** Where the page of the computer was that gave its names and plans, or null. */
+    var computer: String?
+        get() = store.getString("computer", null)
+        set(value) = store.edit().putString("computer", value).apply()
+
     /** Remembers what the last look for a new version found. */
     fun found(newest: String?) =
         store.edit().putString("newest", newest).putLong("looked_at", System.currentTimeMillis()).apply()
@@ -145,15 +152,28 @@ class Shelf(private val context: Context) : Books {
 
     override fun notePresence(text: String) = write(presence, text)
 
-    private fun write(target: AtomicFile, text: String) {
-        val stream = target.startWrite()
-        try {
-            stream.write(text.toByteArray())
-            target.finishWrite(stream)
-        } catch (e: IOException) {
-            target.failWrite(stream)
-            throw AppError(Text.UNEXPECTED, e.javaClass.simpleName)
-        }
+}
+
+/** The cuts that this phone begins later. The alarm always follows what is saved. */
+class PlanShelf(private val context: Context) : Agendas {
+    private val file = AtomicFile(File(context.filesDir, "plans.json"))
+
+    override fun load() = if (file.baseFile.exists()) Agenda.of(String(file.readFully())) else Agenda()
+
+    override fun save(agenda: Agenda) {
+        write(file, agenda.toText())
+        PlanAlarm.arm(context, agenda)
+    }
+}
+
+private fun write(target: AtomicFile, text: String) {
+    val stream = target.startWrite()
+    try {
+        stream.write(text.toByteArray())
+        target.finishWrite(stream)
+    } catch (e: IOException) {
+        target.failWrite(stream)
+        throw AppError(Text.UNEXPECTED, e.javaClass.simpleName)
     }
 }
 

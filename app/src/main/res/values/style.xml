@@ -9,6 +9,9 @@
     <attr name="tone_title" format="color" />
     <attr name="tone_plain" format="color" />
 
+    <!-- Behind the arrows of the app's icon. It never follows a theme. -->
+    <color name="icon_back">#0f1216</color>
+
     <!-- What says something looks the same in every theme. -->
     <color name="good">#3ddc97</color>
     <color name="warn">#fcc541</color>

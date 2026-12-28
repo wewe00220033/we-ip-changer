@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import weip.PlanNews
+import weip.Text
 
 /** What the phone shows while the app itself is not on the screen. */
 class Notices(private val context: Context) {
@@ -31,6 +33,14 @@ class Notices(private val context: Context) {
 
     fun forgetReminder() = manager.cancel(REMINDER)
 
+    /** About a cut that this phone was to begin. The beginning makes no sound, and a problem does. */
+    fun plan(news: PlanNews) {
+        val fine = news.text == Text.PLAN_CUT
+        val (channel, name) = if (fine) "plans" to R.string.notices_plans else "plan_problems" to R.string.notices_plan_problems
+        val importance = if (fine) NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_DEFAULT
+        manager.notify(if (fine) PLAN else PLAN_PROBLEM, build(channel, name, importance, words.words(news), DevicesActivity::class.java))
+    }
+
     val allowed get() = manager.areNotificationsEnabled()
 
     private fun build(channel: String, name: Int, importance: Int, text: String, screen: Class<*> = MainActivity::class.java): Notification {
@@ -46,5 +56,7 @@ class Notices(private val context: Context) {
         const val WORKING = 1
         const val RESULT = 2
         const val REMINDER = 3
+        const val PLAN = 4
+        const val PLAN_PROBLEM = 5
     }
 }

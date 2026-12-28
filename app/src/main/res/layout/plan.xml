@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What a plan is made of. The lines are added in code. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <LinearLayout android:id="@+id/plan_lines" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" />
+    <LinearLayout android:id="@+id/plan_days" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:visibility="gone">
+        <Button android:id="@+id/plan_more" style="@style/Action" android:text="@string/more_periods" />
+        <TextView style="@style/Words" android:layout_marginTop="14dp" android:text="@string/daily_days" />
+        <LinearLayout android:id="@+id/plan_week" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </LinearLayout>
+    <TextView android:id="@+id/plan_result" style="@style/Words" android:layout_marginTop="12dp"
+        android:accessibilityLiveRegion="polite" />
+</LinearLayout>

@@ -9,6 +9,7 @@ from test_gui import REAL_ASK, colors_of, one_line, press, pump, walk, window  #
 
 from we_ip_changer import config, gui, gui_devices, gui_home, household, i18n, measures, network, watcher
 from we_ip_changer.control import Control
+from we_ip_changer.daily import Daily
 from we_ip_changer.service import Service
 
 HOUR = timedelta(hours=1)
@@ -503,6 +504,19 @@ def test_an_unknown_lease_is_not_shown_as_zero(devices, window, fake):  # noqa: 
     facts = [" ".join(devices._facts(devices.home.row(f"00:00:5E:00:53:{n}"))) for n in (20, 21)]
     assert i18n.text("device_dhcp") in facts[0]
     assert i18n.text("device_lease", age=measures.lasting(2 * 3600 + 60)) in facts[1]
+
+
+@pytest.mark.parametrize("language", ["ar", "en"])
+def test_hours_that_the_router_could_not_move(devices, window, fake, monkeypatch, language):  # noqa: F811
+    i18n.set_language(language)
+    for end, wrong in ((6 * 60, False), (30, True)):
+        fake.clock_error = timedelta()
+        devices._run(lambda control, end=end: control.set_daily([PHONE], Daily(22 * 60, end)))
+        window.settle()
+        fake.clock_error = timedelta(hours=-1)  # summer time here
+        devices.refresh()
+        window.settle()
+        assert (i18n.text("daily_drifted") in devices._facts(devices.home.row(PHONE))) == wrong
 
 
 def test_the_window_opens_at_full_size_unless_told_otherwise(monkeypatch):

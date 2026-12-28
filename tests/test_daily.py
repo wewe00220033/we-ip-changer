@@ -2,6 +2,7 @@
 
 import socket
 import threading
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -11,6 +12,7 @@ from test_devices import DAY, HOUR, MINUTE, control, problem  # noqa: F401
 from we_ip_changer import cli, homenet, household, i18n
 from we_ip_changer.daily import EVERY_DAY, NEVER, Daily, read
 from we_ip_changer.devices import DAILY, DEVICE, HOME, Rule, cut_rule, daily_rule
+from we_ip_changer.errors import AppError
 from we_ip_changer.routers.huawei_hg630 import rule_data
 
 NIGHT = Daily(22 * 60, 6 * 60)
@@ -235,10 +237,169 @@ def test_a_router_in_another_time_zone(evening, fake, minutes, name):
 def test_what_the_router_cannot_do_is_refused(evening, fake):
     assert problem(lambda: evening.set_daily([PHONE], Daily(840, 1020))) == "daily_midnight"
     fake.clock_error = timedelta(minutes=-60)  # there it would end at 23:00
-    assert problem(lambda: evening.set_daily([PHONE], Daily(1320, 0))) == "daily_midnight"
+    assert problem(lambda: evening.set_daily([PHONE], Daily(1320, 0))) == "daily_clock"
     fake.clock_error, fake.clock_status = timedelta(), "Unsynchronized"
     assert problem(lambda: evening.set_daily([PHONE], NIGHT)) == "router_clock_wrong"
     assert fake.rules == []
+
+
+# --- the clocks go forward and back -------------------------------------------------------
+
+
+@pytest.fixture
+def clocks(evening, fake, monkeypatch):
+    """`clocks(60)` is summer time here, on this computer only. The router's clock never has it."""
+    def go(minutes):
+        fake.clock_error = timedelta(minutes=-minutes)
+        monkeypatch.setattr(evening, "_utc", lambda: 120 + minutes)
+
+    go(0)
+    return go
+
+
+def test_daily_hours_stay_the_same_when_the_clocks_change(evening, fake, clocks):
+    said = []
+    evening.emit = lambda key, **_: said.append(key)
+    evening.set_daily([PHONE], Daily(1320, 360, WEEKDAYS))
+    assert not evening.is_due()
+    for minutes, name in ((60, "2100-0500"), (0, "2200-0600"), (60, "2100-0500")):
+        clocks(minutes)
+        assert evening.is_due(), "the watcher looks by itself"
+        evening.catch_up()
+        assert names(fake) == {f"weip-daily-{name}-1111001": {PHONE}} and not evening.is_due()
+        home = evening.look()
+        assert home.hours(home.row(PHONE)) == Daily(1320, 360, WEEKDAYS) and not home.row(PHONE).drifted
+        assert names(fake) == {f"weip-daily-{name}-1111001": {PHONE}}, "only once"
+    assert said.count("hours_moved") == 3 and "hours_not_moved" not in said
+
+
+def test_days_move_too_when_hours_pass_midnight(evening, fake, clocks):
+    evening.set_daily([PHONE], Daily(0, 360, (True,) + (False,) * 6))
+    clocks(60)
+    home = evening.look()
+    assert list(names(fake)) == ["weip-daily-2300-0500-0000001"], "Sunday there"
+    assert home.hours(home.row(PHONE)) == Daily(0, 360, (True,) + (False,) * 6), "already in this list"
+
+
+def test_each_kind_of_hours_and_each_device(evening, fake, clocks):
+    """The new hours of one device are the old ones of another."""
+    evening.set_daily([PHONE], NIGHT)
+    evening.set_daily([TV], Daily(1260, 300))
+    evening.set_daily([PC], NIGHT, sure=True)
+    clocks(60)
+    evening.look()
+    assert names(fake) == {"weip-daily-2100-0500-1111111": {PHONE, PC}, "weip-daily-2000-0400-1111111": {TV}}
+    evening.look()
+    assert set(names(fake)) == {"weip-daily-2100-0500-1111111", "weip-daily-2000-0400-1111111"}
+
+
+def test_the_phone_was_first(evening, fake, clocks):
+    evening.set_daily([PHONE], NIGHT)
+    clocks(60)
+    before = household.hours()
+    evening.look()
+    household.note_hours(before)  # as in another program, which has not looked yet
+    for _ in range(2):
+        evening.look()
+        assert list(names(fake)) == ["weip-daily-2100-0500-1111111"]
+    clocks(0)
+    evening.look()
+    assert list(names(fake)) == ["weip-daily-2200-0600-1111111"]
+
+
+def test_a_cut_ends_before_the_hours_move(evening, fake, clocks, pace):
+    evening.set_daily([PHONE], NIGHT)
+    evening.cut([PHONE], HOUR)
+    clocks(60)
+    home = evening.look()
+    assert list(names(fake)) == ["weip-dev-202603022100-daily-2200-0600-1111111"] and not home.row(PHONE).drifted
+    evening.restore([PHONE])
+    assert list(names(fake)) == ["weip-daily-2100-0500-1111111"]
+
+
+def test_hours_that_do_not_fit_on_the_other_clock(evening, fake, clocks):
+    evening.set_daily([PHONE], Daily(1320, 30))
+    clocks(60)
+    home = evening.look()
+    assert list(names(fake)) == ["weip-daily-2200-0030-1111111"], "still as it was"
+    assert home.row(PHONE).drifted and not evening.is_due() and evening.follow(home).row(PHONE).drifted
+    clocks(0)
+    assert not evening.look().row(PHONE).drifted
+    clocks(60)
+    evening.look()
+    home = evening.set_daily([PHONE], Daily(1380, 90))  # the user wants exactly what the router has
+    assert not home.row(PHONE).drifted and home.hours(home.row(PHONE)) == Daily(1380, 90)
+
+
+@pytest.mark.parametrize("minutes", [15, -15, 180, 600, -300])
+def test_a_wrong_clock_moves_nothing(evening, fake, clocks, minutes):
+    evening.set_daily([PHONE], NIGHT)
+    clocks(minutes)
+    assert not evening.look().row(PHONE).drifted
+    assert list(names(fake)) == ["weip-daily-2200-0600-1111111"]
+    clocks(60)
+    evening.look()  # and what was meant is still known
+    assert list(names(fake)) == ["weip-daily-2100-0500-1111111"]
+
+
+def test_a_router_without_the_time_waits(evening, fake, clocks):
+    evening.set_daily([PHONE], NIGHT)
+    clocks(60)
+    fake.clock_status = "Unsynchronized"
+    evening.look()
+    assert list(names(fake)) == ["weip-daily-2200-0600-1111111"] and evening.is_due()
+    fake.clock_status = "Synchronized"
+    evening.catch_up()
+    assert list(names(fake)) == ["weip-daily-2100-0500-1111111"] and not evening.is_due()
+
+
+def test_a_router_that_does_not_listen_is_asked_again(evening, fake, clocks, monkeypatch):
+    evening.set_daily([PHONE], NIGHT)
+    clocks(60)
+    with monkeypatch.context() as broken:
+        broken.setattr(evening, "_take_over", lambda *_: (_ for _ in ()).throw(AppError("cut_unconfirmed")))
+        home = evening.look()  # the list itself is fine
+        assert home.row(PHONE).drifted and evening.is_due()
+        evening.follow(home)
+    assert list(names(fake)) == ["weip-daily-2200-0600-1111111"]
+    evening.catch_up()
+    assert list(names(fake)) == ["weip-daily-2100-0500-1111111"] and not evening.look().row(PHONE).drifted
+
+
+def test_the_open_list_writes_nothing(evening, fake, clocks):
+    evening.set_daily([PHONE], NIGHT)
+    home = evening.look()
+    clocks(60)
+    evening.follow(home)
+    assert list(names(fake)) == ["weip-daily-2200-0600-1111111"] and evening.is_due()
+
+
+@pytest.mark.parametrize("damage", ["", "[]", "{", '{"utc": 120, "seen": {"a": 1}}', '{"utc": null, "seen": {}}'])
+def test_damaged_notes_count_as_unknown(evening, fake, clocks, damage, home):
+    evening.set_daily([PHONE], NIGHT)
+    (home / "hours.json").write_text(damage)
+    clocks(60)
+    evening.look()
+    assert list(names(fake)) == ["weip-daily-2200-0600-1111111"], "nobody knows what was meant"
+    clocks(0)
+    evening.look()
+    assert list(names(fake)) == ["weip-daily-2300-0700-1111111"]
+
+
+def test_no_notes_without_hours(evening, home):
+    evening.look()
+    assert not (home / "hours.json").exists() and not evening.is_due()
+    evening.set_daily([PHONE], NIGHT)
+    evening.set_daily([PHONE], None)
+    assert household.hours().seen == {} and not evening.is_due()
+
+
+def test_the_time_zone_of_this_computer(evening, monkeypatch):
+    """Whatever it is, here and in every month: the same as the system says."""
+    for month in range(1, 13):
+        moment = datetime(2027, month, 10, 12).timestamp()
+        monkeypatch.setattr(evening.pace, "clock", lambda moment=moment: moment)
+        assert evening._utc() == time.localtime(moment).tm_gmtoff // 60
 
 
 def test_a_full_router_loses_nothing(evening, fake):

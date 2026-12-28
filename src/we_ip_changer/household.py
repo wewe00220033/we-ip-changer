@@ -3,6 +3,7 @@
 `devices.json` holds the user's own choices: names, protected devices. `cuts.json` holds what is
 under way, so that the watcher and the next start of the program know what is left to do.
 `dns-before.json` has the DNS of the home from before a protective one was chosen.
+`hours.json` says what the clock was when the daily hours were written to the router.
 `wifi-open.json` is there while the Wi-Fi is open to everybody, with the lists to bring back.
 """
 
@@ -276,6 +277,34 @@ def note_due(moment):
     now = cuts()
     if moment != now.due:
         _write(_cuts_file(), asdict(Cuts(moment, now.own_since)))
+
+
+@dataclass(frozen=True)
+class Hours:
+    """Daily hours stay on the router, and its clock has no summer time. These notes tell which
+    hours the user meant when the clocks here change."""
+
+    utc: int | None = None  # minutes that this computer was ahead of UTC when it last looked
+    seen: dict = field(default_factory=dict)  # address: hours on the router, and minutes to add to them then
+
+
+def _hours_file():
+    return paths.data_dir() / "hours.json"
+
+
+def hours():
+    """Damage only means "nothing known": the hours that are found next count as the right ones."""
+    try:
+        saved = json.loads(_hours_file().read_text(encoding="utf-8"))
+        return Hours(int(saved["utc"]), {key: (str(there), int(zone)) for key, (there, zone) in saved["seen"].items()})
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return Hours()
+
+
+@_alone
+def note_hours(new):
+    if new != hours() and (new.seen or _hours_file().exists()):
+        _write(_hours_file(), asdict(new))
 
 
 @_alone

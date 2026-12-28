@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.1
+
+Tested against a fake router. The clock of a real HG630 V2 was read before: it has no summer time.
+
+- **Daily hours stay the same when the clocks change.** The router keeps them on its own clock, so 22:00 would have become 23:00 all summer. The program now remembers what was meant and writes them again, when it is open or by the watcher in the background, and back again in autumn. The Android app 0.13.1 does the same, and whoever is first is enough.
+- Hours that the router cannot keep on its clock, such as 22:00 to 00:30 in summer, stay as they are, and the details of the device say so. New ones are refused with the reason, and “Periods, repeats” takes them.
+- A clock that is wrong by some minutes or by many hours changes nothing.
+
 ## 0.18.0
 
 Tested against a fake router and on Android in an emulator. The clock of a real HG630 V2 was read: it has no summer time, and the program allows for that.

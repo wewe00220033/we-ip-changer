@@ -22,6 +22,7 @@ from we_ip_changer.usage import Usage
 
 ZONE = 15  # minutes; clocks that differ by such steps are in different time zones
 CHECKS = 3  # how often to look whether the router has taken a rule
+SUMMER = 30, 120  # minutes that clocks go forward or back; anything else is a clock that is wrong
 LOG_AGE = 60  # seconds until an open list reads the router's log again without a reason
 NEARLY = timedelta(minutes=2)  # the clocks of the phone and of this computer are not the same
 WIFI_CHECKS, WIFI_PAUSE = 12, 5  # the Wi-Fi itself may be gone for a while after its list changed
@@ -45,6 +46,7 @@ class Row:
     named: bool = False  # by the user
     daily: Daily | None = None  # hours without internet every week, on the router's clock
     resting: bool = False  # these hours are now
+    drifted: bool = False  # the clocks here changed, and the router could not be given the new hours
     unsent: bool = False  # the name changed here, and the router does not know yet
     hub: bool = False  # the user says that it only connects other devices
 
@@ -121,7 +123,7 @@ class Home:
     def zone(self):
         """Minutes to add to the router's daily hours for this computer's clock. A few minutes of
         difference are only a clock that is not exact."""
-        return round(self.offset / timedelta(minutes=ZONE)) * ZONE if self.clock.right else 0
+        return _zone(self.clock, self.offset)
 
     def hours(self, row):
         """The daily hours of a device on this computer's clock."""
@@ -318,6 +320,10 @@ def _named(rows, book):
     return tuple(done)
 
 
+def _zone(clock, offset):
+    return round(offset / timedelta(minutes=ZONE)) * ZONE if clock.right else 0
+
+
 def _whole_minute(moment):
     return (moment + timedelta(seconds=30)).replace(second=0, microsecond=0)
 
@@ -357,7 +363,12 @@ class Control:
 
         clock = session.do(lambda r: r.clock())
         read_at = self.pace.clock()
+        offset = datetime.fromtimestamp(read_at) - clock.now
         rules = self._tidy(session, clock)
+        if before:  # the open list only shows it, and the next whole look tries again
+            drifted = {row.device.key: row.daily for row in before.rows if row.drifted}
+        else:
+            rules, drifted = self._keep_hours(session, clock, rules, offset)
         go_on()
         devices = {d.key: d for d in session.do(lambda r: r.devices())}
         go_on()
@@ -368,7 +379,6 @@ class Control:
             devices = self._send_names(session, devices, {key for rule in rules for key in rule.keys})
         new = household.meet(devices, {d.key for d in devices.values() if d.active}, own)
         book = household.book()
-        offset = datetime.fromtimestamp(read_at) - clock.now
         wifi = self._wifi(session) if not before else {
             name: getattr(before, name) for name in ("wifi", "wifi_off", "wifi_until", "wifi_blocks")}  # fmt: skip
         ends = [read_at + (rule.due(clock) - clock.now).total_seconds() for rule in rules if rule.kind and rule.until]
@@ -388,7 +398,7 @@ class Control:
                 guest=next((rule for rule in its if rule.kind == GUEST), None),
                 other_rule=next((rule.name or "-" for rule in its if not rule.kind), None),
                 daily=(daily := next((rule.daily for rule in its if rule.daily), None)),
-                resting=bool(daily and clock.right and daily.off_at(clock.now)),
+                resting=bool(daily and clock.right and daily.off_at(clock.now)), drifted=bool(daily) and drifted.get(key) == daily,
             ))  # fmt: skip
         self._note_own(any(row.mine and (row.cut or row.resting) for row in rows))
         rows = _named(_listed(rows, household.book()), book)
@@ -545,6 +555,47 @@ class Control:
         self.emit("cuts_tidied")
         return rules
 
+    def _utc(self):
+        """Minutes that this computer's clock is ahead of UTC now."""
+        return round(datetime.fromtimestamp(self.pace.clock()).astimezone().utcoffset().total_seconds() / 60)
+
+    def _keep_hours(self, session, clock, rules, offset):
+        """Daily hours are on the router's clock. When the clocks here go forward or back and that
+        one does not, they are written again, so that they stay the same here. Whoever does it first,
+        this program or the app, the other one finds hours that it does not know and leaves them.
+        Returns the rules as they are then, and who still has hours that are wrong now."""
+        if not clock.right:
+            return rules, {}
+        zone, old, seen, late = _zone(clock, offset), household.hours(), {}, {}
+        wrong, failed = {}, False
+        for rule in rules:
+            for mac in rule.macs if rule.kind and rule.daily and rule.enabled else ():
+                there, before = old.seen.get(mac_key(mac), (None, zone))
+                if there != str(rule.daily) or before == zone:
+                    seen[mac_key(mac)] = str(rule.daily), zone
+                    continue
+                seen[mac_key(mac)] = there, before
+                if rule.kind == DAILY and SUMMER[0] <= abs(zone - before) <= SUMMER[1]:  # a cut ends first
+                    late.setdefault(rule.daily.shifted(before - zone), []).append(mac)
+                    wrong[mac_key(mac)] = rule.daily
+        for daily, macs in late.items():
+            if not daily.possible:
+                continue
+            try:
+                self._take_over(session, daily_rule(macs, daily))
+            except AppError as e:
+                failed = True
+                self.emit("hours_not_moved", problem=e)
+                continue
+            for key in map(mac_key, macs):
+                seen[key] = str(daily), zone
+                del wrong[key]
+        household.note_hours(household.Hours(old.utc if failed else self._utc(), seen))
+        if sum(map(len, late.values())) > len(wrong):
+            self.emit("hours_moved")
+            rules = session.do(lambda r: r.rules())
+        return rules, wrong
+
     def _send(self, session, action):
         try:
             session.do(action)
@@ -670,9 +721,9 @@ class Control:
             if daily:
                 if not home.clock.right:
                     raise AppError("router_clock_wrong")
-                daily = daily.shifted(-home.zone)
+                here, daily = daily, daily.shifted(-home.zone)
                 if not daily.possible:
-                    raise AppError("daily_midnight")
+                    raise AppError("daily_clock" if here.possible else "daily_midnight")
                 if guests := [row.name for row in rows if row.guest]:
                     raise AppError("daily_guest", name=guests[0])
             groups = {}
@@ -688,6 +739,8 @@ class Control:
                     self._drop(session, frozenset(row.device.key for row in group), {DAILY})
                     continue
                 self._take_over(session, rule)
+            notes = household.hours()  # what the user says now counts, and nothing from before
+            household.note_hours(replace(notes, seen={k: v for k, v in notes.seen.items() if k not in keys}))
             return self._look(session)
 
     def _take_over(self, session, rule, alone=False):
@@ -994,8 +1047,8 @@ class Control:
     # --- what time brings -------------------------------------------------------------
 
     def is_due(self):
-        due = household.cuts().due
-        return due is not None and due <= self.pace.clock()
+        due, notes = household.cuts().due, household.hours()
+        return due is not None and due <= self.pace.clock() or bool(notes.seen) and notes.utc != self._utc()
 
     def catch_up(self):
         """End what has reached its time. For the watcher, and for a window that just opened."""

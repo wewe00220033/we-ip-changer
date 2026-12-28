@@ -632,6 +632,8 @@ class DevicesDialog:
             yield text("device_guest_note")
         if daily := self.home.hours(row):
             yield hours_text(daily) + " " + text("daily_back" if row.cut else "daily_facts")
+        if row.drifted:
+            yield text("daily_drifted")
         if len(rows) > 1:
             return
         yield from gui_home.activity(self.home, row)

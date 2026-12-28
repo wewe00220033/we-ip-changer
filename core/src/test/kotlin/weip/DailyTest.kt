@@ -246,7 +246,136 @@ class DailyTest {
         }
         router.rules.clear()
         error = Duration.ofMinutes(-60) // there it would end at 23:00
-        assertEquals(Text.DAILY_MIDNIGHT, problem { control.setDaily(listOf(TV), Daily(1320, 0)) })
+        assertEquals(Text.DAILY_CLOCK, problem { control.setDaily(listOf(TV), Daily(1320, 0)) })
+        assertEquals(Text.DAILY_MIDNIGHT, problem { control.setDaily(listOf(TV), Daily(840, 1020)) })
+    }
+
+    // --- the clocks go forward and back ----------------------------------------------------
+
+    /** Summer time is on this phone only. The router's clock never has it. */
+    private fun summer(minutes: Long) { error = Duration.ofMinutes(-minutes) }
+
+    @Test fun `daily hours stay the same when the clocks change`() {
+        val some = Daily(22 * 60, 6 * 60, school)
+        control.setDaily(listOf(TV), some)
+        for ((minutes, name) in listOf(60L to "2100-0500", 0L to "2200-0600", 60L to "2100-0500")) {
+            summer(minutes)
+            repeat(2) { // once is enough
+                val home = control.look()
+                assertEquals(mapOf("weip-daily-$name-1111001" to setOf(TV)), names())
+                assertEquals(some, home.hours(home.row(TV)!!))
+                assertFalse(home.row(TV)!!.drifted)
+            }
+        }
+    }
+
+    /** The new hours of one device are the old ones of another. */
+    @Test fun `each kind of hours and each device`() {
+        control.setDaily(listOf(TV), night)
+        control.setDaily(listOf(PC), Daily(21 * 60, 5 * 60))
+        control.setDaily(listOf(KID), night)
+        summer(60)
+        repeat(2) {
+            control.look()
+            assertEquals(mapOf("weip-daily-2100-0500-1111111" to setOf(TV, KID), "weip-daily-2000-0400-1111111" to setOf(PC)), names())
+        }
+    }
+
+    @Test fun `the computer was first`() {
+        control.setDaily(listOf(TV), night)
+        val before = books.hours
+        summer(60)
+        control.look()
+        books.hours = before // as in another program, which has not looked yet
+        repeat(2) {
+            control.look()
+            assertEquals(setOf("weip-daily-2100-0500-1111111"), names().keys)
+        }
+        summer(0)
+        control.look()
+        assertEquals(setOf("weip-daily-2200-0600-1111111"), names().keys)
+    }
+
+    @Test fun `a cut ends before the hours move`() {
+        control.setDaily(listOf(TV), night)
+        control.cut(listOf(TV), hour)
+        summer(60)
+        assertFalse(control.look().row(TV)!!.drifted)
+        assertEquals(setOf("weip-dev-202603022100-daily-2200-0600-1111111"), names().keys)
+        control.restore(listOf(TV))
+        assertEquals(setOf("weip-daily-2100-0500-1111111"), names().keys)
+    }
+
+    @Test fun `hours that do not fit on the other clock`() {
+        control.setDaily(listOf(TV), Daily(22 * 60, 30))
+        summer(60)
+        val home = control.look()
+        assertTrue(home.row(TV)!!.drifted && control.follow(home).row(TV)!!.drifted)
+        assertEquals("still as it was", setOf("weip-daily-2200-0030-1111111"), names().keys)
+        summer(0)
+        assertFalse(control.look().row(TV)!!.drifted)
+        summer(60)
+        control.look()
+        val new = control.setDaily(listOf(TV), Daily(23 * 60, 90)) // exactly what the router has
+        assertFalse(new.row(TV)!!.drifted)
+        assertEquals(Daily(23 * 60, 90), new.hours(new.row(TV)!!))
+    }
+
+    @Test fun `a wrong clock moves nothing`() {
+        for (minutes in listOf(15L, -15L, 180L, 600L, -300L)) {
+            summer(0)
+            control.setDaily(listOf(TV), night)
+            summer(minutes)
+            assertFalse(control.look().row(TV)!!.drifted)
+            assertEquals("$minutes", setOf("weip-daily-2200-0600-1111111"), names().keys)
+            summer(60)
+            control.look() // and what was meant is still known
+            assertEquals("$minutes", setOf("weip-daily-2100-0500-1111111"), names().keys)
+        }
+    }
+
+    @Test fun `the open list writes nothing`() {
+        control.setDaily(listOf(TV), night)
+        val home = control.look()
+        summer(60)
+        control.follow(home)
+        assertEquals(setOf("weip-daily-2200-0600-1111111"), names().keys)
+        control.look()
+        assertEquals(setOf("weip-daily-2100-0500-1111111"), names().keys)
+    }
+
+    @Test fun `a router that does not take them is asked again`() {
+        control.setDaily(listOf(TV), night)
+        summer(60)
+        router.ignored += "update"
+        val home = control.look() // the list itself is fine
+        assertTrue(home.row(TV)!!.drifted)
+        assertEquals(setOf("weip-daily-2200-0600-1111111"), names().keys)
+        router.ignored.clear()
+        assertFalse(control.look().row(TV)!!.drifted)
+        assertEquals(setOf("weip-daily-2100-0500-1111111"), names().keys)
+    }
+
+    @Test fun `damaged notes count as unknown`() {
+        for (damage in listOf("", "[]", "{", """{"a":1}""", """{"a":["x"]}""")) {
+            summer(0)
+            control.setDaily(listOf(TV), night)
+            books.hours = damage
+            summer(60)
+            control.look()
+            assertEquals("nobody knows what was meant", setOf("weip-daily-2200-0600-1111111"), names().keys)
+            summer(0)
+            control.look()
+            assertEquals(setOf("weip-daily-2300-0700-1111111"), names().keys)
+        }
+    }
+
+    @Test fun `no notes without hours`() {
+        control.look()
+        assertNull(books.hours)
+        control.setDaily(listOf(TV), night)
+        control.setDaily(listOf(TV), null)
+        assertEquals("{}", books.hours)
     }
 
     @Test fun `a full router loses nothing`() {

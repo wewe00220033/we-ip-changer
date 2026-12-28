@@ -467,6 +467,9 @@ class FakeBooks(var book: Book = Book()) : Books {
     var presence: String? = null
     override fun presence() = presence
     override fun notePresence(text: String) { presence = text }
+    var hours: String? = null
+    override fun hours() = hours
+    override fun noteHours(text: String) { hours = text }
     override fun noteWifiOpen(open: WifiOpen) { this.open = if (open.lists.isEmpty()) null else open.toText() }
 }
 

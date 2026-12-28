@@ -1469,6 +1469,46 @@ class AppTest {
         assertEquals(2, router.rules.size)
     }
 
+    /** Summer time begins on the phone, and the router's clock does not have it. */
+    private fun clocksChange(language: String) = atHome(language) {
+        val winter = router.clock
+        val summer = { winter().minusHours(1) }
+        fun look() { press(R.id.refresh); waitForWork() }
+        tap("tv")
+        choose(R.string.daily)
+        choose(R.string.save)
+        waitForWork()
+        assertEquals(setOf("weip-daily-2200-0600-1111111"), ruleNames().keys)
+        router.clock = summer
+        look()
+        assertEquals(mapOf("weip-daily-2100-0500-1111111" to setOf(FakeRouter.TV)), ruleNames())
+        assertTrue(state("tv"), "22:00" in state("tv"))
+        tap("tv")
+        assertTrue(asked(), getString(R.string.daily_drifted) !in asked())
+        choose(R.string.daily)
+        setTime(R.id.daily_end, 0)
+        choose(R.string.save)
+        waitForWork()
+        assertEquals(getString(R.string.daily_clock), read(R.id.headline))
+        router.clock = winter
+        look()
+        tap("tv")
+        choose(R.string.daily)
+        setTime(R.id.daily_end, 0)
+        choose(R.string.save)
+        waitForWork()
+        router.clock = summer
+        look()
+        assertEquals("they do not fit there", setOf("weip-daily-2200-0000-1111111"), ruleNames().keys)
+        tap("tv")
+        assertTrue(asked(), getString(R.string.daily_drifted) in asked())
+        picture("$language-d51-drifted")
+    }
+
+    @Test fun clocksChangeInArabic() = clocksChange("ar")
+
+    @Test fun clocksChangeInEnglish() = clocksChange("en")
+
     // --- cuts that this phone begins -----------------------------------------------------------
 
     private val plans = PlanShelf(context)

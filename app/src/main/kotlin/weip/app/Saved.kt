@@ -153,6 +153,7 @@ class Shelf(private val context: Context) : Books {
     private val dns = AtomicFile(File(context.filesDir, "dns-before.json"))
     private val traffic = AtomicFile(File(context.filesDir, "traffic.json"))
     private val presence = AtomicFile(File(context.filesDir, "presence.json"))
+    private val hours = AtomicFile(File(context.filesDir, "hours.json"))
 
     override fun load() = read(file)?.let { Book.of(it) } ?: Book()
 
@@ -183,6 +184,9 @@ class Shelf(private val context: Context) : Books {
 
     override fun notePresence(text: String) = write(presence, text)
 
+    override fun hours() = read(hours)
+
+    override fun noteHours(text: String) = write(hours, text)
 }
 
 /** The cuts that this phone begins later. The alarm always follows what is saved. */

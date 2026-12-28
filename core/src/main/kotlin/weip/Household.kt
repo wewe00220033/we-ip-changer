@@ -149,6 +149,23 @@ data class WifiOpen(val lists: List<WifiList>, val until: LocalDateTime? = null)
     }
 }
 
+/** Daily hours on the router when they were last seen, and the minutes to add to them then for this
+ * phone's clock. The router's clock has no summer time, so this tells which hours the user meant when
+ * the clocks here change. */
+data class Hours(val there: String, val zone: Int) {
+    companion object {
+        /** Damage only means "nothing known": the hours that are found next count as the right ones. */
+        fun of(text: String): Map<String, Hours> = try {
+            val saved = JSONObject(text)
+            saved.keys().asSequence().associateWith { key -> saved.getJSONArray(key).let { Hours(it.getString(0), it.getInt(1)) } }
+        } catch (e: JSONException) {
+            emptyMap()
+        }
+
+        fun toText(seen: Map<String, Hours>) = toJson(seen.mapValues { (_, one) -> listOf(one.there, one.zone) })
+    }
+}
+
 /** Where the book is kept. */
 interface Books {
     fun load(): Book
@@ -178,6 +195,11 @@ interface Books {
     fun presence(): String?
 
     fun notePresence(text: String)
+
+    /** What `Hours` has written, by the addresses of the devices. */
+    fun hours(): String?
+
+    fun noteHours(text: String)
 }
 
 /** Null for a damaged note, which counts as unknown. */

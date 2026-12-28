@@ -230,6 +230,7 @@ private fun id(text: Text) = when (text) {
     Text.DONE_PLAN_STOPPED -> R.string.done_plan_stopped
     Text.DONE_PLAN_STOPPED_BOTH -> R.string.done_plan_stopped_both
     Text.DAILY_MIDNIGHT -> R.string.daily_midnight
+    Text.DAILY_CLOCK -> R.string.daily_clock
     Text.DAILY_GUEST -> R.string.daily_guest
     Text.GUEST_DAILY -> R.string.guest_daily
     Text.DONE_DAILY -> R.string.done_daily

@@ -23,6 +23,7 @@ data class Row(
     val looksLike: String? = null, // the name of another row that may be the same device
     val daily: Daily? = null, // hours without internet every week, on the router's clock
     val resting: Boolean = false, // these hours are now
+    val drifted: Boolean = false, // the clocks here changed, and the router could not be given the new hours
     val unsent: Boolean = false, // the name changed here, and the router does not know yet
     val hub: Boolean = false, // the user says that it only connects other devices
 ) {
@@ -152,7 +153,7 @@ data class Home(
 
     /** Minutes to add to the router's daily hours for this phone's clock. A few minutes of
      * difference are only a clock that is not exact. */
-    val zone get() = if (clock.right) Math.round(offset.seconds / (ZONE * 60.0)).toInt() * ZONE else 0
+    val zone get() = zone(clock, offset)
 
     /** The daily hours of a device on this phone's clock. */
     fun hours(row: Row) = row.daily?.shifted(zone)
@@ -183,6 +184,8 @@ data class Home(
 
     companion object {
         private const val ZONE = 15 // time zones differ by whole quarters of an hour
+
+        internal fun zone(clock: Clock, offset: Duration) = if (clock.right) Math.round(offset.seconds / (ZONE * 60.0)).toInt() * ZONE else 0
         private val HOW = Regex("-(wireless|ethernet)$")
 
         /** The router adds how a device is connected, so one phone appears under two names. */
@@ -232,6 +235,9 @@ data class Home(
     }
 }
 
+/** Minutes that clocks go forward or back. Anything else is a clock that is wrong. */
+private val SUMMER = 30..120
+
 /** Who is online at home, and cutting the internet of one device, of everyone else or of all.
  *
  * It is done with time rules on the router (`Devices.kt`), so the Wi-Fi stays connected and the
@@ -273,7 +279,12 @@ class Control(
         books.load() // damage is noticed before anything is done
         val clock = session.ask(Router::clock)
         val readAt = pace.moment()
-        val rules = tidy(session, clock)
+        val offset = Duration.between(clock.now, LocalDateTime.ofInstant(Instant.ofEpochSecond(readAt), ZoneId.systemDefault()))
+        val tidied = tidy(session, clock)
+        // The open list only shows hours that are wrong, and the next whole look tries again.
+        val (rules, drifted) = if (before == null) keepHours(session, clock, tidied, offset) else {
+            tidied to before.rows.filter { it.drifted }.associate { it.device.key to it.daily }
+        }
         goOn()
         val listed = session.ask(Router::devices).associateBy { it.key }
         goOn()
@@ -298,10 +309,11 @@ class Control(
                 otherRule = its.firstOrNull { it.use == null }?.let { it.name.ifEmpty { "-" } },
                 daily = daily,
                 resting = daily != null && clock.right && daily.offAt(clock.now),
+                drifted = daily != null && drifted[key] == daily,
             )
         }
         val book = books.load()
-        val home = Home(Home.named(Home.listed(rows, book), book), clock, Duration.between(clock.now, LocalDateTime.ofInstant(Instant.ofEpochSecond(readAt), ZoneId.systemDefault())), readAt, here = own?.takeIf { it.isNotEmpty() })
+        val home = Home(Home.named(Home.listed(rows, book), book), clock, offset, readAt, here = own?.takeIf { it.isNotEmpty() })
         val whole = before?.run { home.copy(wifi = wifi, wifiOff = wifiOff, wifiUntil = wifiUntil, wifiBlocks = wifiBlocks) } ?: withWifi(session, home)
         val counted = whole.copy(usage = count(session, devices.values, mine, still(rows)))
         goOn()
@@ -419,6 +431,43 @@ class Control(
         }
         val until = if (off.isEmpty()) null else kept?.until
         return home.copy(wifi = used.filter { it.letsIn }, wifiOff = off, wifiUntil = until, wifiBlocks = used.any { !it.letsIn })
+    }
+
+    /** Daily hours are on the router's clock. When the clocks here go forward or back and that one
+     * does not, they are written again, so that they stay the same here. Whoever does it first, this
+     * app or the computer, the other one finds hours that it does not know and leaves them. Returns
+     * the rules as they are then, and who still has hours that are wrong now. */
+    private fun keepHours(session: Session, clock: Clock, rules: List<Rule>, offset: Duration): Pair<List<Rule>, Map<String, Daily?>> {
+        if (!clock.right) return rules to emptyMap()
+        val zone = Home.zone(clock, offset)
+        val old = books.hours()?.let(Hours::of).orEmpty()
+        val seen = mutableMapOf<String, Hours>()
+        val late = mutableMapOf<Daily, List<String>>()
+        val wrong = mutableMapOf<String, Daily?>()
+        for (rule in rules.filter { it.use != null && it.enabled }) for (mac in rule.macs) {
+            val daily = rule.daily ?: continue
+            val note = old[macKey(mac)]?.takeIf { it.there == daily.written } ?: Hours(daily.written, zone)
+            seen[macKey(mac)] = note
+            if (rule.use != Use.DAILY || Math.abs(zone - note.zone) !in SUMMER) continue // a cut ends first
+            val moved = daily.shifted(note.zone - zone)
+            late[moved] = late[moved].orEmpty() + mac
+            wrong[macKey(mac)] = daily
+        }
+        val all = wrong.size
+        for ((daily, macs) in late) {
+            if (!daily.possible) continue
+            try {
+                takeOver(session, dailyRule(macs, daily))
+            } catch (e: AppError) {
+                continue // the next look tries again
+            }
+            for (key in macs.map(::macKey)) {
+                seen[key] = Hours(daily.written, zone)
+                wrong -= key
+            }
+        }
+        if (seen != old) books.noteHours(Hours.toText(seen))
+        return (if (wrong.size < all) session.ask(Router::rules) else rules) to wrong
     }
 
     /** Deletes the rules that have ended: next week they would cut the same hours again. A guest
@@ -544,7 +593,7 @@ class Control(
         if (daily != null && !home.clock.right) throw AppError(Text.ROUTER_CLOCK_WRONG)
         val there = daily?.shifted(-home.zone)
         if (there != null) {
-            if (!there.possible) throw AppError(Text.DAILY_MIDNIGHT)
+            if (!there.possible) throw AppError(if (daily.possible) Text.DAILY_CLOCK else Text.DAILY_MIDNIGHT)
             rows.firstOrNull { it.guest != null }?.let { throw AppError(Text.DAILY_GUEST, it.name) }
         }
         for (group in rows.groupBy { it.cut?.id }.values) {
@@ -556,6 +605,8 @@ class Control(
                 else -> drop(session, group.map { it.device.key }.toSet(), setOf(Use.DAILY))
             }
         }
+        // What the user says now counts, and nothing from before.
+        books.hours()?.let { books.noteHours(Hours.toText(Hours.of(it) - keys.toSet())) }
         look(session)
     }
 

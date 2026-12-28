@@ -441,6 +441,7 @@ class DevicesActivity : PlanScreen() {
             states(home, row).joinToString(" · ") { it.words },
             activity(home, row).joinToString("\n").ifEmpty { null },
             home.hours(row)?.let { hours(it) + " " + getString(if (row.cut != null) R.string.daily_back else R.string.daily_facts) },
+            getString(R.string.daily_drifted).takeIf { row.drifted },
             getString(R.string.device_wired, isolated(device.port)).takeIf { device.wired },
             getString(R.string.device_unseen).takeIf { device.source.isEmpty() && device.port.isEmpty() },
             getString(R.string.device_mates, "${row.mates.size}").takeIf { row.mates.size > 1 },

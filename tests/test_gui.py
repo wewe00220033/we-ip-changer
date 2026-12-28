@@ -743,6 +743,7 @@ def test_pointer_does_not_split_a_line(window):
     window.write("another line, drawn while the pointer rests")
     window.root.update()
     assert split_lines(log) == []
+    line = log.index(f"@{left + 60},{where['y']}").split(".")[0]  # the new line has moved the others
     log.event_generate("<ButtonPress-1>", **where)
     log.event_generate("<Motion>", x=left + 60, y=where["y"], state=0x100)
     log.event_generate("<ButtonRelease-1>", x=left + 60, y=where["y"], state=0x100)

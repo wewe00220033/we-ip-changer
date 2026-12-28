@@ -535,6 +535,7 @@ def test_a_cut_that_the_phone_has_made_is_not_made_again():
 @pytest.mark.parametrize("change", [
     {"keys": []}, {"keys": ["FF:FF:FF:FF:FF:FF"]}, {"keys": ["x"]}, {"keys": [PHONE.lower()]}, {"id": ""}, {"id": 5}, {"id": "x" * 99},
     {"kind": "x"}, {"periods": [[1, 1]]}, {"periods": []}, {"unknown": 1}, {"days": [True]}, {"last": "x"},
+    {"length": 5.5}, {"length": True}, {"person": 1}, {"sure": "yes"}, {"random": 0}, {"times": 2.0},
 ])  # fmt: skip
 def test_a_link_that_somebody_made_up(change):
     plans.add(Plan(HOURS, (PHONE,), periods=((600, 660),)))

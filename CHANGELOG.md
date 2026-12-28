@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.17.0
+
+A real HG630 V2 was only read, to make sure that it has no counter for a single device and to measure idle ones. Everything else was tested against a fake router only.
+
+- **Devices that share a cable are no longer called quiet by mistake.** Activity is judged over a little more than a minute and not over the last seconds, so a video is not quiet between two of its portions. A device whose internet is cut is not counted among those that may be busy.
+- **Access point:** mark a device that only connects others, such as a TP-Link on a cable. It is then not counted, and when one device is left on that cable, the program can say that it is the busy one, with its speed.
+- **The last movement is remembered:** when several devices share a connection, each one says when that connection last moved, and that it may have been this device or another one. Nobody is guessed, as before.
+- **Hours in the middle of the day:** the router alone refuses them, because it takes one period with internet for each day. Daily hours now explain this and offer to save them as a daily period, which this computer begins.
+- **The same plans on the phone:** the Android app 0.12.0 can begin cuts too. The page for phones moves the plans in both directions, always after a yes. Whoever is first makes the cut, and the other one finds the device cut and does nothing. Random times are the same on both, and a plan that was stopped does not come back from an older copy.
+
 ## 0.16.0
 
 The limit between quiet and busy was measured on a real HG630 V2, which was not changed. Everything else was tested against a fake router only.

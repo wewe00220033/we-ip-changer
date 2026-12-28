@@ -335,6 +335,8 @@ def _says_soon(devices):
 
 
 def test_the_place_of_the_numbers_is_taken_from_the_beginning(devices, window, counted, fake):  # noqa: F811
+    window.root.deiconify()  # the dialogs of a hidden window have no place on the screen
+    window.settle()
     assert _says_soon(devices)
 
     def place():

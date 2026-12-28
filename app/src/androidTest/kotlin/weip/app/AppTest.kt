@@ -1536,6 +1536,14 @@ class AppTest {
         }
     }
 
+    /** No button or field of the open dialog reaches out of the row that holds it. */
+    private fun Screen.nothingIsCut() = onScreen {
+        for (view in inside(dialog!!.window!!.decorView).filter { it is TextView && it.isShown }) {
+            val row = view.parent as View
+            assertTrue("${(view as TextView).text}: ${view.top}..${view.bottom} of ${row.height}", view.top >= 0 && view.bottom <= row.height)
+        }
+    }
+
     private fun repeated(language: String, name: String = "$language-e3") = atHome(language) {
         PlanAlarm.ring = false // it may be 18:00 right now
         tap("tv")
@@ -1543,6 +1551,7 @@ class AppTest {
         assertTrue(asked(), getString(R.string.plans_none) in asked())
         choose(R.string.periods)
         picture("$name-periods")
+        nothingIsCut()
         choose(R.string.more_periods)
         assertTrue(result(), "18:00" in result() && "20:00" in result() && "21:00" in result())
         fun side(line: Int, id: Int) = onScreen { (dialog!!.findViewById<ViewGroup>(R.id.plan_lines).getChildAt(line)).findViewById<View>(id).performClick() }
@@ -1568,6 +1577,7 @@ class AppTest {
         choose(R.string.plans)
         choose(R.string.repeat)
         picture("$name-repeat")
+        nothingIsCut()
         val times = onScreen { inside(dialog!!.window!!.decorView).filterIsInstance<EditText>().first { it.isShown } }
         onScreen { times.setText("9") }
         assertEquals(words(weip.Message(Text.REPEAT_FULL, 4)), result())

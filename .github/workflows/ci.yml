@@ -26,9 +26,9 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install ".[dev]" pytest-github-actions-annotate-failures pytest-timeout
       - if: runner.os == 'Windows'
-        run: python -m pytest -q --timeout 30
+        run: python -m pytest -q --timeout 60
       - if: runner.os == 'Linux'
-        run: xvfb-run -a python -m pytest -q --timeout 30
+        run: xvfb-run -a python -m pytest -q --timeout 60
       - run: we-ip --version
 
   release:

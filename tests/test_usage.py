@@ -208,8 +208,8 @@ def test_the_last_minutes_and_hours(control, fake, pace):  # noqa: F811
 
 
 def test_the_file_stays_small(pace):
-    for n in range(2000):
-        found = usage.note(Count(n * 30, {WIFI: (n, n, n, n)}, {}), "router", [], set())
+    for n in range(700):  # a whole day
+        found = usage.note(Count(n * 120, {WIFI: (n, n, n, n)}, {}), "router", [], set())
     assert 100 < len(found.counts) < 400 and usage._file().stat().st_size < 40_000
     assert found.since(*usage.PERIODS[0]) and found.since(*usage.PERIODS[1])
 

@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler
 from importlib.resources import files
 from socketserver import ThreadingTCPServer
 
-from we_ip_changer import config, credentials, history, household, i18n, network, paths, plans, vault, wording
+from we_ip_changer import config, credentials, history, household, i18n, network, paths, plans, prayer_plans, vault, wording
 from we_ip_changer.devices import mac_key, one_device
 from we_ip_changer.errors import AppError, Cancelled
 from we_ip_changer.pace import Pace
@@ -27,7 +27,8 @@ from we_ip_changer.service import Service
 BIND = "0.0.0.0"
 MAX_WRONG, LOCK_SECONDS = 5, 60
 MAX_BODY, MAX_DISCARDED = 1024, 65536
-MAX_PLANS = 60_000  # what the app gives is longer
+MAX_PLANS = 300_000  # what the app gives is longer
+LONG = "/api/take", "/api/prayer/override"
 HISTORY_SHOWN = 8
 COOKIE = "weip"
 PAGE_TEXTS = (
@@ -70,6 +71,12 @@ def access():
         return Access(**json.loads(vault.unseal(_access_path().read_bytes())))
     except (OSError, ValueError, TypeError, AppError):
         return renew()  # missing or damaged: a fresh code is always safe
+
+
+def prayer_key():
+    """For the app, which keeps it to put its cuts around the prayers together with those here.
+    It opens nothing else, and a new code ends it as well."""
+    return hmac.new(access().key.encode(), b"prayer", "sha256").hexdigest()
 
 
 def url(settings):
@@ -246,8 +253,9 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/api/state":
             return self._send(200, self.server.desk.state(_language()))
         try:
-            names = household.handover(mac_key(mac) for mac in network.own_macs())
-            return self._send(200, names | plans.give())
+            own = [mac_key(mac) for mac in network.own_macs()]
+            prayer = {"prayers": prayer_plans.give(own), "pass": prayer_key()}
+            return self._send(200, household.handover(own) | plans.give() | prayer)
         except (AppError, OSError):
             raise Refused(500) from None  # the window says what is wrong with the file
 
@@ -260,7 +268,9 @@ class _Handler(BaseHTTPRequestHandler):
         name = self.path.removeprefix("/api/")
         if name == "pair":
             return self._pair(body)
-        self._require_key()
+        self._require_key(prayer=name == "prayer/override")
+        if name == "prayer/override":
+            return self._override(body)
         if name == "stop":
             self.server.desk.stop()
         elif name == "take":
@@ -278,19 +288,34 @@ class _Handler(BaseHTTPRequestHandler):
             hubs = [key for key in map(mac_key, body.get("hubs", ())) if one_device(key)]
             book, now = household.book(), time.time()
             more, less = plans.news(new, gone)
+            before, after = prayer_plans.offered(body.get("prayers"))
             hubs = [key for key in dict.fromkeys(hubs) if key not in book.hubs]
             if body.get("keep") is True:
                 plans.take(new, gone)
                 household.mark_hub(hubs, True)
+                if after != before:
+                    prayer_plans.take(body["prayers"])
             with i18n.speaking(_language()):
                 said = [i18n.text("phone_take_plan", name=_who(plan, book), plan=wording.describe(plan, now)) for plan in more]
                 said += [i18n.text("phone_take_stop", name=_who(plan, book), plan=wording.describe(plan, now)) for plan in less]
                 said += [i18n.text("phone_take_hub", name=book.names.get(key, key)) for key in hubs]
+                said += wording.prayer_news(before, after, book.names)
             return self._send(200, {"lines": said})
         except AppError as e:
             return self._send(200, {"problem": i18n.translate(_language(), e.code, **e.params)})
         except (TypeError, OSError):
             raise Refused(400) from None
+
+    def _override(self, body):
+        """The app gives everything it has about the prayers, and gets what both have together. The
+        watcher, which this runs in, sees the change at once. `ready` says whether it can do anything."""
+        try:
+            prayer_plans.take(body)
+            return self._send(200, {"prayers": prayer_plans.give(), "ready": credentials.exist()})
+        except AppError as e:
+            return self._send(200, {"problem": i18n.translate(_language(), e.code, **e.params)})
+        except OSError:
+            raise Refused(500) from None
 
     def _discard_body(self):
         """Closing with unread data resets the connection, and the reply would be lost."""
@@ -301,7 +326,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _body(self):
         try:
             size = int(self.headers.get("Content-Length") or 0)
-            if not 0 <= size <= (MAX_PLANS if self.path == "/api/take" else MAX_BODY):
+            if not 0 <= size <= (MAX_PLANS if self.path in LONG else MAX_BODY):
                 raise Refused(413)
             self._body_read = True
             body = json.loads(self.rfile.read(size) or b"{}")
@@ -311,7 +336,9 @@ class _Handler(BaseHTTPRequestHandler):
             raise Refused(400)
         return body
 
-    def _require_key(self):
+    def _require_key(self, prayer=False):
+        if prayer and _same(self.headers.get("X-WE-IP-Key", ""), prayer_key()):
+            return
         found = re.search(rf"(?:^|;\s*){COOKIE}=([^;]*)", self.headers.get("Cookie", ""))
         if not found or not _same(found[1], access().key):
             raise Refused(401)

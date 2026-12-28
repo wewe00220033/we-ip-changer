@@ -1,0 +1,159 @@
+{
+ "schema": 1,
+ "place": {
+  "city": "giza",
+  "lat": 0,
+  "lon": 0,
+  "method": "mwl",
+  "asr": 2,
+  "ramadan": false,
+  "summer": "auto",
+  "adjust": [
+   0,
+   1,
+   -2,
+   0,
+   3
+  ],
+  "notice": 5,
+  "updated": 1770000000001
+ },
+ "paused": {
+  "until": 1772000000,
+  "updated": 1770000000002
+ },
+ "plans": [
+  {
+   "slots": [
+    {
+     "id": "dhuhr",
+     "on": true,
+     "anchor": "dhuhr",
+     "clock": 0,
+     "before": 10,
+     "end": "length",
+     "minutes": 45,
+     "days": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+     ],
+     "name": "",
+     "last": ""
+    },
+    {
+     "id": "friday",
+     "on": true,
+     "anchor": "dhuhr",
+     "clock": 0,
+     "before": 30,
+     "end": "after",
+     "minutes": 60,
+     "days": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+     ],
+     "name": "",
+     "last": ""
+    }
+   ],
+   "who": "others",
+   "keys": [],
+   "people": [],
+   "sure": false,
+   "name": "",
+   "enabled": true,
+   "paused": 0,
+   "id": "plan1",
+   "updated": 1770000000003
+  },
+  {
+   "slots": [
+    {
+     "id": "maghrib",
+     "on": true,
+     "anchor": "maghrib",
+     "clock": 0,
+     "before": 0,
+     "end": "length",
+     "minutes": 30,
+     "days": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+     ],
+     "name": "",
+     "last": ""
+    },
+    {
+     "id": "x1",
+     "on": true,
+     "anchor": "clock",
+     "clock": 1230,
+     "before": 0,
+     "end": "length",
+     "minutes": 90,
+     "days": [
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false
+     ],
+     "name": "تراويح",
+     "last": "2026-03-19"
+    }
+   ],
+   "who": "",
+   "keys": [
+    "00:00:5E:00:53:02"
+   ],
+   "people": [
+    "00:00:5E:00:53:03"
+   ],
+   "sure": true,
+   "name": "الأولاد",
+   "enabled": true,
+   "paused": 0,
+   "id": "plan2",
+   "updated": 1770000000004
+  }
+ ],
+ "gone": {
+  "old1": 1770000000005
+ },
+ "marks": {
+  "plan1/2026-03-02/*": {
+   "skip": true,
+   "more": 0,
+   "start": 0,
+   "minutes": 0,
+   "at": 1770000000000
+  },
+  "plan2/2026-03-02/now": {
+   "skip": false,
+   "more": 10,
+   "start": 1772440000,
+   "minutes": 20,
+   "at": 1770000000006
+  }
+ },
+ "own": [
+  "00:00:5E:00:53:01"
+ ]
+}

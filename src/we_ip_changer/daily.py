@@ -6,6 +6,7 @@ what is left of each day is then one period. Hours in the middle of a day would 
 
 import re
 from dataclasses import dataclass, replace
+from datetime import timedelta
 
 DAY = 24 * 60
 LAST_MINUTE = DAY - 1  # the latest time that fits in a rule
@@ -51,6 +52,15 @@ class Daily:
         if not self.start:
             return self.days[day] and minute < self.end
         return self.days[day] and minute >= self.start or self.days[day - 1] and minute < self.end
+
+    def leaves(self, start, end):
+        """Is there a whole minute between these moments that the hours do not cover?"""
+        moment, last = start.replace(second=0, microsecond=0) + timedelta(minutes=start.second > 0), end - timedelta(minutes=1)
+        while moment <= last:
+            if not self.off_at(moment):
+                return True
+            moment += timedelta(minutes=1)
+        return False
 
     def shifted(self, minutes):
         """The same hours on a clock that is this much ahead, perhaps on another day."""

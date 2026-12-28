@@ -127,6 +127,8 @@ def _scrolled(dialog, box):
             canvas.configure(height=max(height - over, w.px(60)))
             for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
                 box.bind(event, turn)
+        else:
+            bar.pack_forget()
 
     return outer, inner, limit
 

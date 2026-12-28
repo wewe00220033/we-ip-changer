@@ -191,9 +191,13 @@ $("names").addEventListener("click", async () => {
     const { status, body } = await ask("GET", "/api/names");
     if (status === 401) return show("pair");
     if (status === 200) {
-      const all = [Object.keys(body.names), body.protected, body.hubs, body.plans, body.stopped];
+      const all = [Object.keys(body.names), body.protected, body.hubs, body.plans, body.stopped, body.prayers.plans];
       note = all.some(some => some.length) ? "phone_names_sent" : "phone_names_none";
-      if (note === "phone_names_sent") location.href = link({ ...body, from: location.origin });
+      if (note === "phone_names_sent") {
+        const whole = link({ ...body, from: location.origin });
+        // Android refuses a link that is too long, and the app can ask for the rest by itself.
+        location.href = whole.length < 60000 ? whole : link({ ...body, prayers: undefined, from: location.origin });
+      }
     }
   } catch { note = "phone_unreachable"; }
   $("moved").textContent = T[note]; $("moved").hidden = false;

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from tkinter import ttk
 
 from we_ip_changer import (
-    __version__, autostart, config, gui_home, gui_plans, household, icons, measures, network, plans, usage, watcher,
+    __version__, autostart, config, gui_home, gui_plans, gui_prayer, household, icons, measures, network, plans, usage, watcher,
 )  # fmt: skip
 from we_ip_changer.control import Control
 from we_ip_changer.daily import clock_text
@@ -137,6 +137,7 @@ class DevicesDialog:
         last = self._buttons((
             ("ui_refresh", "plain", self.refresh), ("ui_report", "plain", self.report),
             ("ui_guest_wifi", "plain", self.guest_network), ("ui_dns", "plain", self.home_dns),
+            ("ui_prayer", "main", self.prayers),
         ))  # fmt: skip
         self.gaps.append((last, 12))
         self._button(last, text("ui_close"), "plain", box.destroy).pack(side=w.end)
@@ -414,6 +415,8 @@ class DevicesDialog:
             yield text("device_resting", **times) if row.resting else text("device_daily", **times)
         if coming := gui_plans.next_of(row):
             yield text("device_planned", time=when(datetime.fromtimestamp(coming)))
+        if coming := next(filter(None, map(gui_prayer.next_cut, (row.device.key, *row.mates))), None):
+            yield text("device_prayer", time=coming)
         if row.mine:
             yield text("device_mine")
         if row.protected:
@@ -601,6 +604,7 @@ class DevicesDialog:
                   text("ui_wifi_only" if opened else "ui_wifi_open"), "main" if opened else "stop")  # fmt: skip
         self._set("ui_restore_all", free and home and any(r.cut for r in home.rows))
         self._set("ui_refresh", free)
+        self._set("ui_prayer", free and home, color="main")
         self._set("ui_report", free)
         self._set("ui_link", free and row, text("ui_part" if one and len(row.mates) > 1 else "ui_link"))
         rows = home.rows if home else ()
@@ -852,13 +856,19 @@ class DevicesDialog:
         whole = len(rows) > 1 and len(rows) == len(rows[0].mates)
         return {"keys": tuple(r.device.key for r in rows), "person": whole, "sure": rows[0].guarded}
 
+    def watch(self):
+        """The watcher begins every cut that is planned, so it has to be there."""
+        if not watcher.is_running():
+            autostart.start_now()
+            self.window.root.after(1500, self.window._show_idle)
+
+    def prayers(self):
+        gui_prayer.PrayerDialog(self)
+
     def keep_plan(self, plan):
-        """The watcher does the rest, so it has to be there."""
         try:
             plans.add(plan)
-            if not watcher.is_running():
-                autostart.start_now()
-                self.window.root.after(1500, self.window._show_idle)
+            self.watch()
         except (AppError, OSError) as e:
             self.problem.say(e)
             return False

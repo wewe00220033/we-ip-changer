@@ -63,6 +63,32 @@ class Row:
         return "soon" if self.device.raw else "unseen"
 
 
+OTHERS, ALL = "others", "all"
+
+
+@dataclass(frozen=True)
+class Wish:
+    """Who should be offline until a moment, in seconds since 1970."""
+
+    until: float
+    keys: tuple = ()  # these addresses
+    people: tuple = ()  # and everything that the persons with these addresses have
+    who: str = ""  # or OTHERS, everyone but this computer and the protected devices, or ALL
+    keep: tuple = ()  # these are never among the OTHERS
+    sure: bool = False  # the user has said twice that protected devices are meant
+
+
+@dataclass(frozen=True)
+class Done:
+    """What became of a `Wish`: names, and the addresses that are offline until its end."""
+
+    names: tuple = ()  # cut now
+    asleep: tuple = ()  # offline all that time anyway, because of the daily hours
+    guarded: tuple = ()  # protected, and not agreed to
+    keys: tuple = ()
+    problem: AppError | None = None
+
+
 @dataclass(frozen=True)
 class Home:
     rows: tuple
@@ -77,6 +103,7 @@ class Home:
     presence: Presence | None = None  # who was here when
     here: str | None = None  # the address that this computer has now, whether it is listed or not
     log_at: float = 0  # when the router's own log was last asked for
+    read_at: float = 0  # when `clock` was read, in seconds since 1970
 
     @property
     def cut(self):
@@ -181,7 +208,16 @@ class Home:
 
     def end(self, rule):
         """The end of a cut on this computer's clock, in whole minutes."""
-        return rule.until and _whole_minute(rule.until + self.offset)
+        return rule.until and _whole_minute(datetime.fromtimestamp(self.moment(rule.until)))
+
+    def moment(self, there):
+        """A time on the router's clock in seconds since 1970. Only what passes between the two is
+        counted, so the night when the clocks here change does not matter."""
+        return self.read_at + (there - self.clock.now).total_seconds()
+
+    def there(self, moment):
+        """The other way round, in whole minutes."""
+        return _whole_minute(self.clock.now + timedelta(seconds=moment - self.read_at))
 
     def use(self, row):
         return self.usage and self.usage.devices.get(row.device.key)
@@ -320,6 +356,7 @@ class Control:
                 self.pace.sleep(0)
 
         clock = session.do(lambda r: r.clock())
+        read_at = self.pace.clock()
         rules = self._tidy(session, clock)
         go_on()
         devices = {d.key: d for d in session.do(lambda r: r.devices())}
@@ -331,12 +368,12 @@ class Control:
             devices = self._send_names(session, devices, {key for rule in rules for key in rule.keys})
         new = household.meet(devices, {d.key for d in devices.values() if d.active}, own)
         book = household.book()
-        offset = self._offset(clock)
+        offset = datetime.fromtimestamp(read_at) - clock.now
         wifi = self._wifi(session) if not before else {
             name: getattr(before, name) for name in ("wifi", "wifi_off", "wifi_until", "wifi_blocks")}  # fmt: skip
-        ends = [rule.due(clock) + offset for rule in rules if rule.kind and rule.until]
-        ends += [wifi["wifi_until"]] if wifi.get("wifi_until") else []
-        household.note_due(min(ends).timestamp() if ends else None)
+        ends = [read_at + (rule.due(clock) - clock.now).total_seconds() for rule in rules if rule.kind and rule.until]
+        ends += [wifi["wifi_until"].timestamp()] if wifi.get("wifi_until") else []
+        household.note_due(min(ends, default=None))
         # A device that the router has forgotten can still be in a rule, and must stay visible.
         for rule in rules:
             for mac in rule.macs if rule.kind else ():
@@ -357,7 +394,7 @@ class Control:
         rows = _named(_listed(rows, household.book()), book)
         still = {row.device.key for row in rows if row.cut or row.resting}
         home = Home(rows, clock, offset, tuple(left_out), usage=self._count(session, devices.values(), own, still),
-                    here=network.own_address(), **wifi)
+                    here=network.own_address(), read_at=read_at, **wifi)
         go_on()
         read = not before or self._log_is_old(before, home)
         home = replace(home, presence=self._watch(session, home, read), log_at=self.pace.clock() if read else before.log_at)
@@ -528,36 +565,82 @@ class Control:
 
     def cut_until(self, keys, until, person=False, sure=False):
         """For a plan (`plans.py`): offline until this moment, in seconds since 1970, which the
-        router follows by itself from now on. Who is cut for longer already stays so, and a guest
-        or a device with a rule from the router's own page is left alone. Returns the names."""
+        router follows by itself from now on. Returns the names of those that were not yet."""
+        wish = Wish(until, *(((), tuple(keys)) if person else (tuple(keys), ())), sure=sure)
+        done = self.cut_batch([wish])[0][0]
+        if done.guarded and not done.keys:
+            raise AppError("device_guarded", name=done.guarded[0])
+        return listed(done.names)
+
+    def cut_batch(self, wishes, free=()):
+        """Everything that is due now, in one login and with as few rules as possible: first end the
+        cuts of `free`, each (addresses, the moment until which they were cut), then carry out the
+        `Wish`es. Who is cut for longer already stays so, and a guest or a device with a rule from
+        the router's own page is left alone. A protected device that was not agreed to never keeps
+        the others from being cut. Returns what became of each wish, and the devices as they are then."""
         with self._session() as session:
             home = self._look(session)
-            if not home.clock.right:
+            if not home.clock.right and wishes:
                 raise AppError("router_clock_wrong")
-            end = _whole_minute(datetime.fromtimestamp(until) - home.offset)
-            if end - home.clock.now < timedelta(seconds=30):
-                return ""  # as good as over
-            rows = [row for row in self._planned(home, keys, person)
-                    if not (row.other_rule or row.guest or row.cut and (row.cut.until and abs(row.cut.until - end) <= NEARLY
-                                                                        or _outlasts(row.cut, end)))]  # fmt: skip
-            if any(row.guarded for row in rows) and not sure:
-                raise AppError("device_guarded", name=next(row.name for row in rows if row.guarded))
-            if rows:
-                self._cut(session, DEVICE, rows, end_of(home.clock.now, end - home.clock.now), home)
-                self._look(session)
-            return listed(dict.fromkeys(row.name for row in rows))
+            for keys, until in free:
+                home = self._end_planned(session, home, self._planned(home, keys, False), until)
+            groups, results = {}, []
+            for wish in wishes:
+                try:
+                    results.append(self._sort(home, wish, groups))
+                except AppError as e:
+                    results.append(Done(problem=e))
+            last = {}  # one that is wanted twice is offline until the later end
+            for end, rows in groups.items():
+                for row in rows:
+                    if row.device.key not in last or last[row.device.key][0] < end:
+                        last[row.device.key] = end, row
+            for wanted in sorted({end for end, _ in last.values()}):
+                self._cut(session, DEVICE, [row for end, row in last.values() if end == wanted], wanted, home)
+            return results, self._look(session) if last else home
+
+    @staticmethod
+    def names(names):
+        return listed(names)
+
+    def _sort(self, home, wish, groups):
+        """Who of a wish has to be cut: they join the others in `groups` with the same end."""
+        end, rows = home.there(wish.until), self._wanted(home, wish)
+        guarded = [row for row in rows if row.guarded and not wish.sure]
+        rows = [row for row in rows if row not in guarded and not (row.other_rule or row.guest)]
+        if end - home.clock.now < timedelta(seconds=30):
+            rows = []  # as good as over
+        end = end_of(home.clock.now, end - home.clock.now)
+        there = [row for row in rows if row.cut and row.cut.until and abs(row.cut.until - end) <= NEARLY]
+        asleep = [row for row in rows if row.daily and not row.cut and not row.daily.leaves(home.clock.now, end)]
+        cut = [row for row in rows if row not in there and row not in asleep and not (row.cut and _outlasts(row.cut, end))]
+        groups.setdefault(end, []).extend(cut)
+        return Done(*(tuple(dict.fromkeys(row.name for row in some)) for some in (cut, asleep, guarded)),
+                    keys=tuple(row.device.key for row in (*cut, *there)))  # fmt: skip
+
+    def _wanted(self, home, wish):
+        if wish.who == ALL:
+            return list(home.rows)
+        if wish.who == OTHERS:
+            if not any(row.mine for row in home.rows):
+                raise AppError("own_device_unknown")
+            return [row for row in home.rows if not row.guarded and row.device.key not in wish.keep]
+        return list(dict.fromkeys((*self._planned(home, wish.keys, False), *self._planned(home, wish.people, True))))
 
     def end_planned(self, keys, until, person=False):
         """Bring back whom a plan has cut until this moment. Every other cut stays."""
         with self._session() as session:
             home = self._look(session)
-            end = _whole_minute(datetime.fromtimestamp(until))
-            mine = [row.device.key for row in self._planned(home, keys, person)
-                    if row.cut and row.cut.kind == DEVICE and row.cut.until and abs(home.end(row.cut) - end) <= NEARLY]
-            if not mine:
-                return home
-            self._free(session, frozenset(mine), {DEVICE})
-            return self._look(session)
+            return self._end_planned(session, home, self._planned(home, keys, person), until)
+
+    def _end_planned(self, session, home, rows, until):
+        end = home.there(until)
+        mine = [row.device.key for row in rows
+                if row.cut and row.cut.kind == DEVICE and row.cut.until and abs(row.cut.until - end) <= NEARLY]  # fmt: skip
+        if not mine:
+            return home
+        self._free(session, frozenset(mine), {DEVICE})
+        return self._look(session)
 
     @staticmethod
     def _planned(home, keys, person):

@@ -9,7 +9,7 @@ import time
 import pytest
 from fake_router import PASSWORD
 
-from we_ip_changer import cli, config, history, household, i18n, network, phone, plans, watcher
+from we_ip_changer import cli, config, history, household, i18n, network, phone, plans, prayer_plans, prayers, watcher
 from we_ip_changer.service import Service
 
 NEW = "9.8.7.6"
@@ -136,10 +136,17 @@ def test_one_job_at_a_time_and_stop(fake, linked, paired, monkeypatch):
     assert paired.wait()["result"]["level"] == "warn"
 
 
+def prayers_here(own=()):
+    return json.loads(json.dumps(prayer_plans.give(own)))
+
+
 def test_names_and_protection_for_the_app(paired, monkeypatch):
     kid, tv, computer, card = (f"00:00:5E:00:53:0{n}" for n in range(1, 5))
     monkeypatch.setattr(network, "own_macs", lambda: [computer.replace(":", ""), card.replace(":", "")])
-    assert paired.ask("GET", "/api/names")[1] == {"v": 1, "names": {}, "protected": [], "hubs": [], "plans": [], "stopped": []}
+    assert paired.ask("GET", "/api/names")[1] == {
+        "v": 1, "names": {}, "protected": [], "hubs": [], "plans": [], "stopped": [],
+        "prayers": prayers_here([computer, card]), "pass": phone.prayer_key(),
+    }  # fmt: skip
     household.meet([kid, tv, computer, "00:00:5E:00:53:09"])
     household.rename([kid], "أحمد / موبايل")
     household.protect([tv], True)
@@ -175,9 +182,57 @@ def test_the_page_says_what_is_wrong_with_the_plans_of_the_app(paired):
 
 def test_plans_need_the_key_and_have_a_limit(browser, paired):
     assert Phone(browser.port).ask("POST", "/api/take", {"plans": [], "stopped": []})[0] == 401
-    assert paired.ask("POST", "/api/take", {"plans": [], "stopped": [], "fill": "x" * 50_000})[0] == 200
-    assert paired.ask("POST", "/api/take", {"fill": "x" * 61_000})[0] == 413
+    assert paired.ask("POST", "/api/take", {"plans": [], "stopped": [], "fill": "x" * 250_000})[0] == 200
+    assert paired.ask("POST", "/api/take", {"fill": "x" * 301_000})[0] == 413
     assert paired.ask("POST", "/api/change", {"fill": "x" * 2_000})[0] == 413
+
+
+def prayer(**more):
+    return prayer_plans.Plan((prayer_plans.Slot("asr", anchor="asr"),), keys=("00:00:5E:00:53:01",), **more)
+
+
+def test_prayers_from_the_app_are_shown_first(paired, home):
+    household.rename(["00:00:5E:00:53:01"], "أحمد")
+    old = prayer_plans.keep(prayer(name="old"))
+    given = paired.ask("GET", "/api/names")[1]["prayers"]
+    assert paired.ask("POST", "/api/take", {"plans": [], "stopped": [], "prayers": given})[1] == {"lines": []}
+    (home / "prayer_plans.json").rename(home / "here.json")
+    prayer_plans.take(given)
+    new = prayer_plans.keep(prayer(enabled=False))
+    prayer_plans.remove(old.id)
+    prayer_plans.set_place(prayers.Place("aswan"), 5)
+    prayer_plans.skip(new.id, "2026-12-28/asr")
+    body = {"plans": [], "stopped": [], "prayers": prayer_plans.give()}
+    (home / "here.json").replace(home / "prayer_plans.json")
+    said = paired.ask("POST", "/api/take", body)[1]["lines"]
+    assert said[0].startswith("أحمد: ") and i18n.translate("ar", "prayer_off") in said[0]
+    assert said[1].startswith(i18n.translate("ar", "phone_take_stop", name="أحمد", plan="")[:12])
+    assert said[2:] == [i18n.translate("ar", "prayer_news_place"), i18n.translate("ar", "prayer_news_marks")]
+    assert [plan.id for plan in prayer_plans.load().plans] == [old.id], "it only asks"
+    assert paired.ask("POST", "/api/take", body | {"keep": True})[1]["lines"] == said
+    assert prayer_plans.load().plans == (new,) and prayer_plans.load().place.city == "aswan"
+    assert paired.ask("POST", "/api/take", body)[1] == {"lines": []}
+    damaged = {"plans": [], "stopped": [], "prayers": {"schema": 2}}
+    assert paired.ask("POST", "/api/take", damaged)[1] == {"problem": i18n.translate("ar", "plans_damaged")}
+
+
+def test_the_app_and_the_computer_put_their_prayers_together(paired, browser, linked):
+    """With a key that opens only this."""
+    app, key = Phone(browser.port), {"X_WE_IP_Key": phone.prayer_key()}
+    made = prayer_plans.keep(prayer())
+    prayer_plans.skip(made.id, "2026-12-28/asr")
+    here = prayer_plans.give()
+    there = here | {"marks": {f"{made.id}/2026-12-28/asr": {"skip": False, "more": 10, "start": 0, "minutes": 0, "at": 1 << 52}}}
+    status, found, _ = app.ask("POST", "/api/prayer/override", there, **key)
+    assert status == 200 and found["ready"] and found["prayers"]["marks"] == there["marks"]
+    assert prayers_here() == found["prayers"] and "made" not in found["prayers"]
+    assert paired.ask("POST", "/api/prayer/override", there)[0] == 200, "the page may as well"
+    assert app.ask("POST", "/api/prayer/override", {"schema": 1}, **key)[1] == {"problem": i18n.translate("ar", "plans_damaged")}
+    assert prayers_here() == found["prayers"]
+    for method, path in (("GET", "/api/names"), ("GET", "/api/state"), ("POST", "/api/change"), ("POST", "/api/take")):
+        assert app.ask(method, path, **key)[0] == 401
+    phone.renew()
+    assert app.ask("POST", "/api/prayer/override", there, **key)[0] == 401, "a new code ends it"
 
 
 def test_damaged_names_are_not_an_empty_list(paired, home):
@@ -194,7 +249,7 @@ def test_not_linked_yet(paired):
 
 @pytest.mark.parametrize("method, path", [
     ("GET", "/api/state"), ("POST", "/api/change"), ("POST", "/api/check"), ("POST", "/api/look"),
-    ("POST", "/api/stop"), ("GET", "/api/names"),
+    ("POST", "/api/stop"), ("GET", "/api/names"), ("POST", "/api/prayer/override"),
 ])  # fmt: skip
 def test_nothing_works_before_pairing(fake, linked, browser, method, path):
     assert browser.ask(method, path)[0] == 401

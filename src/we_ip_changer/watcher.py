@@ -4,7 +4,7 @@ ends the cuts that have reached their time."""
 import logging
 import time
 
-from we_ip_changer import config, credentials, history, household, locks, paths, phone, plans
+from we_ip_changer import config, credentials, history, household, locks, paths, phone, plans, prayer_plans
 from we_ip_changer.control import Control
 from we_ip_changer.errors import AppError, Cancelled
 
@@ -53,6 +53,7 @@ class Watcher:
         self.start_change_done = False
         self.phone = phone.Host(emit=emit)
         self.plans = plans.Runner(Control(service), self.pace.clock, emit)
+        self.prayers = prayer_plans.Runner(Control(service), emit, self._announce)
         service.countdown = self._stop_waiting
         self._phone_stamp = object()  # differs from every real one, so the first look counts
 
@@ -78,6 +79,7 @@ class Watcher:
                 return False
             self._follow_phone_setting()
             self._guarded(self._follow_plans)
+            self._guarded(self._follow_prayers)
             self.pace.sleep(STOP_CHECK_SECONDS)
         return True
 
@@ -100,6 +102,15 @@ class Watcher:
         """These begin on the minute, and not once in a round."""
         if credentials.exist():
             self.plans.tick()
+
+    def _follow_prayers(self):
+        if credentials.exist():
+            self.prayers.tick()
+
+    def _announce(self, document, soon):
+        """In a small window of its own, because this program has none."""
+        self.emit("prayer_soon", minutes=document.notice)
+        paths.launch("prayer-notice", *(f"{plan.id}/{cut.parts[0].key}" for plan, cut in soon))
 
     def step(self):
         """One round."""

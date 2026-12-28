@@ -353,6 +353,12 @@ def gui(args):
     return run_window()
 
 
+def prayer_notice(args):
+    from we_ip_changer.gui_prayer import announce
+
+    return announce(args.cut)
+
+
 # name: (function, options). Help texts are the locale keys "command_<name>".
 _JSON = ("--json", {"action": "store_true"})
 _YES = ("--yes", {"action": "store_true"})
@@ -391,6 +397,7 @@ COMMANDS = {
         ("--csv", {"metavar": "FILE"}), _JSON,
     )),
     "doctor": (doctor_, ()),
+    "prayer-notice": (prayer_notice, (("cut", {"nargs": "+"}),)),
     "update": (update, (("--check", {"action": "store_true"}), _YES)),
 }  # fmt: skip
 

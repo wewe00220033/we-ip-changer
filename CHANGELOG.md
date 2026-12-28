@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.18.0
+
+Tested against a fake router and on Android in an emulator. The clock of a real HG630 V2 was read: it has no summer time, and the program allows for that.
+
+- **Prayer times:** cut the internet around the prayers by itself, for devices, whole persons, everyone but you, or really everyone. The times are worked out on the computer, so nothing is asked on the internet. Cairo at first, with all 27 governorates, any other place by its coordinates, five ways of calculation, both ways for asr, and up to 30 minutes for each prayer to follow the mosque nearby. All 11,154 times that were compared with a public service differ by a minute at most.
+- **Each prayer by itself:** so many minutes before the adhan, at it or after it, and back after so many minutes in all or so many after the adhan. Each device or person can have a plan of its own. Friday has its own cut instead of dhuhr, and taraweeh, qiyam, duha or any other can be added, also with a last day. Four usual ways need one press.
+- **Like an alarm clock:** skip only the next one, only today, some days, or turn it off, and take each of these back. A cut that is on can be ended at once or made 10 minutes longer. Ending it skips this prayer only.
+- **Late is fine:** when the computer was off at the beginning, it cuts for what is left. The router ends every cut by itself, also with the computer off.
+- **A notice before each cut,** 2, 5 or 10 minutes earlier or never, with a button that skips it.
+- **The same plans on the phone:** with the Android app 0.13.0 the two exchange them by themselves whenever both are on the Wi-Fi, after one yes on the phone. The computer gives the app a key that opens nothing but these plans, and that ends with a new pairing code.
+- When the clocks go forward or back, a cut with a length still ends when it should.
+- Several cuts that begin together need one login and as few rules on the router as possible.
+
 ## 0.17.0
 
 A real HG630 V2 was only read, to make sure that it has no counter for a single device and to measure idle ones. Everything else was tested against a fake router only.

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from we_ip_changer import autostart, cli, config, gui, gui_devices, gui_plans, history, homenet, i18n, plans
+from we_ip_changer import autostart, cli, config, gui, gui_devices, gui_plans, gui_prayer, history, homenet, i18n, plans, prayer_plans, prayers
 from we_ip_changer.reconnect import METHODS
 from we_ip_changer.routers.huawei_hg630 import LOGIN_ERRORS
 
@@ -47,6 +47,16 @@ def computed_keys():
     yield from (f"period_{days}" for days in gui.PERIODS)
     yield from (f"try_{result}" for result in history.TRIES)
     yield from (f"result_{result}" for result in ("changed", "same", "cgnat", "unconfirmed"))
+    yield from ("city_" + name for name in prayers.CITIES)
+    yield from ("method_" + name for name in prayers.METHODS)
+    yield from ("prayer_" + name for name in (*prayers.NAMES, prayer_plans.FRIDAY, prayer_plans.NOW, *(slot.id for slot in gui_prayer.EXTRA)))
+    yield from (f"prayer_{side}{sun}" for side in ("before", "at", "later") for sun in ("", "_sun"))
+    yield from (f"prayer_{part}" for part in ("city", "method", "school", "summer", "notice", "who_others", "who_all", "others_note", "all_note"))
+    yield from (f"prayer_sure_{kind}{end}" for kind in ("all", "guarded") for end in ("", "_again"))
+    yield from (f"prayer_template_{name}" for name in ("long", "short", "friday", "ramadan"))
+    yield from (f"prayer_days_{n}" for n in gui_prayer.HOLIDAYS)
+    yield from (f"prayer_summer_{name}" for name in prayers.SUMMER)
+    yield from (f"prayer_notice_{minutes}" for minutes in prayer_plans.NOTICES)
     yield from ("dns_" + name for name in homenet.PROTECTIVE)
     yield from (f"day_{day}" for day in range(7))
     yield from (f"signal_{level}" for level in range(4))

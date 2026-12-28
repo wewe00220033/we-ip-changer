@@ -153,6 +153,7 @@ def test_nothing_in_the_strip_is_cut_off(window, linked, fake, monkeypatch, lang
     window.text_size = size
     household.rename([PC, TV], "M" * 30)
     window._show_idle()
+    window.root.deiconify()  # the dialogs of a hidden window are not shown
     window.settle()
     dialog = gui_devices.DevicesDialog(window, gui.directed, gui.COLORS)
     window.settle()
@@ -163,7 +164,7 @@ def test_nothing_in_the_strip_is_cut_off(window, linked, fake, monkeypatch, lang
     dialog.strip.update_idletasks()
     assert dialog.strip.winfo_reqwidth() + 2 * window.px(20) <= window.space[0], "no wider than the screen"
     seen = dialog.box.winfo_viewable()
-    assert seen or sys.platform != "win32"  # other systems show no dialog of a hidden window
+    assert seen or sys.platform != "win32"  # without a window manager it takes a moment
     for part in walk(dialog.strip) if seen else ():
         if isinstance(part, (gui.tk.Label, gui.tk.Button)):
             assert part.winfo_ismapped() and part.winfo_reqwidth() <= part.winfo_width() + 1, part["text"]

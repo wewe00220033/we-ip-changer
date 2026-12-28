@@ -22,7 +22,7 @@ from we_ip_changer.gui_plans import _heading, _scrolled, _starts_alone
 from we_ip_changer.i18n import is_rtl, listed, set_language, text
 from we_ip_changer.prayer_plans import AFTER, CLOCK, FRIDAY, LENGTH, NOTICES, WHOLE_DAY, Plan, Slot
 from we_ip_changer.prayers import CITIES, METHODS, NAMES, PRAYERS, SUMMER, Place
-from we_ip_changer.wording import cut_names, prayer_rules, prayer_state, prayer_when, prayer_who, slot_name
+from we_ip_changer.wording import cut_names, prayer_rules, prayer_state, prayer_when, prayer_who, slot_name, with_name
 
 MORE = 10  # minutes that one button adds
 BY_HAND = 15, 30, 45, 60  # minutes
@@ -336,9 +336,10 @@ class PrayerDialog:
     def edit(self, id):
         self._edit(prayer_plans.load().plan(id))
 
-    def _edit(self, plan):
-        plan = ask_plan(self, plan)
+    def _edit(self, old):
+        plan = ask_plan(self, old)
         if plan and _agreed(self, plan):
+            plan = with_name(plan, self._names(), old)
             mine = [row.device.key for row in self.devices.home.rows if row.mine] if self.devices.home else []
 
             def save():

@@ -1,5 +1,6 @@
 """Sentences about plans and times, for the window and for the page for phones."""
 
+import re
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 
@@ -104,11 +105,23 @@ def prayer_rules(plan):
 
 
 def prayer_who(plan, names):
-    """`names` has what the user calls each address."""
+    """`names` has what the user calls each address. Where one is missing it is as it was when the plan was made."""
     if plan.who:
         return text("prayer_who_" + plan.who)
+    if plan.name and any(key not in names for key in (*plan.people, *plan.keys)):
+        return plan.name
     people = [text("prayer_person", name=names.get(key, key)) for key in plan.people]
     return listed(dict.fromkeys((*people, *(names.get(key, key) for key in plan.keys))))
+
+
+def with_name(plan, names, old=None):
+    """The plan with the names that its devices have now. A notice comes when nobody has asked the router for them."""
+    if plan.who:
+        return replace(plan, name="")
+    if any(key not in names for key in (*plan.people, *plan.keys)):
+        same = old and (old.people, old.keys) == (plan.people, plan.keys)
+        return replace(plan, name=old.name if same else "")
+    return replace(plan, name=re.sub("[\u2066-\u2069]", "", prayer_who(plan, names))[: prayer_plans.MOST_NAME])
 
 
 def prayer_news(before, after, names):

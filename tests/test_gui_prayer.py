@@ -121,8 +121,22 @@ def test_three_touches_are_enough(devices, prayer, window, started):  # noqa: F8
     devices.choose(PHONE)
     inner(window, lambda: prayer.click("ui_prayer_new"), lambda box: box.act.invoke())
     [made] = prayer_plans.load().plans
+    assert made.name == devices.home.row(PHONE).name
     assert made.keys == (PHONE,) and [slot.id for slot in made.slots if slot.on] == list(prayers.PRAYERS) and not made.sure
     assert prayer_plans.load().own == (PC,), "so that the app never cuts this computer with everyone else"
+
+
+def test_a_device_without_a_name_of_the_user_keeps_the_one_it_had():
+    plan, long = Plan((Slot("dhuhr"),), keys=(TV, PC)), "x" * 80
+    named = wording.with_name(plan, {TV: "tv", PC: "pc"})
+    assert named.name == wording.prayer_who(plan, {TV: "tv", PC: "pc"})
+    assert wording.prayer_who(named, {TV: "Salon"}) == named.name  # the router was not asked
+    assert wording.prayer_who(named, {TV: "Salon", PC: "pc"}).startswith("Salon")
+    changed = replace(named, slots=(Slot("asr"),))
+    assert wording.with_name(changed, {}, named).name == named.name
+    assert wording.with_name(replace(named, keys=(TV,)), {}, named).name == ""
+    assert wording.with_name(replace(named, who=OTHERS, keys=()), {}, named).name == ""
+    assert len(wording.with_name(plan, {TV: long, PC: long}).name) == 60  # or it could not be read again
 
 
 def test_the_usual_ways(prayer, window):  # noqa: F811

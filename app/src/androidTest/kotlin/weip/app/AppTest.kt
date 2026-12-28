@@ -1170,6 +1170,7 @@ class AppTest {
     private fun liveList(language: String, name: String = "$language-d49-live") = live {
         atHome(language) {
             assertTrue(onScreen { findViewById<CheckBox>(R.id.live).isChecked })
+            assertTrue(read(R.id.live), read(R.id.live).endsWith(if (language == "ar") "ثواني" else "seconds"))
             val before = read(R.id.fresh)
             router.hosts.first { it.mac == FakeRouter.TV }.active = false
             router.hosts += FakeRouter.Host("00:00:5E:00:53:31", "visitor", "192.168.1.33")
@@ -1185,6 +1186,8 @@ class AppTest {
             assertEquals("nobody is guessed", 0, onScreen { Work.home!!.usage!!.devices.values.count { it.busy == true } })
             checkPills()
             picture(name)
+            show(R.id.own)
+            picture("$name-shared")
         }
     }
 

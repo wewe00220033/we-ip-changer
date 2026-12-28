@@ -472,7 +472,9 @@
     <string name="live_setting">Refresh the devices by itself: %1$s</string>
     <string name="live_title">Refresh the devices by itself how often?</string>
     <string name="live_off">off</string>
-    <string name="live_often">every %1$s seconds</string>
+    <plurals name="live_often">
+        <item quantity="other">every %1$s seconds</item>
+    </plurals>
     <string name="live">Refresh by itself %1$s</string>
     <string name="live_at">Updated %1$s</string>
     <string name="live_waits">The router is busy or silent, trying again</string>

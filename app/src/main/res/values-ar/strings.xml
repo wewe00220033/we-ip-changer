@@ -472,7 +472,10 @@
     <string name="live_setting">تحديث الأجهزة تلقائي: %1$s</string>
     <string name="live_title">تحديث الأجهزة تلقائي كل قد إيه؟</string>
     <string name="live_off">مقفول</string>
-    <string name="live_often">كل %1$s ثانية</string>
+    <plurals name="live_often">
+        <item quantity="few">كل %1$s ثواني</item>
+        <item quantity="other">كل %1$s ثانية</item>
+    </plurals>
     <string name="live">تحديث تلقائي %1$s</string>
     <string name="live_at">آخر تحديث %1$s</string>
     <string name="live_waits">الراوتر مشغول أو مش بيرد، هنجرّب تاني لوحدنا</string>

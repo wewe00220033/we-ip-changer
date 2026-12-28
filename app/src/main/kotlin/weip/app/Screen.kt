@@ -77,7 +77,7 @@ abstract class Screen : Activity() {
         Tone.PLAIN, null -> R.color.text
     }
 
-    protected fun often(seconds: Int): String = getString(R.string.live_often, isolated("$seconds"))
+    protected fun often(seconds: Int): String = resources.getQuantityString(R.plurals.live_often, seconds, isolated("$seconds"))
 
     /** Only while a job runs. */
     protected fun keepScreenOn() = window.run {

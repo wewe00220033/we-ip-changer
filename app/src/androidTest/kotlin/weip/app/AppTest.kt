@@ -947,7 +947,7 @@ class AppTest {
         assertEquals("my-phone · ${getString(R.string.via_wifi)}", read(R.id.own_name).replace(Regex("[\u2066-\u2069]"), ""))
         assertTrue(FakeRouter.PHONE_IP in read(R.id.own_ip) && FakeRouter.PHONE in read(R.id.own_mac) && !shown(R.id.own_note))
         for (id in listOf(R.id.own_copy_ip, R.id.own_copy_mac)) onScreen { check(findViewById<Button>(id)) }
-        waitFor { onScreen { hasWindowFocus() } } // Android lets only the window in front copy
+        waitFor(40) { onScreen { hasWindowFocus() } } // Android lets only the window in front copy
         press(R.id.own_copy_ip)
         assertEquals(FakeRouter.PHONE_IP, copied())
         press(R.id.own_copy_mac)

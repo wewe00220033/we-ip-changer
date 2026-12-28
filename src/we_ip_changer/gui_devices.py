@@ -123,7 +123,7 @@ class DevicesDialog:
             )),
             ("ui_the_list", (
                 ("ui_add", "plain", self.add), ("ui_forget", "plain", self.forget),
-                ("ui_wifi", "plain", self.wifi),
+                ("ui_wifi", "plain", self.wifi), ("ui_hub", "plain", self.hub),
                 ("ui_copy_ip", "plain", lambda: self._copy("ip")),
                 ("ui_copy_mac", "plain", lambda: self._copy("key")),
             )),
@@ -320,7 +320,7 @@ class DevicesDialog:
                    text("device_protected"), text("device_made_up"))  # fmt: skip
         via = max(text("via_wifi") + " 0", text("via_cable", port="LAN4"), key=font.measure)
         spans = [gui_home.span(minutes * 60) for minutes in (59, 90, 150, 690, 59 * 1440)]
-        ago = max((text("glance_" + kind, age=age) for kind in ("idle", "over", "left", "last") for age in spans), key=font.measure)
+        ago = max((text("glance_" + kind, age=age) for kind in ("idle", "maybe", "over", "left", "last") for age in spans), key=font.measure)
         samples = "M" * 14, via, "000.000.000.000", "DD:DD:DD:DD:DD:DD", ago, " · ".join(longest)
         self.table = ttk.Treeview(
             parent, columns=names, displaycolumns=_in_order(names), show=("tree", "headings"),
@@ -395,8 +395,8 @@ class DevicesDialog:
         """When it was last busy or here, and the sign for how long ago. A person was there when
         any of the devices was."""
         there = [row for row in rows if row.device.active] or rows
-        order = "busy", "idle", "on", "over", "here", "left", "last"
-        said = [(order.index(kind) if row.device.active else 0, -value if kind == "busy" else value, row)
+        order = "busy", "among", "idle", "maybe", "on", "over", "here", "left", "last"
+        said = [(order.index(kind) if row.device.active else 0, -value if kind in ("busy", "among") else value, row)
                 for row in there for kind, value in self.home.glance(row)[:1]]  # fmt: skip
         if not said:
             return "—", ""
@@ -418,6 +418,8 @@ class DevicesDialog:
             yield text("device_mine")
         if row.protected:
             yield text("device_protected")
+        if row.hub:
+            yield text("device_hub")
         if row.new and not row.named:
             yield text("device_new")
         if row in self.home.shut_out:
@@ -573,6 +575,7 @@ class DevicesDialog:
         self._set("ui_rename", free and row)
         guarded = bool(row and self._any_protected(row))
         self._set("ui_protect", free and row, text("ui_unprotect" if guarded else "ui_protect"))
+        self._set("ui_hub", free and row, text("ui_not_hub" if row and all(r.hub for r in rows) else "ui_hub"))
         self._set("ui_daily", free and row)
         self._set("ui_plans", free and row)
         for key in ("ui_guest_wifi", "ui_dns", "ui_usage"):
@@ -857,8 +860,10 @@ class DevicesDialog:
                 autostart.start_now()
                 self.window.root.after(1500, self.window._show_idle)
         except (AppError, OSError) as e:
-            return self.problem.say(e)
-        return self._again()
+            self.problem.say(e)
+            return False
+        self._again()
+        return True
 
     def plan(self):
         """What is planned for this person or device, and more of it."""
@@ -875,8 +880,12 @@ class DevicesDialog:
         except (AppError, OSError) as e:
             return self.problem.say(e)
         if goes_on and goes_on[0] <= now:
-            return self._run(lambda control: control.end_planned(plan.keys, goes_on[1], plan.person))
-        return self._again()
+            self._run(lambda control: control.end_planned(plan.keys, goes_on[1], plan.person))
+        else:
+            self._again()
+        if plan.both:
+            self.problem.say(text("plan_stopped_here"))
+        return None
 
     def _called(self, rows):
         """For the questions, which must say what they are about."""
@@ -952,9 +961,20 @@ class DevicesDialog:
         daily = gui_home.ask_hours(self, name, now, any(r.device.made_up_mac for r in rows))
         if daily is GIVEN_UP:
             return None
+        if daily and daily.daytime:
+            return self._daytime(rows, name, daily)
         if daily and row.guarded and not self._ask("ask_cut_guarded", self.directed(text("ui_go_on")), "stop", name=name):
             return None
         return self._run(lambda control: control.set_daily(keys, daily, sure=row.guarded))
+
+    def _daytime(self, rows, name, daily):
+        """The router cannot keep these hours alone, so they become a period that the watcher begins."""
+        plan = plans.Plan(plans.HOURS, periods=((daily.start, daily.end),), days=daily.days, **self.about(rows))
+        if not gui_plans.agreed(self, plan, name):
+            return None
+        if self.keep_plan(plan) and any(r.daily for r in rows):  # they take the place of the hours from before
+            self._run(lambda control: control.set_daily([r.device.key for r in rows], None))
+        return None
 
     # --- the router's own settings ----------------------------------------------------
 
@@ -1130,6 +1150,11 @@ class DevicesDialog:
         row = self.row
         on = not self._any_protected(row)
         self._remember(lambda: household.protect(row.mates, on))
+
+    def hub(self):
+        """An access point only connects others, so what goes through there is not its own."""
+        keys, on = [r.device.key for r in self.rows], not all(r.hub for r in self.rows)
+        self._remember(lambda: household.mark_hub(keys, on))
 
     def greet(self):
         self._remember(household.greet)

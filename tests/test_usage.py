@@ -3,6 +3,7 @@
 import json
 import struct
 import zlib
+from dataclasses import replace
 
 import pytest
 from fake_router import GUEST, MADE_UP, PC, PC_IP, PHONE, TV, host
@@ -15,7 +16,7 @@ from we_ip_changer import config, gui_devices, gui_home, household, i18n, icons,
 from we_ip_changer.devices import Device
 from we_ip_changer.errors import AppError
 from we_ip_changer.routers.huawei_hg630 import parse_devices, parse_traffic
-from we_ip_changer.usage import WIFI, Count, Use, busy_from, flow, judge
+from we_ip_changer.usage import WIFI, Count, Usage, Use, busy_from, flow, judge, judge_lately
 
 MB = 1_000_000
 
@@ -187,11 +188,91 @@ def test_when_somebody_was_last_there(control, fake, pace):  # noqa: F811
     later(control, fake, pace, WIFI=3 * MB)
     fake.hosts[1]["Active46"] = fake.hosts[2]["Active46"] = False
     busy = pace.clock()
-    assert control.look().usage.seen[PC] == (busy, busy)
+    assert control.look().usage.seen[PC] == (busy, busy, None)
     later(control, fake, pace, seconds=7200)
     seen = control.look().usage.seen
-    assert seen[PC] == (busy + 7200, busy) and seen[PHONE] == (busy - 10, None) and MADE_UP not in seen
-    assert home.usage.seen[PHONE] == (busy - 10, None)
+    assert seen[PC] == (busy + 7200, busy, None) and seen[PHONE] == (busy - 10, None, None) and MADE_UP not in seen
+    assert home.usage.seen[PHONE] == (busy - 10, None, None)
+
+
+def test_a_shared_way_is_remembered_apart_from_what_is_certain(control, fake, pace):  # noqa: F811
+    control.look()
+    later(control, fake, pace, WIFI=3 * MB)
+    moved = pace.clock()
+    usage = control.look().usage
+    assert usage.devices[PHONE].busy is None and usage.seen[PHONE] == (moved, None, moved)
+    later(control, fake, pace, seconds=300)
+    control.look()
+    later(control, fake, pace)
+    home = control.look()
+    assert home.usage.devices[PHONE].busy is False
+    kind, ago = home.glance(home.row(PHONE))[0]
+    assert (kind, ago) == ("maybe", 310), "never as if it was the one"
+    assert home.row(PHONE).device.active and home.shared(home.row(PHONE)) is None
+
+
+def test_a_file_from_an_older_version(control, fake, pace, home):  # noqa: F811
+    control.look()
+    path = home / "traffic.json"
+    saved = json.loads(path.read_text())
+    saved["seen"] = {key: times[:2] for key, times in saved["seen"].items()}
+    path.write_text(json.dumps(saved))
+    later(control, fake, pace)
+    assert len(control.look().usage.counts) == 2
+
+
+# A video in portions: one every 20 seconds, and looks every 10.
+def video(looks, portion=2 * MB, seconds=10):
+    total, found = 0, []
+    for n in range(looks):
+        total += portion * (n % 2)
+        found.append(Count(1000 + n * seconds, {"LAN4": (total, 0, total // 1000, 0)}, {}))
+    return Usage(tuple(found), {})
+
+
+def test_a_video_is_busy_between_its_portions_too():
+    there = [device(TV, "LAN4")]
+    for looks in range(3, 12):
+        found = judge_lately(video(looks), there, set())[TV]
+        assert found.busy, "it was quiet in the last ten seconds only"
+        assert found.seconds <= 20 and found.speed <= 200_000, "the speed is that of the time it is about"
+    assert video(5).lately("LAN4", busy_from(1)).seconds == 20 and video(5).lately("LAN4", 1e9).seconds == 10
+
+
+def test_what_has_ended_is_over_soon():
+    counts = [Count(1000 + n * 15, {"LAN4": (9 * MB, 0, 9000, 0) if n else (0, 0, 0, 0)}, {}) for n in range(8)]
+    ended = [judge_lately(Usage(tuple(counts[: n + 1]), {}), [device(TV, "LAN4")], set())[TV].busy for n in range(1, 8)]
+    assert ended == [True] * 5 + [False] * 2
+
+
+def test_whoever_left_may_have_been_the_one():
+    there = [device(TV, "LAN4"), device(GUEST, "LAN4", False)]
+    usage = video(5)
+    assert judge_lately(replace(usage, seen={GUEST: (1015, None, None)}), there, set())[TV].busy
+    assert judge_lately(replace(usage, seen={GUEST: (1025, None, None)}), there, set())[TV].busy is False
+
+
+def test_real_idle_devices_stay_quiet_over_the_whole_minute():
+    total, found = 0, []
+    for n, speed in enumerate((0, *IDLE)):
+        total += speed * 10
+        found.append(Count(1000 + n * 10, {"LAN4": (total, 0, total // 100, 0)}, {}))
+        usage = Usage(tuple(found), {})
+        assert not any(use.busy is not False for use in judge_lately(usage, [device(k, "LAN4") for k in (TV, PC, PHONE, GUEST)], set()).values())
+
+
+def test_an_access_point_and_who_is_cut_are_not_asked():
+    three = [device(TV, "LAN4"), device(PHONE, "LAN4"), device(GUEST, "LAN4")]
+    old, new = counts({"LAN4": (3 * MB, 0)})
+    assert states(judge(old, new, three, set())) == {TV: None, PHONE: None, GUEST: None}
+    assert states(judge(old, new, three, set(), hubs={GUEST})) == {TV: None, PHONE: None}
+    assert states(judge(old, new, three, set(), cut={PHONE}, hubs={GUEST})) == {TV: True}
+    assert judge(old, new, three, set(), hubs={GUEST})[TV].among == 2
+    assert states(judge(old, new, three, set(), cut={PHONE, TV}, hubs={GUEST})) == {GUEST: True}, "somebody behind it"
+    assert states(judge(old, new, three, set(), cut={TV, PHONE, GUEST})) == {}
+    # What an access point says now and then still belongs to the noise of the way.
+    assert busy_from(1) < 4000 < busy_from(3)
+    assert states(judge(*counts({"LAN4": (40_000, 0)}), three, set(), cut={PHONE}, hubs={GUEST})) == dict.fromkeys((TV, PHONE, GUEST), False)
 
 
 def test_the_last_minutes_and_hours(control, fake, pace):  # noqa: F811
@@ -315,6 +396,26 @@ def test_nobody_is_blamed_when_several_share_a_busy_way(devices, counted):  # no
     assert names[str(devices.table.item(PHONE, "image")[0])][:2] == ("wifi", "shared")
     devices.choose(PHONE)
     assert plain(i18n.text("use_among", speed=measures.speed(300_000), count=3)) in plain(devices.details["text"])
+
+
+def test_an_access_point_is_marked_and_taken_out(devices, counted, fake):  # noqa: F811
+    for host in fake.hosts[1:3]:
+        host["Layer2Interface"] = "LAN4"
+    counted(LAN4=3 * MB)
+    speed = measures.speed(300_000)
+    assert badge(devices, PHONE, "device_shared", way="LAN4") and speed in devices.table.set(PHONE, "last")
+    devices.choose(PHONE)
+    assert plain(i18n.text("hub_hint")) in plain(devices.details["text"])
+    devices.choose(TV)
+    devices.click("ui_hub")
+    assert badge(devices, TV, "device_hub") and household.book().hubs == (TV,)
+    assert plain(i18n.text("hub_note")) in plain(devices.details["text"])
+    counted(LAN4=3 * MB)
+    assert look(devices, PHONE) == "busy" and not badge(devices, TV, "device_busy") and not badge(devices, TV, "device_shared", way="LAN4")
+    devices.choose(TV)
+    assert plain(devices.buttons["ui_hub"]["text"]) == plain(i18n.text("ui_not_hub"))
+    devices.click("ui_hub")
+    assert household.book().hubs == () and not badge(devices, TV, "device_hub")
 
 
 def test_the_second_count_waits_for_an_open_question(devices, window, counted, fake):  # noqa: F811

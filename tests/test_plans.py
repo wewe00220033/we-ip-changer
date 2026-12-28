@@ -1,7 +1,7 @@
 """Cuts that begin later, on a pretend router and with a clock that costs nothing."""
 
 import json
-import random
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -122,14 +122,14 @@ def test_a_plan_that_makes_no_sense_is_not_carried_out(home, change):
 # --- when each cut is -----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("seed", range(40))
+@pytest.mark.parametrize("seed", list(map(str, range(40))))
 @pytest.mark.parametrize("times, length, gap, per", [(2, 5, 20, "hour"), (4, 5, 10, "hour"), (3, 60, 60, "day"), (6, 1, 5, "hour")])
 def test_random_cuts_keep_their_number_length_and_gap(seed, times, length, gap, per):
     size = plans.ROUNDS[per] * MINUTE
-    plan = Plan(REPEAT, (PHONE,), at=1000, length=length, times=times, gap=gap, per=per, random=True)
-    chance, cuts = random.Random(seed), []
+    plan = Plan(REPEAT, (PHONE,), at=1000, length=length, times=times, gap=gap, per=per, random=True, id=seed)
+    cuts = []
     for n in range(4):
-        plan = plan.at_round(1000 + n * size, chance)
+        plan = plan.at_round(1000 + n * size)
         assert plan.round == 1000 + n * size and len(plan.cuts) == times
         assert plan.cuts[0][0] >= plan.round and plan.cuts[-1][1] <= plan.round + size
         cuts += plan.cuts
@@ -139,7 +139,15 @@ def test_random_cuts_keep_their_number_length_and_gap(seed, times, length, gap, 
 
 def test_random_cuts_are_not_always_the_same():
     plan = Plan(REPEAT, (PHONE,), at=HOUR, length=5, times=2, gap=5, random=True)
-    assert len({plan.at_round(HOUR + 1, random.Random(seed)).cuts for seed in range(30)}) > 20
+    assert len({replace(plan, id=str(seed)).at_round(HOUR + 1).cuts for seed in range(30)}) > 20
+    assert len({plan.at_round(n * HOUR + 1).cuts[0][0] % HOUR for n in range(1, 31)}) > 15
+
+
+def test_the_app_gets_the_same_random_cuts():
+    """The same numbers are in PlansTest.kt."""
+    plan = Plan(REPEAT, (PHONE,), id="0123456789ab", at=1_772_474_400, length=5, times=3, gap=10, random=True)
+    found = plan.at_round(1_772_474_400 + 2 * HOUR + 30)
+    assert found.round == 1_772_481_600 and [int(start - found.round) // 60 for start, _ in found.cuts] == [0, 19, 42]
 
 
 def test_regular_cuts():
@@ -472,3 +480,87 @@ def test_a_usual_cut_is_never_taken_for_a_long_one(control, fake, pace):
         rule = control.look().row(PHONE).cut
         assert rule.far is None and rule.due(None) == rule.until
         control.restore([PHONE])
+
+
+# --- the same plans on the phone ----------------------------------------------------------------------
+
+
+def given(*more, stopped=()):
+    return json.loads(json.dumps({**plans.give(), "stopped": list(stopped)} | ({"plans": list(more)} if more else {})))
+
+
+def test_what_the_app_gets_and_gives_back(home):
+    made = plans.add(Plan(HOURS, (PHONE,), periods=((600, 660),)))
+    gone = plans.add(Plan(ONCE, (TV,), at=in_the_future(), length=5))
+    plans.dealt_with(made.id, 1234)
+    plans.remove([gone.id])
+    assert not plans.load()[0].both
+    found = json.loads(json.dumps(plans.give()))
+    assert plans.load()[0].both and found["stopped"] == [gone.id]
+    [one] = found["plans"]
+    assert not {"both", "round", "cuts"} & set(one) and one["last"] == 1234
+    new, stopped = plans.read_given(found)
+    assert plans.news(new, stopped) == ((), ())
+    for file in ("plans.json", "plans-stopped.json"):
+        (home / file).unlink()
+    assert plans.news(new, stopped) == (new, ())
+    plans.take(new, stopped)
+    assert plans.load() == (replace(made, last=1234, both=True),) and plans.stopped() == (gone.id,)
+
+
+def in_the_future():
+    return datetime(2100, 1, 1).timestamp()
+
+
+def test_what_was_stopped_there_stops_here_and_never_comes_back():
+    made = plans.add(Plan(HOURS, (PHONE,), periods=((600, 660),)))
+    old = given()
+    new, gone = plans.read_given(given(stopped=[made.id]))
+    assert plans.news(new, gone) == ((), plans.load())
+    plans.take(new, gone)
+    assert plans.load() == ()
+    plans.take(*plans.read_given(old))
+    assert plans.load() == (), "an old link does not bring it back"
+
+
+def test_a_cut_that_the_phone_has_made_is_not_made_again():
+    made = plans.add(Plan(HOURS, (PHONE,), periods=((600, 660),)))
+    one = given()["plans"][0]
+    plans.take(*plans.read_given({"plans": [one | {"last": 5000}], "stopped": []}))
+    assert plans.load()[0].last == 5000
+    plans.take(*plans.read_given({"plans": [one], "stopped": []}))
+    assert plans.load()[0].last == 5000 and plans.load()[0].id == made.id
+
+
+@pytest.mark.parametrize("change", [
+    {"keys": []}, {"keys": ["FF:FF:FF:FF:FF:FF"]}, {"keys": ["x"]}, {"keys": [PHONE.lower()]}, {"id": ""}, {"id": 5}, {"id": "x" * 99},
+    {"kind": "x"}, {"periods": [[1, 1]]}, {"periods": []}, {"unknown": 1}, {"days": [True]}, {"last": "x"},
+])  # fmt: skip
+def test_a_link_that_somebody_made_up(change):
+    plans.add(Plan(HOURS, (PHONE,), periods=((600, 660),)))
+    one = given()["plans"][0]
+    assert plans.read_given({"plans": [one], "stopped": []})
+    assert code(lambda: plans.read_given({"plans": [one | change], "stopped": []})) == "plans_damaged"
+
+
+@pytest.mark.parametrize("found", [None, [], {}, {"plans": 5, "stopped": []}, {"plans": [], "stopped": [5]}, {"plans": [], "stopped": ["x"] * 101}])
+def test_a_damaged_link(found):
+    assert code(lambda: plans.read_given(found)) == "plans_damaged"
+
+
+def test_no_more_than_fit():
+    plans.add(Plan(HOURS, (PHONE,), periods=((600, 660),)))
+    one = given()["plans"][0]
+    many = {"plans": [one | {"id": f"n{n}"} for n in range(plans.MOST_PLANS)], "stopped": []}
+    assert code(lambda: plans.take(*plans.read_given(many))) == "plans_many" and len(plans.load()) == 1
+
+
+@pytest.mark.parametrize("ahead", [-90, 0, 90])
+def test_whoever_comes_second_changes_nothing(control, fake, pace, ahead):
+    """The clock of the phone may be a little different, and so may the end that it has chosen."""
+    end = pace.clock() + 30 * MINUTE
+    assert control.cut_until((PHONE,), end + ahead)
+    before, asked = json.dumps(fake.rules), len(fake.log)
+    assert control.cut_until((PHONE,), end) == ""
+    assert json.dumps(fake.rules) == before
+    assert {path for method, path, _ in fake.log[asked:] if method == "POST"} == {"/api/system/user_login", "/api/system/user_logout"}

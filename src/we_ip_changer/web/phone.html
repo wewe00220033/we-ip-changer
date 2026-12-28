@@ -86,6 +86,12 @@ dialog div { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin-
   <div><button id="yes" class="main" data-text="phone_yes"></button><button id="no" data-text="phone_no"></button></div>
 </dialog>
 
+<dialog id="take" aria-labelledby="taking">
+  <p id="taking" data-text="phone_take"></p>
+  <ul id="given"></ul>
+  <div><button id="keep" class="main" data-text="phone_take_yes"></button><button id="leave" data-text="phone_no"></button></div>
+</dialog>
+
 <script nonce="{{nonce}}">
 const T = {{texts}};
 const $ = id => document.getElementById(id);
@@ -137,6 +143,7 @@ async function refresh() {
     const { status, body } = await ask("GET", "/api/state");
     if (status === 401) return show("pair");
     draw(body);
+    if (given && !$("take").open) offer(false);
     if (body.busy) wait = 1000;
     if (!seen && !body.busy) { seen = true; await ask("POST", "/api/look"); wait = 500; }
   } catch {
@@ -184,12 +191,45 @@ $("names").addEventListener("click", async () => {
     const { status, body } = await ask("GET", "/api/names");
     if (status === 401) return show("pair");
     if (status === 200) {
-      note = Object.keys(body.names).length + body.protected.length ? "phone_names_sent" : "phone_names_none";
-      if (note === "phone_names_sent") location.href = link(body);
+      const all = [Object.keys(body.names), body.protected, body.hubs, body.plans, body.stopped];
+      note = all.some(some => some.length) ? "phone_names_sent" : "phone_names_none";
+      if (note === "phone_names_sent") location.href = link({ ...body, from: location.origin });
     }
   } catch { note = "phone_unreachable"; }
   $("moved").textContent = T[note]; $("moved").hidden = false;
 });
+// The other way round the app opens this page with its plans behind the #, which no server sees.
+let given = null;
+
+function received() {
+  const found = /^#take=([\w-]+)$/.exec(location.hash);
+  if (!found) return;
+  history.replaceState(null, "", "/"); // once is enough
+  try {
+    const packed = atob(found[1].replaceAll("-", "+").replaceAll("_", "/"));
+    given = JSON.parse(new TextDecoder().decode(Uint8Array.from(packed, c => c.charCodeAt(0))));
+  } catch { given = null; }
+}
+
+function moved(words) { $("moved").textContent = words; $("moved").hidden = false; }
+
+async function offer(keep) {
+  try {
+    const { status, body } = await ask("POST", "/api/take", { ...given, keep });
+    if (status === 401) return show("pair");
+    if (keep || body.problem || !body.lines.length) given = null;
+    if (body.problem) return moved(body.problem);
+    if (keep) return moved(T.phone_taken);
+    if (!body.lines.length) return moved(T.phone_take_none);
+    $("given").replaceChildren(...body.lines.map(line => item(line, "")));
+    $("take").showModal();
+  } catch { moved(T.phone_unreachable); }
+}
+
+$("keep").addEventListener("click", () => { $("take").close(); offer(true); });
+$("leave").addEventListener("click", () => { $("take").close(); given = null; });
+window.addEventListener("hashchange", () => { received(); if (given) refresh(); });
+received();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 refresh();
 </script>

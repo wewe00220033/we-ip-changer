@@ -51,7 +51,7 @@ def computed_keys():
     yield from (f"day_{day}" for day in range(7))
     yield from (f"signal_{level}" for level in range(4))
     yield from ("device_" + state for state in ("busy", "online", "quiet", "away"))
-    yield from ("glance_" + kind for kind in ("busy", "idle", "on", "over", "here", "left", "last"))
+    yield from ("glance_" + kind for kind in ("busy", "among", "idle", "maybe", "on", "over", "here", "left", "last"))
     yield from ("unit_" + unit for unit in gui_devices.UNITS)
     yield from ("name_" + place for place in ("refused", "rule", "unseen", "soon", "shared"))
     yield from (f"length_{unit}_{number}" for unit, number in gui_devices.PRESETS + gui_devices.LONG)

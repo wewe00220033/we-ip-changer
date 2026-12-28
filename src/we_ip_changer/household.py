@@ -104,6 +104,7 @@ class Book:
     fresh: tuple = ()  # seen for the first time, and the user has not said "I know them" yet
     heard: dict = field(default_factory=dict)  # address: its label on the router, last time
     unsent: tuple = ()  # the name changed here, and the router does not know yet
+    hubs: tuple = ()  # access points and the like, which only connect other devices
 
 
 def book():
@@ -114,7 +115,7 @@ def book():
         # Older versions did not write the last ones.
         lists = saved["protected"], saved["known"], saved.get("hidden", ()), saved.get("fresh", ())
         return Book(dict(saved["names"]), *map(tuple, lists),
-                    dict(saved.get("heard", {})), tuple(saved.get("unsent", ())))  # fmt: skip
+                    dict(saved.get("heard", {})), tuple(saved.get("unsent", ())), tuple(saved.get("hubs", ())))  # fmt: skip
     except FileNotFoundError:
         return Book({})
     except (ValueError, KeyError, TypeError):
@@ -194,15 +195,22 @@ def protect(keys, on):
 
 
 @_alone
+def mark_hub(keys, on):
+    """This device only connects others."""
+    old = book()
+    _save(replace(old, hubs=(*(k for k in old.hubs if k not in keys), *(keys if on else ()))))
+
+
+@_alone
 def forget(keys):
     """Take devices off the list, with their names and protection. A device that comes back
     counts as a new one."""
     old, keys = book(), frozenset(keys)
-    groups = old.protected, old.known, old.hidden, old.fresh
-    protected, known, hidden, fresh = (tuple(k for k in group if k not in keys) for group in groups)
+    groups = old.protected, old.known, old.hidden, old.fresh, old.hubs
+    protected, known, hidden, fresh, hubs = (tuple(k for k in group if k not in keys) for group in groups)
     names = {k: v for k, v in old.names.items() if k not in keys}
     unsent = _with(old.unsent, sorted(k for k in keys if k in old.names))
-    _save(Book(names, protected, known, (*hidden, *sorted(keys)), fresh, old.heard, unsent))
+    _save(Book(names, protected, known, (*hidden, *sorted(keys)), fresh, old.heard, unsent, hubs))
 
 
 @_alone
@@ -235,7 +243,7 @@ def handover(own=()):
     the phone it does. Nothing else is told: not which other devices have been seen."""
     now = book()
     guarded = dict.fromkeys((*now.protected, *(key for key in own if key in now.known)))
-    return {"v": 1, "names": now.names, "protected": list(guarded)}
+    return {"v": 1, "names": now.names, "protected": list(guarded), "hubs": list(now.hubs)}
 
 
 def strangers():

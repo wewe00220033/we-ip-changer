@@ -7,7 +7,7 @@ from fake_router import GUEST, MADE_UP, PC, PHONE, TV, host
 from test_gui import press, pump, walk, window  # noqa: F401
 from test_gui_devices import devices, inner  # noqa: F401
 
-from we_ip_changer import gui, gui_devices, gui_home, homenet, household, i18n
+from we_ip_changer import gui, gui_devices, gui_home, homenet, household, i18n, plans
 from we_ip_changer.daily import Daily
 
 NIGHT = Daily(22 * 60, 6 * 60)
@@ -98,8 +98,7 @@ def test_typed_hours(devices, window, start, end, expected):  # noqa: F811
 
 
 @pytest.mark.parametrize("start, end, why", [
-    ("14:00", "17:00", "daily_midnight"), ("25:00", "6", "daily_time"), ("", "6", "daily_time"),
-    ("22:0", "6", "daily_time"), ("22", "22", "daily_midnight"),
+    ("25:00", "6", "daily_time"), ("", "6", "daily_time"), ("22:0", "6", "daily_time"), ("22", "22", "periods_empty"),
 ])  # fmt: skip
 def test_hours_that_cannot_be(devices, window, start, end, why):  # noqa: F811
     def fill(box):
@@ -110,6 +109,49 @@ def test_hours_that_cannot_be(devices, window, start, end, why):  # noqa: F811
         assert " ".join(i18n.text(why).split()[:4]) in " ".join(shown.split())
 
     assert ask(devices, window, fill) is gui_home.GIVEN_UP
+
+
+def test_hours_in_the_daytime_are_offered_as_a_period(devices, window):  # noqa: F811
+    seen = []
+
+    def fill(box):
+        box.fields[0].set("10:00")
+        box.fields[1].set("11:00")
+        seen.extend(" ".join(c["text"].split()) for c in walk(box) if isinstance(c, tk.Label))
+        assert box.act["state"] == "normal" and not any(c["fg"] == gui.COLORS["bad"] for c in walk(box) if isinstance(c, tk.Label) and c["text"].strip())
+        box.days[4].set(False)
+        press(box, "ui_save_period")
+
+    found = ask(devices, window, fill)
+    assert (found.start, found.end, found.days[4]) == (600, 660, False) and found.daytime and not found.possible
+    said = i18n.text("daily_daytime", start="10:00", end="11:00")
+    assert any(" ".join(said.split()[:6]) in " ".join(line.strip("\u202b\u202c\u200f").split()) for line in seen)
+
+
+@pytest.mark.parametrize("before", [None, NIGHT])
+def test_daytime_hours_become_a_plan(devices, window, fake, monkeypatch, before):  # noqa: F811
+    devices.choose(PHONE)
+    if before:
+        monkeypatch.setattr(gui_home, "ask_hours", lambda *_: before)
+        devices.click("ui_daily")
+        window.settle()
+        assert len(fake.rules) == 1
+    monkeypatch.setattr(gui_home, "ask_hours", lambda *_: Daily(600, 660, (True,) * 6 + (False,)))
+    devices.click("ui_daily")
+    window.settle()
+    [plan] = plans.load()
+    assert (plan.kind, plan.keys, plan.periods, plan.days[6]) == (plans.HOURS, (PHONE,), ((600, 660),), False)
+    assert fake.rules == [], "the hours from before are replaced"
+    devices.click("ui_daily")
+    assert devices.asked == [] and len(plans.load()) == 2
+
+
+def test_daytime_hours_of_a_protected_device_ask_twice(devices, fake, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(gui_home, "ask_hours", lambda *_: Daily(600, 660))
+    devices.choose(PC)
+    devices.answers[:] = [True, False]
+    devices.click("ui_daily")
+    assert plans.load() == () and [name for name, _ in devices.asked] == ["ask_cut_guarded", "ask_cut_guarded_again"]
 
 
 def test_chosen_days(devices, window):  # noqa: F811

@@ -23,6 +23,7 @@ from we_ip_changer.usage import Usage
 ZONE = 15  # minutes; clocks that differ by such steps are in different time zones
 CHECKS = 3  # how often to look whether the router has taken a rule
 LOG_AGE = 60  # seconds until an open list reads the router's log again without a reason
+NEARLY = timedelta(minutes=2)  # the clocks of the phone and of this computer are not the same
 WIFI_CHECKS, WIFI_PAUSE = 12, 5  # the Wi-Fi itself may be gone for a while after its list changed
 
 
@@ -45,6 +46,7 @@ class Row:
     daily: Daily | None = None  # hours without internet every week, on the router's clock
     resting: bool = False  # these hours are now
     unsent: bool = False  # the name changed here, and the router does not know yet
+    hub: bool = False  # the user says that it only connects other devices
 
     @property
     def name_at(self):
@@ -189,9 +191,14 @@ class Home:
         use = self.use(row)
         return use.speed if use and use.busy and row.device.active and not (row.cut or row.resting) else None
 
+    def shared(self, row):
+        """The speed of its way while somebody uses that and nobody can tell who, or None."""
+        use = self.use(row)
+        return use.speed if use and use.busy is None and row.device.active and not (row.cut or row.resting) else None
+
     def glance(self, row):
         """What to know about it at first sight, see `timeline.glance`."""
-        return tuple(timeline.glance(row.device.key, row.device.active, self.busy(row), self.usage, self.presence))
+        return tuple(timeline.glance(row.device.key, row.device.active, self.busy(row), self.shared(row), self.usage, self.presence))
 
     def row(self, key):
         return next((r for r in self.rows if r.device.key == key), None)
@@ -257,7 +264,7 @@ def _named(rows, book):
     rows = [
         replace(r, name=book.names.get(r.device.key) or r.device.name or r.device.key,
                 protected=r.device.key in book.protected, named=r.device.key in book.names,
-                new=r.device.key in book.fresh, unsent=r.device.key in book.unsent)
+                new=r.device.key in book.fresh, unsent=r.device.key in book.unsent, hub=r.device.key in book.hubs)
         for r in rows
     ]  # fmt: skip
     groups = {}
@@ -348,7 +355,8 @@ class Control:
             ))  # fmt: skip
         self._note_own(any(row.mine and (row.cut or row.resting) for row in rows))
         rows = _named(_listed(rows, household.book()), book)
-        home = Home(rows, clock, offset, tuple(left_out), usage=self._count(session, devices.values(), own),
+        still = {row.device.key for row in rows if row.cut or row.resting}
+        home = Home(rows, clock, offset, tuple(left_out), usage=self._count(session, devices.values(), own, still),
                     here=network.own_address(), **wifi)
         go_on()
         read = not before or self._log_is_old(before, home)
@@ -389,8 +397,9 @@ class Control:
         """The same home, counted again a little later, which tells what goes on now. Nothing else
         is asked."""
         devices, own = [row.device for row in home.rows], {row.device.key for row in home.rows if row.mine}
+        still = {row.device.key for row in home.rows if row.cut or row.resting}
         with self._session() as session:
-            home = replace(home, usage=self._count(session, devices, own) or home.usage)
+            home = replace(home, usage=self._count(session, devices, own, still) or home.usage)
             return replace(home, presence=self._watch(session, home) or home.presence)
 
     def _log_is_old(self, before, home):
@@ -420,7 +429,7 @@ class Control:
             return None
         return session.presence
 
-    def _count(self, session, devices, own):
+    def _count(self, session, devices, own, cut):
         """Only worth knowing, so the list of devices never fails because of it. Once is enough
         for a cut, which reads the list before and after."""
         if session.usage:
@@ -428,7 +437,7 @@ class Control:
         try:
             ways, moved = session.do(lambda r: r.traffic(), renew=False), network.own_traffic()
             count = usage.Count(self.pace.clock(), ways, {key: moved[key] for key in own if key in moved})
-            session.usage = usage.note(count, session.router_id, devices, own) if ways else None
+            session.usage = usage.note(count, session.router_id, devices, own, cut, household.book().hubs) if ways else None
             return session.usage
         except (AppError, OSError):
             return None
@@ -529,7 +538,8 @@ class Control:
             if end - home.clock.now < timedelta(seconds=30):
                 return ""  # as good as over
             rows = [row for row in self._planned(home, keys, person)
-                    if not (row.other_rule or row.guest or row.cut and (row.cut.until == end or _outlasts(row.cut, end)))]
+                    if not (row.other_rule or row.guest or row.cut and (row.cut.until and abs(row.cut.until - end) <= NEARLY
+                                                                        or _outlasts(row.cut, end)))]  # fmt: skip
             if any(row.guarded for row in rows) and not sure:
                 raise AppError("device_guarded", name=next(row.name for row in rows if row.guarded))
             if rows:
@@ -543,7 +553,7 @@ class Control:
             home = self._look(session)
             end = _whole_minute(datetime.fromtimestamp(until))
             mine = [row.device.key for row in self._planned(home, keys, person)
-                    if row.cut and row.cut.kind == DEVICE and row.cut.until and abs(home.end(row.cut) - end) <= timedelta(minutes=2)]
+                    if row.cut and row.cut.kind == DEVICE and row.cut.until and abs(home.end(row.cut) - end) <= NEARLY]
             if not mine:
                 return home
             self._free(session, frozenset(mine), {DEVICE})

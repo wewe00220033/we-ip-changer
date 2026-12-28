@@ -27,6 +27,11 @@ class Daily:
     days: tuple = EVERY_DAY  # from Monday: whether it starts on that day
 
     @property
+    def daytime(self):
+        """Fine hours, but the router alone cannot keep them: they do not reach midnight."""
+        return 0 < self.start < self.end < DAY and any(self.days)
+
+    @property
     def possible(self):
         """Does it fit in one rule?"""
         good = 0 <= self.start < DAY and 0 <= self.end < LAST_MINUTE and len(self.days) == 7

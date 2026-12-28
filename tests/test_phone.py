@@ -9,7 +9,7 @@ import time
 import pytest
 from fake_router import PASSWORD
 
-from we_ip_changer import cli, config, history, household, i18n, network, phone, watcher
+from we_ip_changer import cli, config, history, household, i18n, network, phone, plans, watcher
 from we_ip_changer.service import Service
 
 NEW = "9.8.7.6"
@@ -139,7 +139,7 @@ def test_one_job_at_a_time_and_stop(fake, linked, paired, monkeypatch):
 def test_names_and_protection_for_the_app(paired, monkeypatch):
     kid, tv, computer, card = (f"00:00:5E:00:53:0{n}" for n in range(1, 5))
     monkeypatch.setattr(network, "own_macs", lambda: [computer.replace(":", ""), card.replace(":", "")])
-    assert paired.ask("GET", "/api/names")[1] == {"v": 1, "names": {}, "protected": []}
+    assert paired.ask("GET", "/api/names")[1] == {"v": 1, "names": {}, "protected": [], "hubs": [], "plans": [], "stopped": []}
     household.meet([kid, tv, computer, "00:00:5E:00:53:09"])
     household.rename([kid], "أحمد / موبايل")
     household.protect([tv], True)
@@ -149,6 +149,35 @@ def test_names_and_protection_for_the_app(paired, monkeypatch):
     assert found["protected"] == [tv, computer], "the phone could cut this computer; a card that is not used is no device"
     household.protect([computer], True)
     assert paired.ask("GET", "/api/names")[1]["protected"] == [tv, computer], "not twice"
+
+
+def test_plans_from_the_app(paired):
+    kid, tv = "00:00:5E:00:53:01", "00:00:5E:00:53:02"
+    household.rename([kid], "أحمد")
+    made = plans.add(plans.Plan(plans.HOURS, (kid,), periods=((600, 660),)))
+    old = plans.add(plans.Plan(plans.HOURS, (tv,), periods=((60, 90),)))
+    found = paired.ask("GET", "/api/names")[1]
+    assert [one["id"] for one in found["plans"]] == [made.id, old.id] and all(plan.both for plan in plans.load())
+    body = {"plans": [found["plans"][0] | {"id": "new"}], "stopped": [old.id], "hubs": [tv, "x"]}
+    status, said, _ = paired.ask("POST", "/api/take", body)
+    assert status == 200 and len(said["lines"]) == 3 and len(plans.load()) == 2, "it only asks"
+    assert said["lines"][0].startswith("أحمد: ") and "10:00" in said["lines"][0] and "01:00" in said["lines"][1]
+    assert paired.ask("POST", "/api/take", body | {"keep": True})[1]["lines"] == said["lines"]
+    assert [plan.id for plan in plans.load()] == [made.id, "new"] and household.book().hubs == (tv,)
+    assert paired.ask("POST", "/api/take", body)[1] == {"lines": []}
+
+
+def test_the_page_says_what_is_wrong_with_the_plans_of_the_app(paired):
+    status, said, _ = paired.ask("POST", "/api/take", {"plans": 5})
+    assert status == 200 and said == {"problem": i18n.translate("ar", "plans_damaged")}
+    assert paired.ask("POST", "/api/take", {"plans": [], "stopped": [], "hubs": 5})[0] == 400
+
+
+def test_plans_need_the_key_and_have_a_limit(browser, paired):
+    assert Phone(browser.port).ask("POST", "/api/take", {"plans": [], "stopped": []})[0] == 401
+    assert paired.ask("POST", "/api/take", {"plans": [], "stopped": [], "fill": "x" * 50_000})[0] == 200
+    assert paired.ask("POST", "/api/take", {"fill": "x" * 61_000})[0] == 413
+    assert paired.ask("POST", "/api/change", {"fill": "x" * 2_000})[0] == 413
 
 
 def test_damaged_names_are_not_an_empty_list(paired, home):

@@ -290,7 +290,8 @@ def test_the_list_of_plans_and_its_stop_button(devices, window, fake, pace, star
     window.settle()
     now = pace.clock()
     going = plans.add(plans.Plan(plans.REPEAT, at=now - 60, times=1, length=30, gap=20, **about(PHONE)))
-    other = plans.add(plans.Plan(plans.HOURS, periods=((600, 660),), **about(PHONE)))
+    soon = (datetime.now().hour + 3) % 24 * 60  # never now, whatever time it is
+    other = plans.add(plans.Plan(plans.HOURS, periods=((soon, soon + 30),), **about(PHONE)))
     plans.add(plans.Plan(plans.ONCE, at=now + 7200, length=60, **about(TV)))
     watcher.Watcher(Control(window_service(window, pace)).service, lambda *a, **k: None)._follow_plans()
     devices.refresh()

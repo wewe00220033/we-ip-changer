@@ -3,13 +3,16 @@
 To add a language, add a file there; nothing else changes.
 """
 
+import contextlib
 import functools
 import json
+from contextvars import ContextVar
 from datetime import datetime
 from importlib.resources import files
 
 FALLBACK = "en"
 _current = FALLBACK
+_here = ContextVar("language", default=None)  # for one thread, while it writes for somebody else
 
 
 def languages():
@@ -32,8 +35,18 @@ def set_language(language):
     _current = language if language in languages() else FALLBACK
 
 
+@contextlib.contextmanager
+def speaking(language):
+    """Another language in here, and only for this thread."""
+    before = _here.set(language)
+    try:
+        yield
+    finally:
+        _here.reset(before)
+
+
 def is_rtl():
-    return catalog(_current)["_direction"] == "rtl"
+    return catalog(_here.get() or _current)["_direction"] == "rtl"
 
 
 def listed(items):
@@ -46,7 +59,7 @@ def has(key):
 
 
 def text(key, **params):
-    return translate(_current, key, **params)
+    return translate(_here.get() or _current, key, **params)
 
 
 def translate(language, key, **params):

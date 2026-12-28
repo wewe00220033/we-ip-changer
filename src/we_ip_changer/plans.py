@@ -6,18 +6,22 @@ that moment the router needs nobody: it is over on time whatever happens to this
 
 A cut that was missed because the computer was off is only made up for what is left of it.
 `plans.json` has them all.
+
+The app on a phone can have the same plans, for when this computer is off. Both work out the same
+moments, also the random ones, and whoever comes second finds the device cut and leaves it so.
 """
 
+import hashlib
 import itertools
 import json
 import time
 import uuid
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
-from random import Random
 
 from we_ip_changer import locks, paths
 from we_ip_changer.daily import DAY, EVERY_DAY
+from we_ip_changer.devices import mac_key, one_device
 from we_ip_changer.errors import AppError
 
 ONCE, HOURS, REPEAT = "once", "hours", "repeat"
@@ -27,7 +31,7 @@ LEAST_GAP = 5  # minutes between two cuts of a repeated one: each is a login to 
 LONGEST_LATER = 6 * DAY  # minutes that a cut may last, and may be away
 MOST_PERIODS, MOST_PLANS = 6, 20
 ROUNDS = {"hour": 60, "day": DAY}  # minutes
-CHANCE = Random()
+MOST_STOPPED = 100
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,7 @@ class Plan:
     round: float = 0  # REPEAT: when the present round began
     cuts: tuple = ()  # REPEAT: each (from, to) of it
     last: float = 0  # when the last cut began that is dealt with
+    both: bool = False  # the app on the phone may have it too
 
     def windows(self, now):
         """Each (from, to) that is not over yet, the next one first. For REPEAT only this round."""
@@ -77,7 +82,7 @@ class Plan:
         """The cut that this plan has made and that goes on now, or None."""
         return next((w for w in self.windows(now) if w[0] <= min(now, self.last)), None)
 
-    def at_round(self, now, chance=CHANCE):
+    def at_round(self, now):
         """With the cuts of the round that is now, or None when nothing is left to do."""
         if self.kind == ONCE:
             return self if self.last < self.at and self.windows(now) else None
@@ -89,16 +94,20 @@ class Plan:
             return None
         if begin == self.round:
             return self
-        return replace(self, round=begin, cuts=self._spread(begin, chance))
+        return replace(self, round=begin, cuts=self._spread(begin))
 
-    def _spread(self, begin, chance):
+    def _spread(self, begin):
         """The cuts of one round: one gap after the other, or anywhere with at least that gap. The
         last one has its gap too, so the next round never follows at once."""
         step = self.length + self.gap
         free = ROUNDS[self.per] - self.times * step
-        late = sorted(chance.randint(0, free) for _ in range(self.times)) if self.random else [0] * self.times
+        late = sorted(self._chance(begin, n) % (free + 1) for n in range(self.times)) if self.random else [0] * self.times
         starts = (begin + (n * step + extra) * MINUTE for n, extra in enumerate(late))
         return tuple((start, start + self.length * MINUTE) for start in starts)
+
+    def _chance(self, begin, number):
+        """A number that nobody can guess without the id, and that the app gets too."""
+        return int.from_bytes(hashlib.sha256(f"{self.id}/{int(begin)}/{number}".encode()).digest()[:7], "big")
 
 
 def check(plan):
@@ -190,6 +199,77 @@ def add(plan):
 def remove(ids):
     """Nothing of it happens any more."""
     _change(lambda old: [plan for plan in old if plan.id not in ids])
+    _note_stopped(ids)
+
+
+# --- the same plans on the phone ------------------------------------------------------------------
+
+
+def _stopped_file():
+    return paths.data_dir() / "plans-stopped.json"
+
+
+def stopped():
+    """The ids of the last ones that the user has stopped here, so that the app stops them too."""
+    try:
+        return tuple(map(str, json.loads(_stopped_file().read_text(encoding="utf-8"))))
+    except (OSError, ValueError, TypeError):
+        return ()
+
+
+def _note_stopped(ids):
+    known = tuple(dict.fromkeys((*stopped(), *ids)))[-MOST_STOPPED:]
+    if known != stopped():
+        paths.write_atomic(_stopped_file(), json.dumps(known).encode())
+
+
+def give():
+    """Everything for the app. From now on both may have these."""
+    now = _change(lambda old: [replace(plan, both=True) for plan in old]) if _file().exists() else ()
+    own = "round", "cuts", "both"  # each works these out for itself
+    return {"plans": [{k: v for k, v in asdict(plan).items() if k not in own} for plan in now], "stopped": list(stopped())}
+
+
+GIVEN = {(int, float): ("at", "last"), (int,): ("length", "times", "gap"), (bool,): ("person", "sure", "random", "again")}
+
+
+def read_given(found):
+    """What the app gives: (plans, ids of stopped ones). It came through a link, so it is read strictly."""
+    try:
+        for saved in found["plans"]:
+            if not all(type(saved[name]) in kinds for kinds, names in GIVEN.items() for name in names):
+                raise ValueError
+        new = tuple(replace(_read({"cuts": (), **saved}), both=True) for saved in found["plans"])
+        gone = tuple(found["stopped"])
+        ids = [*(plan.id for plan in new), *gone]
+        if not all(isinstance(id, str) and 0 < len(id) <= 40 for id in ids) or max(len(new), len(gone)) > MOST_STOPPED:
+            raise ValueError
+        if not all(plan.keys and all(one_device(key) and mac_key(key) == key for key in plan.keys) for plan in new):
+            raise ValueError
+        return new, gone
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        raise AppError("plans_damaged") from None
+
+
+def news(new, gone):
+    """What of it would change anything here: (plans to add, plans to stop)."""
+    here, over = {plan.id: plan for plan in load()}, {*stopped(), *gone}
+    return tuple(p for p in new if p.id not in here and p.id not in over), tuple(p for id, p in here.items() if id in gone)
+
+
+def take(new, gone):
+    """With what the app gave. A cut that it has dealt with is not made again."""
+    there = {plan.id: plan for plan in new}
+    more, _ = news(new, gone)
+
+    def change(old):
+        kept = [replace(p, last=max(p.last, there[p.id].last), both=True) if p.id in there else p for p in old if p.id not in gone]
+        if len(kept) + len(more) > MOST_PLANS:
+            raise AppError("plans_many", most=MOST_PLANS)
+        return *kept, *more
+
+    _change(change)
+    _note_stopped(gone)
 
 
 def dealt_with(id, start):

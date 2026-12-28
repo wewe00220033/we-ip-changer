@@ -178,23 +178,30 @@ def note(now, router, states, log=None, lasting=()):
     return Presence(now, tuple(covered), joined, seen)
 
 
-def glance(key, active, busy, usage, presence):
+def glance(key, active, busy, shared, usage, presence):
     """The few things to know about a device at first sight, the most important one first:
     ("busy", bytes in a second), or how many seconds ago it was last busy ("idle"), joined ("on",
     or "over" when that was even earlier), left ("left", which the router has noted) or was last
-    seen ("last"). "here" is online now, and nothing else is known. `busy` is its speed now."""
+    seen ("last"). "here" is online now, and nothing else is known. `busy` is its speed now.
+
+    "among" (bytes in a second) and "maybe" (seconds ago) are about its way, which somebody uses or
+    used, perhaps this device. `shared` is the speed of that now."""
     if not presence:
         return
     now = presence.now
-    online, worked = (usage.seen if usage else {}).get(key, (None, None))
+    online, worked, moved = (usage.seen if usage else {}).get(key, (None, None, None))
     if active:
         if busy:
             yield "busy", busy
-        elif worked:
+        elif shared:
+            yield "among", shared
+        elif moved and moved > (worked or 0):
+            yield "maybe", now - moved
+        if worked and not busy:
             yield "idle", now - worked
         if joined := presence.since(key):
             yield "over" if joined[1] else "on", now - joined[0]
-        elif not (busy or worked):
+        elif not (busy or worked or shared or moved):
             yield "here", 0
         return
     left, met = presence.left(key), max(online or 0, presence.met(key) or 0)

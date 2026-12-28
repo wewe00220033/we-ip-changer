@@ -3,7 +3,8 @@
 It counts bytes for each way into the home, which is a cable port or the Wi-Fi as a whole, and
 never for a single device. So a device is only called busy or quiet where that follows: on a quiet
 way everybody is quiet, and on a busy one it must be the only device that is left. What this
-computer moved itself is known here, and is taken off first.
+computer moved itself is known here, and is taken off first. A device that is cut cannot be the
+one, and neither is an access point that only passes on what others use.
 
 `traffic.json` keeps the counts of the last day, each from a moment when the list was open.
 """
@@ -20,6 +21,7 @@ IDLE, IDLE_EACH = 3000, 500
 # same moment.
 HEADER, HEADER_SLACK, SMALL, SLACK = 40, 40, 60, 0.05
 NOW = 5, 120  # seconds between two counts that say something about now
+RECENT = 75  # a video comes in portions, so what is quiet for some seconds may be busy in a minute
 WAIT = 10  # seconds until the second count
 PERIODS = (300, 120, 1800), (5 * 3600, 3600, 24 * 3600)  # wanted, and the least and most that will do
 KEPT, FINE, COARSE = 24 * 3600, 600, 240  # a day; every count of ten minutes, then one in four minutes
@@ -64,18 +66,32 @@ class Use:
     busy: bool | None  # None: somebody on its way is, and nobody can tell who
     speed: float  # of the device, or of all that may be meant
     among: int = 1
+    seconds: float = field(default=0, compare=False)  # how long it was measured
 
 
 @dataclass(frozen=True)
 class Usage:
     counts: tuple  # each `Count`, the newest last
     devices: dict  # address: `Use`, where something is known about now
-    seen: dict = field(default_factory=dict)  # address: when it was last online, and last busy
+    # Address: when it was last online, last busy, and last on a way that somebody unknown used.
+    seen: dict = field(default_factory=dict)
 
     @property
     def now(self):
         """The count to compare the newest one with, for what goes on now."""
         return next((c for c in self.counts[-2::-1] if NOW[0] <= self.counts[-1].at - c.at <= NOW[1]), None)
+
+    @property
+    def recent(self):
+        """The counts to compare the newest one with, the latest first."""
+        last = self.counts[-1].at
+        return [c for c in self.counts[-2::-1] if NOW[0] <= last - c.at <= RECENT] or ([self.now] if self.now else [])
+
+    def lately(self, name, least):
+        """What goes on now: the shortest time in which it was at least this fast, or simply the
+        shortest."""
+        found = [moved for count in self.recent if (moved := flow(count, self.counts[-1], name))]
+        return next((moved for moved in found if moved.speed >= least), found[0] if found else None)
 
     def flow(self, name, since):
         return flow(since, self.counts[-1], name) if since else None
@@ -110,8 +126,10 @@ def _own_speed(old, new, key):
     return (sum(after) - sum(before)) / (new.at - old.at)
 
 
-def judge(old, new, devices, own):
-    """A `Use` for each device that is online, where it follows from the counts."""
+def judge(old, new, devices, own, cut=(), hubs=()):
+    """A `Use` for each device that is online, where it follows from the counts. Those that are
+    `cut` use nothing. `hubs` connect others, and only count where nobody else is left: then the
+    router does not see who is behind them."""
     ways, found = {}, {}
     for device in devices:
         if device.active and way(device.port):
@@ -126,13 +144,29 @@ def judge(old, new, devices, own):
         slack = known * SLACK + packets * HEADER_SLACK
         if None in mine.values() or known > total.speed + slack + busy_from(1):  # more than came through at all
             mine, known, slack, packets = {}, 0, 0, 0
-        found |= {key: Use(speed >= busy_from(1), speed) for key, speed in mine.items()}
+        found |= {key: Use(speed >= busy_from(1), speed, 1, total.seconds) for key, speed in mine.items()}
         left = [key for key in keys if key not in mine]
+        able = [key for key in left if key not in cut]
+        able = [key for key in able if key not in hubs] or able
+        # All of them say something now and then, also those that cannot be the one.
         rest, limit = max(total.speed - known - packets * HEADER, 0), busy_from(len(left))
         if rest >= limit + slack:
-            found |= {key: Use(True if len(left) == 1 else None, rest, len(left)) for key in left}
+            found |= {key: Use(True if len(able) == 1 else None, rest, len(able), total.seconds) for key in able}
         elif rest < limit and slack < limit:
-            found |= {key: Use(False, rest) for key in left}
+            found |= {key: Use(False, rest, 1, total.seconds) for key in left}
+    return found
+
+
+def judge_lately(usage, devices, own, cut=(), hubs=()):
+    """The same for the last minute: who was busy in any part of it up to now is. Somebody who has
+    left meanwhile may have been the one, so then only the shortest time counts."""
+    found, gone = {}, max((usage.seen[d.key][0] for d in devices if not d.active and d.key in usage.seen), default=0)
+    for number, old in enumerate(usage.recent):
+        if number and gone >= old.at:
+            break
+        for key, use in judge(old, usage.counts[-1], devices, own, cut, hubs).items():
+            if key not in found or found[key].busy is False and use.busy is not False:
+                found[key] = use
     return found
 
 
@@ -151,8 +185,9 @@ def _load(router):
                   for at, ways, own in saved["counts"]]  # fmt: skip
         if any(len(v) != 4 for c in counts for v in c.ways.values()):
             return [], {}
-        return counts, {k: (float(online), busy and float(busy)) for k, (online, busy) in saved["seen"].items()}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        seen = {k: (float(times[0]), *(at and float(at) for at in (*times[1:3], None, None)[:2])) for k, times in saved["seen"].items()}
+        return counts, seen
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
         return [], {}
 
 
@@ -167,19 +202,20 @@ def _thin(counts):
     return kept
 
 
-def note(count, router, devices, own):
+def note(count, router, devices, own, cut=(), hubs=()):
     """Add a count to those from before, and say what follows for these devices."""
     counts, seen = _load(router)
     counts = _thin([*counts, count])
-    usage = Usage(tuple(counts), {})
-    if usage.now:
-        usage = Usage(usage.counts, judge(usage.now, count, devices, own))
+    usage = Usage(tuple(counts), {}, seen)
+    uses = judge_lately(usage, devices, own, cut, hubs)
     for device in devices:
         if device.active:
-            busy = (use := usage.devices.get(device.key)) and use.busy
-            seen[device.key] = count.at, count.at if busy else seen.get(device.key, (0, None))[1]
+            _, busy, shared = seen.get(device.key, (0, None, None))
+            if use := uses.get(device.key):
+                busy, shared = count.at if use.busy else busy, count.at if use.busy is None else shared
+            seen[device.key] = count.at, busy, shared
     seen = {k: v for k, v in seen.items() if count.at - v[0] < 90 * 24 * 3600}
     paths.write_atomic(_file(), json.dumps({
         "router": router, "counts": [[c.at, c.ways, c.own] for c in counts], "seen": seen,
     }).encode())  # fmt: skip
-    return Usage(usage.counts, usage.devices, seen)
+    return Usage(usage.counts, uses, seen)

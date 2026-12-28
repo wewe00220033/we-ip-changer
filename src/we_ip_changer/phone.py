@@ -18,8 +18,8 @@ from http.server import BaseHTTPRequestHandler
 from importlib.resources import files
 from socketserver import ThreadingTCPServer
 
-from we_ip_changer import config, credentials, history, household, i18n, network, paths, vault
-from we_ip_changer.devices import mac_key
+from we_ip_changer import config, credentials, history, household, i18n, network, paths, plans, vault, wording
+from we_ip_changer.devices import mac_key, one_device
 from we_ip_changer.errors import AppError, Cancelled
 from we_ip_changer.pace import Pace
 from we_ip_changer.service import Service
@@ -27,6 +27,7 @@ from we_ip_changer.service import Service
 BIND = "0.0.0.0"
 MAX_WRONG, LOCK_SECONDS = 5, 60
 MAX_BODY, MAX_DISCARDED = 1024, 65536
+MAX_PLANS = 60_000  # what the app gives is longer
 HISTORY_SHOWN = 8
 COOKIE = "weip"
 PAGE_TEXTS = (
@@ -35,6 +36,7 @@ PAGE_TEXTS = (
     "history_empty", "ask_change", "phone_pair_title", "phone_pair_note", "phone_enter",
     "phone_wrong_code", "phone_locked", "phone_unreachable", "phone_link_first", "phone_yes",
     "phone_no", "phone_steps", "phone_names", "phone_names_none", "phone_names_failed", "phone_names_sent",
+    "phone_take", "phone_take_yes", "phone_taken", "phone_take_none",
 )  # fmt: skip
 
 
@@ -244,7 +246,8 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/api/state":
             return self._send(200, self.server.desk.state(_language()))
         try:
-            return self._send(200, household.handover(mac_key(mac) for mac in network.own_macs()))
+            names = household.handover(mac_key(mac) for mac in network.own_macs())
+            return self._send(200, names | plans.give())
         except (AppError, OSError):
             raise Refused(500) from None  # the window says what is wrong with the file
 
@@ -260,11 +263,34 @@ class _Handler(BaseHTTPRequestHandler):
         self._require_key()
         if name == "stop":
             self.server.desk.stop()
+        elif name == "take":
+            return self._take(body)
         elif name not in ACTIONS:
             raise Refused(404)
         elif not self.server.desk.start(name):
             raise Refused(409)
         self._send(202, {})
+
+    def _take(self, body):
+        """The plans of the app. First only what would change, in words, and after a yes for real."""
+        try:
+            new, gone = plans.read_given(body)
+            hubs = [key for key in map(mac_key, body.get("hubs", ())) if one_device(key)]
+            book, now = household.book(), time.time()
+            more, less = plans.news(new, gone)
+            hubs = [key for key in dict.fromkeys(hubs) if key not in book.hubs]
+            if body.get("keep") is True:
+                plans.take(new, gone)
+                household.mark_hub(hubs, True)
+            with i18n.speaking(_language()):
+                said = [i18n.text("phone_take_plan", name=_who(plan, book), plan=wording.describe(plan, now)) for plan in more]
+                said += [i18n.text("phone_take_stop", name=_who(plan, book), plan=wording.describe(plan, now)) for plan in less]
+                said += [i18n.text("phone_take_hub", name=book.names.get(key, key)) for key in hubs]
+            return self._send(200, {"lines": said})
+        except AppError as e:
+            return self._send(200, {"problem": i18n.translate(_language(), e.code, **e.params)})
+        except (TypeError, OSError):
+            raise Refused(400) from None
 
     def _discard_body(self):
         """Closing with unread data resets the connection, and the reply would be lost."""
@@ -275,7 +301,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _body(self):
         try:
             size = int(self.headers.get("Content-Length") or 0)
-            if not 0 <= size <= MAX_BODY:
+            if not 0 <= size <= (MAX_PLANS if self.path == "/api/take" else MAX_BODY):
                 raise Refused(413)
             self._body_read = True
             body = json.loads(self.rfile.read(size) or b"{}")
@@ -339,6 +365,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
+
+
+def _who(plan, book):
+    return i18n.listed(dict.fromkeys(book.names.get(key, key) for key in plan.keys))
 
 
 def _same(a, b):

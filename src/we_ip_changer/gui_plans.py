@@ -4,11 +4,12 @@ import tkinter as tk
 from datetime import datetime, timedelta
 from tkinter import ttk
 
-from we_ip_changer import autostart, measures, plans
-from we_ip_changer.daily import EVERY_DAY, clock_text
+from we_ip_changer import autostart, plans
+from we_ip_changer.daily import EVERY_DAY
 from we_ip_changer.errors import AppError
-from we_ip_changer.gui_home import WIDTH, _wait, minute_of, span, week_order, week_switches
-from we_ip_changer.i18n import listed, text, when
+from we_ip_changer.gui_home import WIDTH, _wait, minute_of, week_switches
+from we_ip_changer.i18n import text, when
+from we_ip_changer.wording import describe
 
 LENGTHS, GAPS = (1, 5, 10, 15, 60, 120), (5, 10, 20, 30, 60)  # minutes
 TIMES = 1, 2, 3, 4, 6, 8
@@ -26,29 +27,6 @@ def next_of(row):
     now = datetime.now().timestamp()
     coming = [window[0] for plan in plans.of([row.device.key]) if (window := plan.coming(now))]
     return min((start for start in coming if start > now), default=None)
-
-
-def length_text(minutes):
-    """5 minutes or 2 hours, and 1h 25m for what has no name."""
-    for size in (60, 1):
-        if minutes % size == 0 and (size == 1 and minutes < 60 or size == 60 and 0 < minutes < 24 * 60):
-            return span(minutes * 60)
-    return measures.lasting(minutes * 60)
-
-
-def describe(plan, now):
-    """One plan as a sentence."""
-    if plan.kind == plans.ONCE:
-        begin = datetime.fromtimestamp(plan.at)
-        return text("plan_once", start=when(begin), time=when(begin + timedelta(minutes=plan.length)))
-    if plan.kind == plans.HOURS:
-        times = listed(text("daily_times", start=clock_text(start), end=clock_text(end)) for start, end in sorted(plan.periods))
-        if plan.days == EVERY_DAY:
-            return text("plan_hours", times=times)
-        return text("plan_hours_some", times=times, days=listed(text(f"day_{day}") for day in week_order() if plan.days[day]))
-    key = f"plan_repeat_{plan.per}" + ("" if plan.again else "_once")
-    said = text(key, times=plan.times, length=length_text(plan.length))
-    return said + " " + text("plan_random" if plan.random else "plan_regular", gap=length_text(plan.gap))
 
 
 class Begin:
@@ -177,7 +155,8 @@ def show(dialog, rows, name):
         about = w._paragraph(line, WIDTH - 170, "text")
         coming = plan.coming(now)
         about.say(describe(plan, now) + (" " + text("plan_next", time=when(datetime.fromtimestamp(coming[0])))
-                                         if coming and coming[0] > now and plan.kind != plans.ONCE else ""))  # fmt: skip
+                                         if coming and coming[0] > now and plan.kind != plans.ONCE else "")
+                  + (" " + text("plan_both") if plan.both else ""))  # fmt: skip
         about.pack(side=w.start)
         box.stops.append(stop)
     if there:
@@ -206,15 +185,14 @@ def show(dialog, rows, name):
 
 
 def _add(dialog, rows, name, ask):
-    about = dialog.about(rows)
-    plan = ask(dialog, name, about)
-    if not plan:
-        return None
-    if about["sure"]:
-        for key in ("ask_cut_guarded", "ask_cut_guarded_again"):
-            if not dialog._ask(key, dialog.directed(text("ui_go_on")), "stop", name=name):
-                return None
-    return dialog.keep_plan(plan)
+    plan = ask(dialog, name, dialog.about(rows))
+    return dialog.keep_plan(plan) if plan and agreed(dialog, plan, name) else None
+
+
+def agreed(dialog, plan, name):
+    """A plan for a protected device needs two more answers."""
+    return not plan.sure or all(dialog._ask(key, dialog.directed(text("ui_go_on")), "stop", name=name)
+                                for key in ("ask_cut_guarded", "ask_cut_guarded_again"))  # fmt: skip
 
 
 def _editor(dialog, box, make, shown):

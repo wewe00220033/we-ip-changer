@@ -10,8 +10,9 @@ from we_ip_changer import measures, timeline
 from we_ip_changer.daily import EVERY_DAY, Daily, clock_text
 from we_ip_changer.devices import unmarked
 from we_ip_changer.homenet import PROTECTIVE
-from we_ip_changer.i18n import has, is_rtl, listed, text, when
+from we_ip_changer.i18n import listed, text, when
 from we_ip_changer.usage import PERIODS, WIFI, busy_from, way
+from we_ip_changer.wording import span, week_order
 
 GIVEN_UP = object()  # the user closed the dialog without an answer
 WIDTH = 610  # of the words. With the largest text this just fits on a screen of 1024 x 768
@@ -25,11 +26,6 @@ def minute_of(written):
     if hours > 23 or minutes > 59:
         raise ValueError
     return hours * 60 + minutes
-
-
-def week_order():
-    """The days as a calendar in this language shows them; 0 is Monday."""
-    return [(day + 5) % 7 for day in range(7)] if is_rtl() else list(range(7))
 
 
 def hours_text(daily):
@@ -106,18 +102,22 @@ def ask_hours(dialog, name, now, made_up):
     def follow(*_):
         """What is written, as a sentence, or why it cannot be."""
         daily = wanted()
-        good = bool(daily and daily.possible)
+        good, daytime = bool(daily and daily.possible), bool(daily and daily.daytime)
         if good:
             why = ""
+        elif daytime:
+            why = text("daily_daytime", start=clock_text(daily.start), end=clock_text(daily.end))
         elif not daily:
             why = text("daily_time")
         else:
-            why = text("daily_midnight") if any(daily.days) else text("daily_no_day")
-        result.configure(fg=dialog.colors["text" if good else "bad"])
+            why = text("daily_midnight" if daily.start != daily.end else "periods_empty") if any(daily.days) else text("daily_no_day")
+        result.configure(fg=dialog.colors["text" if good else "warn" if daytime else "bad"])
         result.say(hours_text(daily) if good else why)
         if warning:  # one thing at a time, so that a small screen has room
             warning.say(text("device_made_up_note") if good else "")
-        save.configure(state="normal" if good else "disabled", bg=dialog.colors["main" if good else "off"])
+        able = good or daytime
+        save.configure(state="normal" if able else "disabled", bg=dialog.colors["main" if able else "off"],
+                       text=say(text("ui_save_period" if daytime else "ui_save")))  # fmt: skip
 
     last = part(16)
     save = dialog._button(last, text("ui_save"), "main", lambda: choose(wanted()))
@@ -243,7 +243,7 @@ def moving(home):
         return None
     said = []
     for name, names in _ways(home):
-        if flow := home.usage.flow(name, home.usage.now):
+        if flow := home.usage.lately(name, busy_from(len(names))):
             what = measures.speed(flow.speed) if flow.speed >= busy_from(len(names)) else text("usage_quiet")
             said.append(text("usage_way", way=_way_name(name), what=what))
     return text("usage_now", ways=listed(said)) if said else None
@@ -251,38 +251,17 @@ def moving(home):
 
 def shared_way(home, row):
     """The way of a device that somebody uses now while nobody can tell who, or None."""
-    use = home.use(row) if row.device.active and not (row.cut or row.resting) else None
-    if not use or use.busy is not None:
+    if home.shared(row) is None:
         return None
     name = way(row.device.port)
     return text("way_wifi") if name == WIFI else name
 
 
-def _counted(unit, count):
-    """Arabic has other words for one, two, a few and many, and names for a quarter and a half."""
-    own = f"span_{unit}_{count}"
-    return text(own) if has(own) else text(f"span_{unit}_" + ("few" if count <= 10 else "many"), count=count)
-
-
-def span(seconds):
-    """How long, the way people say it, and never longer than it was."""
-    minutes = int(max(seconds, 0) // 60)
-    if not minutes:
-        return text("span_seconds")
-    if minutes < 60:
-        return _counted("minute", minutes)
-    days, halves = minutes // 1440, minutes // 30
-    if not days:
-        hours = _counted("hour", halves // 2)
-        return text("span_half", hours=hours) if halves % 2 else hours
-    return _counted("day", days) if days < 30 else _counted("month", days // 30)
-
-
 def glance(home, row):
     """What to know about a device at first sight, and the sign for how long ago that was."""
     for kind, value in home.glance(row):
-        if kind == "busy":
-            yield text("glance_busy", speed=measures.speed(value)), "s"
+        if kind in ("busy", "among"):
+            yield text("glance_" + kind, speed=measures.speed(value)), "s"
         else:
             yield text("glance_" + kind, age=span(value)), measures.unit(value)
 
@@ -295,16 +274,22 @@ def _ago(home, moment):
 def activity(home, row):
     """What is known about one device, for the lines below the list."""
     d, use, presence = row.device, home.use(row), home.presence
-    busy = (home.usage.seen if home.usage else {}).get(d.key, (None, None))[1]
+    _, busy, shared = (home.usage.seen if home.usage else {}).get(d.key, (None, None, None))
+    if row.hub:
+        yield text("hub_note")
     if use and d.active and not (row.cut or row.resting):
-        age = measures.lasting(home.usage.counts[-1].at - home.usage.now.at)
+        age = measures.lasting(use.seconds)
         if use.busy is None:
             yield text("use_among", speed=measures.speed(use.speed), count=use.among)
+            if not any(r.hub and r.device.active and way(r.device.port) == way(d.port) for r in home.rows):
+                yield text("hub_hint")
         else:
             yield (text("use_busy", speed=measures.speed(use.speed), age=age) if use.busy
                    else text("use_quiet", age=age))  # fmt: skip
     if busy and not (use and use.busy):
         yield text("last_busy", **_ago(home, busy))
+    if shared and shared > (busy or 0) and not (use and use.busy is None):
+        yield text("last_shared", **_ago(home, shared))
     if d.active and presence and (joined := presence.since(d.key)):
         yield text("joined_before" if joined[1] else "joined_at", **_ago(home, joined[0]))
     if not d.active:

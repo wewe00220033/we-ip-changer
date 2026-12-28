@@ -30,6 +30,15 @@ def no_old_windows():
 
 
 @pytest.fixture(autouse=True)
+def no_icon(monkeypatch):
+    """Tk 8.6 keeps the icon of every closed program, and here hundreds are closed in one process."""
+    if "tkinter" in sys.modules:
+        from we_ip_changer import gui
+
+        monkeypatch.setattr(gui, "_icon", lambda root: None)
+
+
+@pytest.fixture(autouse=True)
 def no_internet(monkeypatch):
     """A test that forgets to fake the public IP must not reach real services."""
     def unreachable(*_):

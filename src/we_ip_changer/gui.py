@@ -107,6 +107,7 @@ class Window:
         # Room for the edges and the taskbar.
         self.space = root.winfo_screenwidth() - self.px(40), root.winfo_screenheight() - self.px(100)
         root.protocol("WM_DELETE_WINDOW", self.close)
+        _icon(root)
         _dress(root)
         ttk.Style(root).theme_use("clam")  # Windows' own scroll bar is always white
         editing.install(root, text, self._menu_look)
@@ -1312,13 +1313,21 @@ class Window:
         return entry, entry.get
 
 
+def _icon(root):
+    """Our own icon instead of Tk's feather, once for all windows. Tk 8.6 never frees the icon of
+    a single window, and Windows stops a program that holds too many."""
+    if sys.platform == "win32":
+        root.iconbitmap(default=shortcuts.ICON)
+        root.iconbitmap(shortcuts.ICON)  # sharper in the taskbar
+    else:
+        root.icon = tk.PhotoImage(master=root, file=shortcuts.ICON.with_suffix(".png"))
+        root.iconphoto(True, root.icon)
+
+
 def _dress(window):
-    """Our own icon instead of Tk's feather, and a dark title bar where Windows has one."""
+    """A dark title bar where Windows has one."""
     if sys.platform != "win32":
-        window.icon = tk.PhotoImage(master=window, file=shortcuts.ICON.with_suffix(".png"))
-        window.iconphoto(False, window.icon)
         return
-    window.iconbitmap(shortcuts.ICON)
     import ctypes
 
     window.update_idletasks()

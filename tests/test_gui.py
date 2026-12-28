@@ -20,6 +20,7 @@ from we_ip_changer.service import Service
 
 NEW = "9.8.7.6"
 REAL_ASK = gui.Window._ask
+REAL_ICON = gui._icon
 RESET = "/api/ntwk/wan", "pppreset"
 
 
@@ -1095,3 +1096,37 @@ def test_a_long_arabic_line_is_divided_before_tk_does_it(window):
     assert all(p[0] == gui.RTL_START and p[-1] == gui.RTL_END for p in pieces)
     assert " ".join(p.strip(gui.RTL_START + gui.RTL_END) for p in pieces).endswith(long)
     assert long in window._steps()[-1], "copied in one piece"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="icons of Windows")
+def test_all_windows_share_one_icon(window):
+    """Tk 8.6 never frees the icon of a single window, and Windows allows 10000 such things."""
+    import ctypes
+
+    windows = ctypes.windll
+    windows.kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    process = ctypes.c_void_p(windows.kernel32.GetCurrentProcess())
+    windows.user32.SendMessageW.restype = windows.user32.GetClassLongPtrW.restype = ctypes.c_void_p
+
+    def icon(box):
+        box.update()
+        frame = ctypes.c_void_p(int(box.wm_frame(), 16))
+        own = windows.user32.SendMessageW(frame, 0x7F, 0, None)  # WM_GETICON, small
+        return own or windows.user32.GetClassLongPtrW(frame, -34)  # GCLP_HICONSM, of all windows
+
+    def dialog():
+        box, _ = window._dialog("ui_settings")
+        found = icon(box)
+        box.destroy()
+        window.root.update()
+        return found
+
+    window.root.deiconify()  # the dialogs of a hidden window have no frame
+    window.root.update()
+    feather = dialog()
+    REAL_ICON(window.root)
+    assert dialog() not in (feather, None)
+    before = windows.user32.GetGuiResources(process, 0)
+    for _ in range(10):
+        dialog()
+    assert windows.user32.GetGuiResources(process, 0) < before + 20

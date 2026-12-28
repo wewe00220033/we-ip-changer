@@ -14,6 +14,7 @@ The limit between quiet and busy was measured on a real HG630 V2, which was not 
 - **Repeated cuts:** so many times in an hour or a day, regular or at random times, each for as long as you choose and with at least five minutes between them, for this round only or until you stop them. This computer and protected devices cannot have them.
 - Cuts for later, periods and repeats are started by the watcher, so **the computer must be on** when they begin. Each one is given to the router with its end, so the internet comes back on time even when the computer is turned off in the middle. One list shows all of them, each with a button that stops it at once.
 - **Three themes:** dark blue as before, calm charcoal and dark green. The colours that say something are the same in all of them.
+- **No stop after hundreds of dialogs:** with Python 3.10 to 3.13 every dialog left its icon in memory, and Windows would have stopped the program after about 370 of them. The icon is now loaded once.
 - Update the Android app to 0.11.0. An older one shows a long cut correctly, but cannot tell the router its end.
 
 ## 0.15.0

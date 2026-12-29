@@ -309,7 +309,10 @@ class DailyTest {
     @Test fun `hours that do not fit on the other clock`() {
         control.setDaily(listOf(TV), Daily(22 * 60, 30))
         summer(60)
+        fun writes() = listOf("create", "update").sumOf { router.count(FakeRouter.RULES, it) }
+        val before = writes()
         val home = control.look()
+        assertEquals("the router is not even asked", before, writes())
         assertTrue(home.row(TV)!!.drifted && control.follow(home).row(TV)!!.drifted)
         assertEquals("still as it was", setOf("weip-daily-2200-0030-1111111"), names().keys)
         summer(0)
